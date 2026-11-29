@@ -61,13 +61,32 @@ function freshState() {
   }
 }
 
-export default function DinoGame({ phase, setPhase, onScore, onGameOver, registerReset }) {
+export default function DinoGame({ phase, setPhase, onScore, onGameOver, registerReset, reviveNonce = 0 }) {
   const canvasRef = useRef(null)
   const stateRef = useRef(freshState())
   const phaseRef = useRef(phase)
   phaseRef.current = phase
+  const invulnUntilRef = useRef(0)
+  const reviveFirst = useRef(reviveNonce)
 
   useEffect(() => { loadImages() }, [])
+  // Revive: dino back on its feet, obstacles pass through for 2.2s
+  useEffect(() => {
+    if (reviveNonce === reviveFirst.current) return undefined
+    reviveFirst.current = reviveNonce
+    const s = stateRef.current
+    s.y = GROUND_Y - DINO_H
+    s.vy = 0
+    s.ducking = false
+    s.crashElapsed = 0
+    s.reportedOver = false
+    s.obstacles = s.obstacles.filter((o) => o.x > 260) // clear the kill zone right in front
+    invulnUntilRef.current = performance.now() + 2200
+    phaseRef.current = 'playing'
+    setPhase?.('playing')
+    return undefined
+  }, [reviveNonce, setPhase])
+
   useEffect(() => {
     registerReset?.(() => {
       stateRef.current = freshState()
@@ -209,7 +228,9 @@ export default function DinoGame({ phase, setPhase, onScore, onGameOver, registe
           const oy = o.y + 4, oh = o.h - 8
           return dx < ox + ow && dx + dw > ox && dy < oy + oh && dy + dh > oy
         })
-        if (hit) {
+        if (hit && performance.now() < invulnUntilRef.current) {
+          // ghost through while the revive shield is up
+        } else if (hit) {
           phaseRef.current = 'over'
           setPhase?.('over')
           s.crashElapsed = 0

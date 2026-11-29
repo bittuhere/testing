@@ -40,10 +40,12 @@ function freshState() {
   }
 }
 
-export default function SnakeGame({ phase, setPhase, onScore, onGameOver, registerReset }) {
+export default function SnakeGame({ phase, setPhase, onScore, onGameOver, registerReset, reviveNonce = 0 }) {
   const canvasRef = useRef(null)
   const stateRef = useRef(freshState())
   const phaseRef = useRef(phase)
+  const invulnUntilRef = useRef(0)
+  const reviveFirst = useRef(reviveNonce)
   phaseRef.current = phase
 
   useEffect(() => {
@@ -52,6 +54,23 @@ export default function SnakeGame({ phase, setPhase, onScore, onGameOver, regist
       onScore?.(0)
     })
   }, [registerReset, onScore])
+
+  // Revive: keep score + apples, fresh safe position center-board, 2s shield
+  useEffect(() => {
+    if (reviveNonce === reviveFirst.current) return undefined
+    reviveFirst.current = reviveNonce
+    const prev = stateRef.current
+    const fresh = freshState()
+    fresh.score = prev.score
+    fresh.applesEaten = prev.applesEaten
+    fresh.stepInterval = prev.stepInterval
+    stateRef.current = fresh
+    invulnUntilRef.current = performance.now() + 2000
+    phaseRef.current = 'playing'
+    setPhase?.('playing')
+    onScore?.(fresh.score)
+    return undefined
+  }, [reviveNonce, setPhase, onScore])
 
   const queueDirection = useCallback((dx, dy) => {
     const s = stateRef.current
@@ -131,8 +150,9 @@ export default function SnakeGame({ phase, setPhase, onScore, onGameOver, regist
       const head = s.segments[0]
       const next = { x: head.x + s.dir.x, y: head.y + s.dir.y }
 
-      // Wall collision
+      // Wall collision (ignored while revive shield is up — the snake simply waits)
       if (next.x < 0 || next.x >= COLS || next.y < 0 || next.y >= ROWS) {
+        if (performance.now() < invulnUntilRef.current) return
         triggerDeath(s)
         return
       }
@@ -144,6 +164,7 @@ export default function SnakeGame({ phase, setPhase, onScore, onGameOver, regist
       // Self collision
       for (let i = 0; i < limit; i++) {
         if (s.segments[i].x === next.x && s.segments[i].y === next.y) {
+          if (performance.now() < invulnUntilRef.current) return
           triggerDeath(s)
           return
         }
@@ -293,6 +314,8 @@ export default function SnakeGame({ phase, setPhase, onScore, onGameOver, regist
       if (pts.length) {
         ctx.lineCap = 'round'
         ctx.lineJoin = 'round'
+        const snakeShield = p === 'playing' && performance.now() < invulnUntilRef.current
+        if (snakeShield) ctx.globalAlpha = 0.55
         ctx.strokeStyle = p === 'over' ? (s.won ? '#facc15' : '#e11d48') : '#059669'
         ctx.lineWidth = TILE * 0.78
         ctx.beginPath()
@@ -300,6 +323,7 @@ export default function SnakeGame({ phase, setPhase, onScore, onGameOver, regist
         ctx.stroke()
 
         ctx.strokeStyle = p === 'over' ? (s.won ? '#fde68a' : '#fb7185') : '#34d399'
+        if (snakeShield) ctx.globalAlpha = 1
         ctx.lineWidth = TILE * 0.46
         ctx.stroke()
 

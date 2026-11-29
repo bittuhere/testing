@@ -29,8 +29,8 @@ try {
     var room = (payload.data && payload.data.code) || ''
     self.registration.showNotification(title, {
       body: body,
-      icon: './favicon.svg',
-      badge: './favicon.svg',
+      icon: './icon-192.png',
+      badge: './favicon-96.png',
       tag: room ? 'invite-' + room : 'arcade-hub',
       data: { url: room && payload.data.game ? './index.html#/game/' + payload.data.game + '?room=' + room : './index.html#/notifications' },
     })

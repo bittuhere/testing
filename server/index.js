@@ -301,6 +301,30 @@ function removeSocketFromRoom(io, socket, room) {
   }
 }
 
+// ── Push-notification throttling (dynamic) ─────────────────────────────
+// Goal: browsers/OSes must never see us as a spam source. Per-target cooldown,
+// rolling hourly budget per target, rolling daily global budget.
+const PUSH_COOLDOWN_MS = 20_000     // min gap between pushes to the SAME player
+const PUSH_TARGET_PER_HOUR = 8      // max pushes one player can receive per hour
+const PUSH_GLOBAL_PER_DAY = 300     // safety valve for the whole instance per day
+const pushState = new Map()         // uid -> { count, resetAt, lastAt }
+const pushDay = { day: '', count: 0 }
+function pushGateAllows(targetUid) {
+  if (!targetUid) return false
+  const now = Date.now()
+  const today = new Date(now).toISOString().slice(0, 10)
+  if (pushDay.day !== today) { pushDay.day = today; pushDay.count = 0 }
+  if (pushDay.count >= PUSH_GLOBAL_PER_DAY) { console.warn('[push] daily global budget exhausted'); return false }
+  let st = pushState.get(targetUid)
+  if (!st || now > st.resetAt) { st = { count: 0, resetAt: now + 3_600_000, lastAt: 0 }; pushState.set(targetUid, st) }
+  if (now - st.lastAt < PUSH_COOLDOWN_MS) return false
+  if (st.count >= PUSH_TARGET_PER_HOUR) return false
+  st.count += 1
+  st.lastAt = now
+  pushDay.count += 1
+  return true
+}
+
 // ── HTTP + Socket.IO ───────────────────────────────────────────────────────
 const app = express()
 app.use(cors({ origin: ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS }))
@@ -376,6 +400,354 @@ app.post('/verify-password', async (req, res) => {
   } catch (err) {
     console.error('[verify-password] failed:', err)
     return res.json({ ok: true, email: null }) // never hard-block logins on our own error
+  }
+})
+
+
+// ══════════════════════════════════════════════════════════════════════════
+//  AUTH ACTION LINKS + ARCCOINS ECONOMY  (HTTPS only — no SMTP, Spark-safe)
+// ══════════════════════════════════════════════════════════════════════════
+//  Email delivery goes through the operator's Google Apps Script web app
+//  (apps-script/Code.gs → action "send-mail"). The GAS script is a dumb,
+//  secret-protected mail pipe — ALL logic (link generation, templates, rate
+//  limits, quotas) lives here. Firebase Admin SDK self-generates the action
+//  links, lifting the hosted-link quota to Admin-SDK limits
+//  (10k verify / 1.5k password-reset per day).
+//
+//  Environment variables (Render → Environment):
+//    APPS_SCRIPT_URL   — the deployed GAS web app /exec URL
+//    MAIL_SECRET       — shared secret; must match GAS Script Property MAIL_SECRET
+//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.github.io/testing
+//                        (the client ALSO sends its live baseUrl; see safeBaseUrl)
+// ══════════════════════════════════════════════════════════════════════════
+
+const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.github.io/testing').trim()
+const GAS_MAIL_URL = (process.env.APPS_SCRIPT_URL || '').trim()
+const MAIL_SECRET = (process.env.MAIL_SECRET || '').trim()
+
+const nowMs = () => Date.now()
+const normalizeEmail_ = (raw) => {
+  const email = String(raw || '').trim().toLowerCase()
+  if (!/^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(email) || email.length > 320) return null
+  return email
+}
+// Only github.io pages (and localhost dev) are valid bases — prevents open-redirect phishing links.
+function safeBaseUrl(input) {
+  const fallback = SITE_FALLBACK.endsWith('/') ? SITE_FALLBACK : SITE_FALLBACK + '/'
+  const raw = String(input || '').trim()
+  if (!raw) return fallback
+  try {
+    const u = new URL(raw)
+    const hostOk = u.hostname === 'bittuhere.github.io' || u.hostname.endsWith('.github.io') || u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    if ((u.protocol === 'https:' || u.protocol === 'http:') && hostOk) {
+      let base = u.origin + u.pathname
+      if (!base.endsWith('/')) base += '/'
+      return base
+    }
+  } catch { /* fall through */ }
+  return fallback
+}
+// Tiny fixed-window in-memory limiter (single Render instance). Resets on restart — acceptable.
+function makeLimiter(max, windowMs) {
+  const buckets = new Map()
+  return (key) => {
+    const now = nowMs()
+    let b = buckets.get(key)
+    if (!b || now > b.resetAt) { b = { count: 0, resetAt: now + windowMs }; buckets.set(key, b) }
+    if (b.count >= max) return false
+    b.count += 1
+    return true
+  }
+}
+const ipKey = (req) => req.ip || req.headers['x-forwarded-for'] || 'unknown'
+const sendLinkIpLimit = makeLimiter(20, 10 * 60_000)
+const sendLinkEmailLimit = makeLimiter(4, 15 * 60_000)
+const analyzeIpLimit = makeLimiter(30, 10 * 60_000)
+const repairEmailLimit = makeLimiter(3, 60 * 60_000)
+const repairIpLimit = makeLimiter(12, 60 * 60_000)
+
+// ── Branded email template (dark arcade, table-based, Gmail-safe) ─────────
+function mailHtml({ kicker, title, bodyHtml, ctaText, ctaUrl, footnote }) {
+  const button = ctaUrl
+    ? `<tr><td style="padding:6px 32px 0 32px;text-align:center">
+         <a href="${ctaUrl}" style="display:inline-block;background:#FFB400;color:#101018;font-family:'Arial Black',Arial,sans-serif;font-size:15px;letter-spacing:1px;text-decoration:none;padding:15px 34px;border-radius:12px;border:3px solid #101018;box-shadow:4px 4px 0 #000">${ctaText}</a>
+       </td></tr>
+       <tr><td style="padding:14px 32px 0 32px;text-align:center">
+         <p style="margin:0;font-size:11px;color:#7A7A90;line-height:1.5">Button not working? Paste this link into your browser:<br><a href="${ctaUrl}" style="color:#3BD6FF;word-break:break-all">${ctaUrl}</a></p>
+       </td></tr>`
+    : ''
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#0B0B12">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0B0B12;padding:28px 12px">
+  <tr><td align="center">
+    <table role="presentation" width="520" cellpadding="0" cellspacing="0" style="max-width:520px;width:100%;background:#14141D;border:2px solid #26263A;border-radius:18px;overflow:hidden">
+      <tr><td style="background:#FFB400;padding:14px 26px;border-bottom:4px solid #101018">
+        <span style="font-family:'Arial Black',Arial,sans-serif;font-size:22px;letter-spacing:2px;color:#101018">🕹 ARCADE&nbsp;HUB</span>
+        <span style="float:right;font-family:'Courier New',monospace;font-size:11px;font-weight:700;color:#3A2A00;padding-top:6px;letter-spacing:1px">PLAYER&nbsp;MAIL</span>
+      </td></tr>
+      <tr><td style="padding:26px 32px 8px 32px">
+        <p style="margin:0 0 4px;font-family:'Courier New',monospace;font-size:11px;letter-spacing:2.5px;color:#FF4D8D;text-transform:uppercase">${kicker}</p>
+        <h1 style="margin:0 0 12px;font-family:'Arial Black',Arial,sans-serif;font-size:22px;line-height:1.25;color:#F5F5FA">${title}</h1>
+        <div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.65;color:#C9C9D6">${bodyHtml}</div>
+      </td></tr>
+      ${button}
+      <tr><td style="padding:18px 32px 24px 32px;border-top:1px solid #23232F;margin-top:18px">
+        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">${footnote}<br>Arcade Hub · <a href="https://bittuhere.github.io/" style="color:#8AE0FF;text-decoration:none">bittuhere.github.io</a></p>
+      </td></tr>
+    </table>
+  </td></tr>
+</table></body></html>`
+}
+const mailText = ({ kicker, title, bodyText, ctaText, ctaUrl, footnote }) =>
+  `${kicker}\n${title}\n\n${bodyText}\n${ctaUrl ? `\n${ctaText}: ${ctaUrl}` : ''}\n\n${footnote}\nArcade Hub`
+
+// Send via the GAS relay. Never throws.
+async function gasSendMail({ to, subject, html, text }) {
+  if (!GAS_MAIL_URL || !MAIL_SECRET) {
+    console.warn('[mail] APPS_SCRIPT_URL / MAIL_SECRET not configured — email not sent')
+    return false
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const resp = await fetch(GAS_MAIL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
+      signal: controller.signal,
+      body: JSON.stringify({ action: 'send-mail', secret: MAIL_SECRET, to, subject, html, text }),
+    })
+    const data = await resp.json().catch(() => null)
+    if (!data || !data.ok) console.error('[mail] GAS relay rejected:', JSON.stringify(data))
+    return !!(data && data.ok)
+  } catch (err) {
+    console.error('[mail] GAS relay failed:', err.message)
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Generate a self-hosted action link (Admin SDK quota), bypassing Firebase's handler page.
+// The app reads the oobCode out of its own URL (#/auth/action?mode=...&oobCode=...).
+async function generateCustomLink(type, email, baseUrl) {
+  const mode = type === 'verify' ? 'verifyEmail' : 'resetPassword'
+  const bare = { handleCodeInApp: false }
+  const withContinue = { ...bare, url: `${baseUrl}#/login` }
+  const gen = async (settings) =>
+    type === 'verify'
+      ? admin.auth().generateEmailVerificationLink(email, settings)
+      : admin.auth().generatePasswordResetLink(email, settings)
+  let link
+  try {
+    link = await gen(withContinue)
+  } catch (err) {
+    // Continue URL not in authorized domains? Retry bare — the custom page never uses it.
+    console.warn('[auth-link] retrying without continueUrl:', err.code || err.message)
+    link = await gen(undefined)
+  }
+  try {
+    const code = new URL(link).searchParams.get('oobCode')
+    if (code) return `${baseUrl}#/auth/action?mode=${mode}&oobCode=${encodeURIComponent(code)}`
+  } catch { /* fall through */ }
+  return link // unwrapped fallback — still a valid Firebase link
+}
+
+const EMAIL_COPY = {
+  verify: {
+    subject: 'Verify your email — Arcade Hub',
+    kicker: 'Account security',
+    title: 'One tap and your account is verified.',
+    bodyHtml: '<p style="margin:0 0 10px">Welcome to the arcade! Confirm this address so your high scores, friends and ArcCoins stay linked to <b>you</b>.</p><p style="margin:0">This link expires in <b style="color:#FFD34D">1 hour</b> and can be used once.</p>',
+    bodyText: 'Confirm your email for Arcade Hub. Link expires in 1 hour, single use.',
+    ctaText: 'VERIFY MY EMAIL',
+    footnote: 'Didn’t create an account? Ignore this email — the link does nothing without your password.',
+  },
+  reset: {
+    subject: 'Reset your Arcade Hub password',
+    kicker: 'Password reset',
+    title: 'Choose a brand-new password.',
+    bodyHtml: '<p style="margin:0 0 10px">Someone (hopefully you) asked to reset the password for this email. The button below opens a secure page to pick a new one.</p><p style="margin:0">If your account was Google-only, this <b>sets its first password</b> — afterwards you can sign in with email <i>and</i> Google.</p><p style="margin:10px 0 0">This link expires in <b style="color:#FFD34D">1 hour</b> and can be used once.</p>',
+    bodyText: 'Reset your Arcade Hub password. The link expires in 1 hour, single use. Google-only account? This sets its first password.',
+    ctaText: 'SET NEW PASSWORD',
+    footnote: 'Didn’t ask for this? Your password is unchanged — you can safely ignore this email.',
+  },
+  repair: {
+    subject: 'Fix your Arcade Hub account — set a password',
+    kicker: 'Account repair',
+    title: 'Your old account needs a password.',
+    bodyHtml: '<p style="margin:0 0 10px">We found your account, but it was created with Google / an old build and a password was never set — that is why logging in crashed before.</p><p style="margin:0">Tap below and choose a password. 30 seconds, then you are back in the arcade with all your scores intact.</p><p style="margin:10px 0 0">This link expires in <b style="color:#FFD34D">1 hour</b> and can be used once.</p>',
+    bodyText: 'Set a password for your legacy Arcade Hub account. Link expires in 1 hour, single use.',
+    ctaText: 'SET MY PASSWORD',
+    footnote: 'Didn’t ask for this repair? Ignore the email — nothing changes until the button is pressed.',
+  },
+}
+
+// ── POST /auth/send-link — body { email, type: 'verify'|'reset', baseUrl? } ──
+app.post('/auth/send-link', async (req, res) => {
+  if (!sendLinkIpLimit(ipKey(req))) return res.status(429).json({ ok: false, error: 'Too many requests — wait a few minutes.' })
+  const email = normalizeEmail_(req.body?.email)
+  const type = req.body?.type === 'reset' ? 'reset' : 'verify'
+  if (!email) return res.status(400).json({ ok: false, error: 'Enter a valid email address.' })
+  if (!sendLinkEmailLimit(email)) return res.status(429).json({ ok: false, error: 'Too many emails requested — wait 15 minutes.' })
+  if (!admin) return res.status(503).json({ ok: false, error: 'Auth service is not configured on the server.' })
+  const baseUrl = safeBaseUrl(req.body?.baseUrl)
+  try {
+    try { await admin.auth().getUserByEmail(email) } catch {
+      return res.json({ ok: true }) // don't reveal whether the account exists
+    }
+    const url = await generateCustomLink(type, email, baseUrl)
+    const copy = EMAIL_COPY[type]
+    const html = mailHtml({ ...copy, ctaUrl: url })
+    const text = mailText({ ...copy, ctaUrl: url })
+    const sent = await gasSendMail({ to: email, subject: copy.subject, html, text })
+    if (!sent) return res.status(502).json({ ok: false, error: 'The mail relay is unavailable right now — try again shortly.' })
+    return res.json({ ok: true })
+  } catch (err) {
+    console.error('[auth/send-link] failed:', err.code || err.message)
+    return res.status(500).json({ ok: false, error: 'Could not create the link — try again shortly.' })
+  }
+})
+
+// ── POST /auth/analyze — body { email } → account diagnosis (E6) ──────────
+app.post('/auth/analyze', async (req, res) => {
+  if (!analyzeIpLimit(ipKey(req))) return res.status(429).json({ ok: false, error: 'Too many checks — wait a few minutes.' })
+  const email = normalizeEmail_(req.body?.email)
+  if (!email) return res.status(400).json({ ok: false, error: 'Enter a valid email address.' })
+  const out = { ok: true, exists: false, emailVerified: false, providers: [], hasPassword: false, hasGoogle: false }
+  if (!admin) return res.status(503).json({ ok: false, error: 'Auth service is not configured on the server.' })
+  try {
+    const u = await admin.auth().getUserByEmail(email)
+    const providers = (u.providerData || []).map((p) => p.providerId)
+    out.exists = true
+    out.emailVerified = !!u.emailVerified
+    out.providers = providers
+    out.hasPassword = providers.includes('password')
+    out.hasGoogle = providers.includes('google.com')
+  } catch (err) {
+    if (err.code !== 'auth/user-not-found') console.warn('[auth/analyze]', err.code || err.message)
+  }
+  return res.json(out)
+})
+
+// ── POST /auth/repair — body { email, baseUrl? } → send set-password link ──
+app.post('/auth/repair', async (req, res) => {
+  if (!repairIpLimit(ipKey(req))) return res.status(429).json({ ok: false, error: 'Too many repair attempts — wait an hour.' })
+  const email = normalizeEmail_(req.body?.email)
+  if (!email) return res.status(400).json({ ok: false, error: 'Enter a valid email address.' })
+  if (!repairEmailLimit(email)) return res.status(429).json({ ok: false, error: 'Repair link already sent — check your inbox (and spam).' })
+  if (!admin) return res.status(503).json({ ok: false, error: 'Auth service is not configured on the server.' })
+  const baseUrl = safeBaseUrl(req.body?.baseUrl)
+  try {
+    let user = null
+    try { user = await admin.auth().getUserByEmail(email) } catch { /* not found */ }
+    if (!user) return res.json({ ok: false, error: 'no-account', message: 'No account exists for that email. Try signing up instead.' })
+    const providers = (user.providerData || []).map((p) => p.providerId)
+    if (providers.includes('password')) {
+      return res.json({ ok: false, error: 'already-password', message: 'This account already has a password. Use “Forgot password?” on the login page instead.' })
+    }
+    // Google-only / passwordless account → a reset link SETS the first password (full repair).
+    const url = await generateCustomLink('reset', email, baseUrl)
+    const copy = EMAIL_COPY.repair
+    const html = mailHtml({ ...copy, ctaUrl: url })
+    const text = mailText({ ...copy, ctaUrl: url })
+    const sent = await gasSendMail({ to: email, subject: copy.subject, html, text })
+    if (!sent) return res.status(502).json({ ok: false, error: 'mail-relay', message: 'The mail relay is unavailable right now — try again shortly.' })
+    console.log(`[auth/repair] set-password link sent to ${email}`)
+    return res.json({ ok: true })
+  } catch (err) {
+    console.error('[auth/repair] failed:', err.code || err.message)
+    return res.status(500).json({ ok: false, error: 'repair-failed', message: 'Could not repair the account right now — try again shortly.' })
+  }
+})
+
+// ── Auth helper for ArcCoins endpoints ────────────────────────────────────
+async function requireUser(req) {
+  if (!admin) return null
+  const header = String(req.headers.authorization || '')
+  const m = header.match(/^Bearer\s+(.+)$/i)
+  if (!m) return null
+  try { return await admin.auth().verifyIdToken(m[1]) } catch { return null }
+}
+const ARC_WINDOW_MS = 30 * 60_000
+
+// Firestore-backed wallet at arcWallet/{uid} (server-only; default-deny rules cover it)
+async function arcWallet() { return admin.firestore().collection('arcWallet') }
+
+// ── POST /arc/balance — Bearer → { ok, coins } ────────────────────────────
+app.post('/arc/balance', async (req, res) => {
+  const me = await requireUser(req)
+  if (!me) return res.status(401).json({ ok: false, error: 'Sign in to view your ArcCoins.' })
+  try {
+    const snap = await admin.firestore().doc('arcWallet/' + me.uid).get()
+    return res.json({ ok: true, coins: Number(snap.data()?.coins || 0) })
+  } catch (err) {
+    console.error('[arc/balance]', err.message)
+    return res.status(500).json({ ok: false, error: 'Could not read the wallet.' })
+  }
+})
+
+// ── POST /arc/grant-ad — Bearer → +5 coins (cooldown 30s, 40/day cap) ─────
+app.post('/arc/grant-ad', async (req, res) => {
+  const me = await requireUser(req)
+  if (!me) return res.status(401).json({ ok: false, error: 'Sign in to earn ArcCoins.' })
+  try {
+    const ref = admin.firestore().doc('arcWallet/' + me.uid)
+    const out = await admin.firestore().runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      const d = snap.exists ? snap.data() : {}
+      const now = nowMs()
+      const day = new Date(now).toISOString().slice(0, 10)
+      const grantToday = d.grantDay === day ? Number(d.grantToday || 0) : 0
+      const last = Number(d.lastAdGrant || 0)
+      if (now - last < 30_000) return { ok: false, error: 'cooldown', waitSeconds: Math.ceil((30_000 - (now - last)) / 1000), coins: Number(d.coins || 0) }
+      if (grantToday >= 40) return { ok: false, error: 'daily-cap', coins: Number(d.coins || 0) }
+      const coins = Number(d.coins || 0) + 5
+      tx.set(ref, {
+        coins,
+        lastAdGrant: now,
+        grantDay: day,
+        grantToday: grantToday + 1,
+        totalAdGrants: Number(d.totalAdGrants || 0) + 1,
+        updatedAt: now,
+      }, { merge: true })
+      return { ok: true, gained: 5, coins }
+    })
+    return res.json(out)
+  } catch (err) {
+    console.error('[arc/grant-ad]', err.message)
+    return res.status(500).json({ ok: false, error: 'Could not credit the coins.' })
+  }
+})
+
+// ── POST /arc/revive-spend — Bearer → pays revive cost (10/15/20… per 30-min window)
+app.post('/arc/revive-spend', async (req, res) => {
+  const me = await requireUser(req)
+  if (!me) return res.status(401).json({ ok: false, error: 'Sign in to revive.' })
+  try {
+    const ref = admin.firestore().doc('arcWallet/' + me.uid)
+    const out = await admin.firestore().runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      const d = snap.exists ? snap.data() : {}
+      const now = nowMs()
+      const inWindow = now - Number(d.reviveWindowStart || 0) < ARC_WINDOW_MS
+      const count = inWindow ? Number(d.reviveWindow || 0) : 0
+      const cost = 10 + count * 5
+      const coins = Number(d.coins || 0)
+      if (coins < cost) return { ok: false, error: 'insufficient', need: cost, coins, reviveCount: count }
+      tx.set(ref, {
+        coins: coins - cost,
+        reviveWindow: count + 1,
+        reviveWindowStart: count === 0 ? now : Number(d.reviveWindowStart || now),
+        totalRevives: Number(d.totalRevives || 0) + 1,
+        updatedAt: now,
+      }, { merge: true })
+      return { ok: true, cost, coins: coins - cost, reviveCount: count + 1 }
+    })
+    return res.json(out)
+  } catch (err) {
+    console.error('[arc/revive-spend]', err.message)
+    return res.status(500).json({ ok: false, error: 'Could not spend the coins.' })
   }
 })
 
@@ -558,7 +930,9 @@ io.on('connection', (socket) => {
         if (!snap.empty) {
           const target = snap.docs[0]
           const tokens = Array.isArray(target.data().fcmTokens) ? target.data().fcmTokens : []
-          if (tokens.length) {
+          if (tokens.length && !pushGateAllows(target.id)) {
+            console.log(`[push] throttled invite push to ${target.id} (cooldown/hourly/daily budget)`)
+          } else if (tokens.length) {
             const message = {
               tokens,
               notification: {
@@ -630,4 +1004,3 @@ setInterval(() => {
 server.listen(PORT, () => {
   console.log(`[Arcade Hub] multiplayer server listening on :${PORT} (origins: ${ALLOWED_ORIGINS.join(', ')})`)
 })
-

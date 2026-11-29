@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 Disallow: /admin
-Sitemap: https://bittuhere.github.io/arcade-hub/sitemap.xml
+Sitemap: https://bittuhere.github.io/testing/sitemap.xml

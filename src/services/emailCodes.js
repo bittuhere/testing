@@ -35,7 +35,12 @@ async function callAppsScript(payload) {
 /** Ask the Apps Script to generate + email a 6-digit code. */
 export async function sendEmailCode(email) {
   const result = await callAppsScript({ action: 'send', email })
-  if (!result.ok) throw err(result.error || 'Could not send the verification code. Please try again.')
+  if (!result.ok) {
+    const msg = String(result?.error || '')
+    throw err(/quota|limit|rate|too many/i.test(msg)
+      ? 'The verification email service hit its daily sending limit. Try again later — or ask the operator to redeploy the Apps Script.'
+      : (result.error || 'Could not send the verification code. Please try again.'))
+  }
   return result
 }
 

@@ -3,7 +3,9 @@
 
 export const CONFIG = {
   siteName: 'Arcade Hub',
-  siteUrl: import.meta.env?.VITE_SITE_URL || 'https://bittuhere.github.io/arcade-hub',
+  // Derived from the LIVE origin at runtime so the same build works on the
+  // testing (/testing/) and production (/) deployments — no rebuild needed.
+  siteUrl: (import.meta.env?.VITE_SITE_URL || (typeof window !== 'undefined' ? window.location.origin + import.meta.env.BASE_URL : 'https://bittuhere.github.io/testing')).replace(/\/+$/, ''),
   contactEmail: 'anurag670singh@gmail.com',
 
   // ── Firebase (client SDK) — Arcade Hub production project ──────────────
@@ -34,13 +36,31 @@ export const CONFIG = {
   // ── Multiplayer backend (Node.js on Render) — see server/ ───────────────
   socketUrl: import.meta.env?.VITE_SOCKET_URL || 'https://arcade-hub-bittuhere.onrender.com',
 
-  // ── Monetisation ─────────────────────────────────────────────────────────
-  adsenseClient: import.meta.env?.VITE_ADSENSE_CLIENT || 'ca-pub-5449109251750850',
-  adsenseSlots: {
-    homeTop: import.meta.env?.VITE_ADSENSE_SLOT_HOME || '0000000000',
-    gameSide: import.meta.env?.VITE_ADSENSE_SLOT_GAME || '0000000000',
-    leaderboard: import.meta.env?.VITE_ADSENSE_SLOT_LEADERBOARD || '0000000000',
+  // ── Monetisation (Adsterra) ──────────────────────────────────────────────
+  // AdSense blocks subpath/subdomain deployments, so Arcade Hub uses Adsterra.
+  // Create 728x90 (or responsive) banners for homeTop/gameSide/leaderboard and
+  // ONE "reward-style" banner for rewarded ad watches. Paste the script src and
+  // container id Adsterra gives you. Leave blank → the unit collapses silently.
+  adsterra: {
+    homeTop: {
+      script: import.meta.env?.VITE_ADSTERRA_HOME_SCRIPT || '',
+      containerId: import.meta.env?.VITE_ADSTERRA_HOME_CONTAINER || '',
+    },
+    gameSide: {
+      script: import.meta.env?.VITE_ADSTERRA_GAME_SCRIPT || '',
+      containerId: import.meta.env?.VITE_ADSTERRA_GAME_CONTAINER || '',
+    },
+    leaderboard: {
+      script: import.meta.env?.VITE_ADSTERRA_LEADERBOARD_SCRIPT || '',
+      containerId: import.meta.env?.VITE_ADSTERRA_LEADERBOARD_CONTAINER || '',
+    },
+    reward: {
+      script: import.meta.env?.VITE_ADSTERRA_REWARD_SCRIPT || '',
+      containerId: import.meta.env?.VITE_ADSTERRA_REWARD_CONTAINER || '',
+    },
   },
+  // ArcCoins economy: 1 watched ad = 5 coins; revive = 10 + 5 × revives per 30-min window.
+  arc: { adReward: 5, reviveBase: 10, reviveStep: 5, maxAdGrantsPerDay: 40 },
 
   // ── Operator accounts (full admin access) ────────────────────────────────
   operators: ['anurag', 'bittuhere'],
@@ -51,9 +71,6 @@ export const CONFIG = {
 // only (perfect for trying the build before Firebase is configured).
 export const isFirebaseConfigured =
   !!CONFIG.firebase.apiKey && !CONFIG.firebase.apiKey.startsWith('YOUR')
-
-export const isAdsenseConfigured =
-  !!CONFIG.adsenseClient && !CONFIG.adsenseClient.includes('PLACEHOLDER')
 
 export const isSocketConfigured =
   !!CONFIG.socketUrl && CONFIG.socketUrl.startsWith('http')

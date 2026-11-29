@@ -9,6 +9,8 @@ import { validateEmail, normalizeUsername } from '../utils/validation.js'
 import { auth } from '../firebase.js'
 import { isFirebaseConfigured } from '../config.js'
 import { sendPasswordResetEmail } from 'firebase/auth'
+import CONFIG from '../config.js'
+import { classifyEmailError, remainingCooldown, startCooldown } from '../services/emailGuard.js'
 import { Eye, EyeOff, LogIn, Loader2, ArrowRight, ShieldCheck, Sparkles, KeyRound } from 'lucide-react'
 
 function GoogleIcon() {
@@ -36,8 +38,15 @@ export default function Login() {
   const [busy, setBusy] = useState(false)
   const [googleBusy, setGoogleBusy] = useState(false)
   const [error, setError] = useState('')
+  // Email-send cooldown — Firebase caps reset emails per address; never let the button hammer it.
+  const [resetCooldown, setResetCooldown] = useState(() => remainingCooldown('reset'))
 
   useEffect(() => { if (profile) navigate(from, { replace: true }) }, [profile, navigate, from])
+  useEffect(() => {
+    if (resetCooldown <= 0) return
+    const t = setInterval(() => setResetCooldown(remainingCooldown('reset')), 1000)
+    return () => clearInterval(t)
+  }, [resetCooldown])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -63,10 +72,15 @@ export default function Login() {
       toast('Password reset emails need Firebase — ask the operator to reset it in the admin panel.', 'info')
       return
     }
+    const cooling = remainingCooldown('reset')
+    if (cooling > 0) {
+      toast(`Please wait ${cooling}s before requesting another reset link — Firebase limits reset emails.`, 'info')
+      return
+    }
     const seed = identifier.includes('@') ? identifier.trim() : ''
     const email = await prompt({
       title: 'Reset your password',
-      message: 'We will email you a secure reset link. Enter the email you signed up with.',
+      message: 'We will email you a secure reset link. If your account was created with Google, this link sets its first password — signing in afterwards will work with both methods.',
       label: 'Email',
       placeholder: seed || 'you@example.com',
       defaultValue: seed,
@@ -74,17 +88,34 @@ export default function Login() {
       validate: (v) => (validateEmail(v).ok ? true : 'Enter a valid email address.'),
     })
     if (!email) return
+    const target = email.trim().toLowerCase()
+    const baseUrl = window.location.origin + ((import.meta.env.BASE_URL || '/').endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`)
     try {
-      await sendPasswordResetEmail(auth, email.trim().toLowerCase())
-      toast('Reset link sent — check your inbox (and spam).', 'success')
+      const res = await fetch(`${CONFIG.socketUrl}/auth/send-link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: target, type: 'reset', baseUrl }),
+      })
+      const data = await res.json().catch(() => null)
+      if (data?.ok) {
+        startCooldown('reset', 60)
+        setResetCooldown(60)
+        toast('Reset link sent — check your inbox (and spam). The link expires in about an hour.', 'success')
+        sfx.coin()
+        return
+      }
+      if (res?.status === 429) {
+        toast(data?.error || 'Too many reset requests — please wait 15 minutes.', 'info')
+        return
+      }
+      // Server refused/unreachable → fall back to Firebase's own reset mail
+      await sendPasswordResetEmail(auth, target)
+      startCooldown('reset', 60)
+      setResetCooldown(60)
+      toast('Reset link sent via Firebase — check your inbox (and spam).', 'success')
       sfx.coin()
-    } catch (err) {
-      const code = err?.code || ''
-      toast(
-        code === 'auth/user-not-found' ? 'No account uses that email.' :
-        'Could not send the reset email. Try again in a minute.',
-        'error',
-      )
+    } catch {
+      try { await sendPasswordResetEmail(auth, target); startCooldown('reset', 60); setResetCooldown(60); toast('Reset link sent via Firebase — check your inbox.', 'success') } catch (err) { toast(classifyEmailError(err), 'error') }
     }
   }
 
@@ -157,7 +188,7 @@ export default function Login() {
             </button>
           </div>
 
-          <button type="button" className="link-btn forgot-link" onClick={forgotPassword}><KeyRound size={13} /> Forgot password?</button>
+          <button type="button" className="link-btn forgot-link" onClick={forgotPassword} disabled={resetCooldown > 0} title={resetCooldown > 0 ? `You can request another link in ${resetCooldown}s` : undefined}><KeyRound size={13} /> {resetCooldown > 0 ? `Forgot password? (${resetCooldown}s)` : 'Forgot password?'}</button>
 
           {error && <p className="form-status error" role="alert">{error}</p>}
 
@@ -165,11 +196,10 @@ export default function Login() {
             {busy ? <><Loader2 size={18} className="spin" /> Opening the cabinet…</> : <><LogIn size={18} /> Log in <ArrowRight size={17} /></>}
           </button>
 
-          <p className="auth-footnote"><ShieldCheck size={13} /> Legacy account? We verify your old SHA-1 password and upgrade it to SHA-256 automatically on this login.</p>
+          <p className="auth-footnote"><ShieldCheck size={13} /> Legacy account? We verify your old SHA-1 password and upgrade it to SHA-256 automatically on this login. Crashed before? <Link to="/fix-account" className="auth-inline-link">Fix my old account</Link>.</p>
           <p className="auth-switch">New to Arcade Hub? <Link to="/signup">Create a free account <Sparkles size={13} /></Link></p>
         </form>
       </div>
     </div>
   )
 }
-

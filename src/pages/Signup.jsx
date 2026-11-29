@@ -7,6 +7,7 @@ import SEO from '../components/SEO.jsx'
 import { GoogleIcon } from './Login.jsx'
 import { validateUsername, validateEmail, validatePassword, normalizeUsername, passwordStrength } from '../utils/validation.js'
 import { sendEmailCode, verifyEmailCode } from '../services/emailCodes.js'
+import { classifyEmailError } from '../services/emailGuard.js'
 import { isFirebaseConfigured } from '../config.js'
 import { sfx } from '../services/sfx.js'
 import {
@@ -90,7 +91,7 @@ export default function Signup() {
       setCodeError('')
       toast('Verification code sent — check your inbox.', 'success')
     } catch (err) {
-      setError(err?.userMessage || 'Something went wrong. Please try again.')
+      setError(classifyEmailError(err))
     } finally {
       setBusy(false)
     }
@@ -109,7 +110,7 @@ export default function Signup() {
       toast('Welcome to Arcade Hub — account verified and ready!', 'success')
       navigate('/', { replace: true })
     } catch (err) {
-      setCodeError(err?.userMessage || 'That code did not work. Try again or resend.')
+      setCodeError(classifyEmailError(err))
     } finally {
       setBusy(false)
     }
@@ -123,7 +124,7 @@ export default function Signup() {
       setResendCooldown(45)
       toast('Fresh code sent.', 'success')
     } catch (err) {
-      setCodeError(err?.userMessage || 'Could not resend the code.')
+      setCodeError(classifyEmailError(err))
     }
   }
 

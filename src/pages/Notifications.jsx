@@ -2,11 +2,11 @@
 // Game invites deep-link straight into the room.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { listMyNotifications, markNotificationsRead } from '../services/db.js'
+import { listMyNotifications, markNotificationsReadByIds } from '../services/db.js'
 import { pushSupported, enablePushNotifications } from '../services/fcm.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import SEO from '../components/SEO.jsx'
-import { Megaphone, Lock, Gamepad2, BellOff, CheckCheck, Loader2, Bell, BellRing } from 'lucide-react'
+import { Megaphone, Lock, Gamepad2, BellOff, Loader2, Bell, BellRing } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
 import { useUI } from '../context/UIContext.jsx'
 
@@ -51,12 +51,7 @@ export default function Notifications() {
 
   useEffect(() => { load() }, [load])
 
-  const markAll = useCallback(async (scope) => {
-    await markNotificationsRead(scope)
-    await refreshBadges()
-    await load()
-    sfx.click()
-  }, [refreshBadges, load])
+  const [joiningId, setJoiningId] = useState(null)
 
   const visible = useMemo(() => {
     if (tab === 'global') return data.global.map((n) => ({ ...n, scope: 'global' }))
@@ -66,10 +61,38 @@ export default function Notifications() {
 
   const isUnread = (n) => !(n.readBy || []).includes(profile?.uid)
 
+  // Auto-mark notifications as read the moment they render on screen.
+  // Local state flips instantly (no reload); the batch commit happens in the background.
+  useEffect(() => {
+    if (loading) return
+    const uid = profile?.uid
+    if (!uid) return
+    const unread = [...data.global, ...data.private].filter((n) => !(n.readBy || []).includes(uid))
+    if (unread.length === 0) return
+    const ids = unread.map((n) => n.id).filter(Boolean)
+    setData((d) => ({
+      global: d.global.map((n) => (ids.includes(n.id) ? { ...n, readBy: [...(n.readBy || []), uid] } : n)),
+      private: d.private.map((n) => (ids.includes(n.id) ? { ...n, readBy: [...(n.readBy || []), uid] } : n)),
+    }))
+    refreshBadges()
+    if (ids.length) markNotificationsReadByIds(ids).catch(() => {})
+  }, [data, loading, profile?.uid, refreshBadges])
+
   const handleInvite = async (n) => {
-    await markNotificationsRead('private')
+    if (joiningId) return
+    setJoiningId(n.id ?? n.roomCode)
+    // optimistic: instantly flip this invite to read
+    if (n.id) {
+      const uid = profile?.uid
+      setData((d) => ({
+        global: d.global.map((x) => (x.id === n.id && uid ? { ...x, readBy: [...(x.readBy || []), uid] } : x)),
+        private: d.private.map((x) => (x.id === n.id && uid ? { ...x, readBy: [...(x.readBy || []), uid] } : x)),
+      }))
+      markNotificationsReadByIds([n.id]).catch(() => {})
+    }
     refreshBadges()
     if (n.gameId && n.roomCode) navigate(`/game/${n.gameId}?room=${n.roomCode}`)
+    setJoiningId(null)
   }
 
   return (
@@ -88,7 +111,7 @@ export default function Notifications() {
               {pushDone ? 'Push on' : 'Enable push'}
             </button>
           )}
-          <button className="btn btn-ghost btn-sm" onClick={() => markAll(tab === 'all' ? 'all' : tab)}><CheckCheck size={16} /> Mark all as read</button>
+
         </div>
       </div>
 
@@ -129,7 +152,7 @@ export default function Notifications() {
                   <div className="notif-foot">
                     <span className={`notif-scope ${n.scope}`}>{n.scope === 'global' ? 'GLOBAL · from operator' : invite ? 'GAME INVITE' : 'PRIVATE'} · by {n.createdBy}</span>
                     {invite && n.roomCode && (
-                      <button className="btn btn-primary btn-sm" onClick={() => handleInvite(n)}>Join game <span className="room-code">{n.roomCode}</span></button>
+                      <button className="btn btn-primary btn-sm" onClick={() => handleInvite(n)} disabled={!!joiningId}>{joiningId ? <Loader2 size={14} className="spin" /> : null} Join game <span className="room-code">{n.roomCode}</span></button>
                     )}
                   </div>
                 </div>

@@ -1,5 +1,5 @@
 // Fair Copies — members-only temporary PDF library backed by Google Drive
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import SEO from '../components/SEO.jsx'
 import PdfViewer from '../components/PdfViewer.jsx'
@@ -47,10 +47,12 @@ export default function FairCopies() {
 
   useEffect(() => { load(currentFolder.id) }, [currentFolder.id, load])
 
+  const driveAreaRef = useRef(null)
   const enterFolder = useCallback(async (folder) => {
     setStack((s) => [...s, { id: folder.id, name: folder.name }])
     setQuery(''); setSearchResults(null)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    // Land under the toolbar where the files render — not at the top of the page
+    setTimeout(() => driveAreaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
   }, [])
 
   const goToBreadcrumb = useCallback((index) => {
@@ -145,7 +147,7 @@ export default function FairCopies() {
       </div>
 
       {/* Toolbar */}
-      <div className="drive-toolbar">
+      <div className="drive-toolbar fair-drive-anchor" ref={driveAreaRef}>
         <div className="drive-search">
           <Search size={18} />
           <input

@@ -21,6 +21,9 @@ import Login from './pages/Login.jsx'
 import Signup from './pages/Signup.jsx'
 import CompleteProfile from './pages/CompleteProfile.jsx'
 import NotFound from './pages/NotFound.jsx'
+import AuthAction from './pages/AuthAction.jsx'
+import FixAccount from './pages/FixAccount.jsx'
+import Wallet from './pages/Wallet.jsx'
 
 export default function App() {
   return (
@@ -43,6 +46,9 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/complete-profile" element={<CompleteProfile />} />
+        <Route path="/auth/action" element={<AuthAction />} />
+        <Route path="/fix-account" element={<FixAccount />} />
+        <Route path="/arc" element={<RequireAuth><Wallet /></RequireAuth>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </Layout>

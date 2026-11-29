@@ -93,7 +93,7 @@ service cloud.firestore {
       // A signed-in friend-add/remove flow may touch ONLY friendIds, and only with themselves.
       allow update: if isOperator()
         || (isOwner(uid)
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'banned', 'muted', 'verified']))
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'banned', 'muted', 'verified', 'arcCoins', 'arcWallet']))
         || (signedIn()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendIds'])
             && onlyMeChangedFriends());
@@ -190,10 +190,14 @@ service cloud.firestore {
       allow update, delete: if isOperator();
     }
 
+    // ?? ArcCoins economy (server-only via Render + Admin SDK) ??
+    match /arcWallet/{uid} {
+      allow read, write: if false;
+    }
+
     // ?? Default deny ??
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
-

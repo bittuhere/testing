@@ -879,14 +879,63 @@ export async function markNotificationsRead(scope) {
     if (n.id) batch.update(doc(db, 'notifications', n.id), { readBy: arrayUnion(cur.uid) })
   }
   await batch.commit().catch(() => {})
+  invalidateUnreadBadgeCache()
 }
+
+/** Optimistic auto-read: mark a known list of ids read in one batch (no re-fetch). */
+export async function markNotificationsReadByIds(ids) {
+  const cur = await thisGetCurrent()
+  if (!cur || !ids?.length) return
+  const unique = [...new Set(ids.filter(Boolean))].slice(0, 450)
+  if (unique.length === 0) return
+  if (!isFirebaseConfigured) {
+    const setIds = new Set(unique)
+    const all = lsRead(LS.notifications, [])
+    for (const n of all) {
+      if (setIds.has(n.id) && !(n.readBy || []).includes(cur.uid)) n.readBy = [...(n.readBy || []), cur.uid]
+    }
+    lsWrite(LS.notifications, all)
+    window.dispatchEvent(new Event('ah:notifications'))
+    return
+  }
+  const batch = writeBatch(db)
+  for (const id of unique) batch.update(doc(db, 'notifications', id), { readBy: arrayUnion(cur.uid) })
+  await batch.commit().catch(() => {})
+  invalidateUnreadBadgeCache()
+  window.dispatchEvent(new Event('ah:notifications'))
+}
+
+// Module-level stale-while-revalidate cache — the navbar badge should never
+// re-hit Firestore more than once every 60s no matter who calls it.
+let badgeCache = { uid: null, at: 0, value: 0 }
 
 export async function unreadNotificationCount() {
   const cur = await thisGetCurrent()
   if (!cur) return 0
-  const { global, private: priv } = await listMyNotifications(100)
-  return [...global, ...priv].filter((n) => !(n.readBy || []).includes(cur.uid)).length
+  if (!isFirebaseConfigured) {
+    const all = lsRead(LS.notifications, [])
+    return all.filter((n) => !(n.readBy || []).includes(cur.uid) && (n.scope === 'global' || (n.targets || []).includes(cur.uid))).length
+  }
+  const nowTs = now()
+  if (badgeCache.uid === cur.uid && nowTs - badgeCache.at < 60_000) return badgeCache.value
+  // Minimal fetch: latest 25 global + latest 25 private (vs 100+100 before).
+  // readBy arrays can't be filtered server-side, so membership is checked client-side.
+  const col = collection(db, 'notifications')
+  const cutoff = nowTs - 90 * 24 * 3600 * 1000
+  const [g, p] = await Promise.all([
+    getDocs(query(col, where('scope', '==', 'global'), qLimit(25))),
+    getDocs(query(col, where('targets', 'array-contains', cur.uid), qLimit(25))),
+  ])
+  const count = [...g.docs, ...p.docs].filter((d) => {
+    const data = d.data()
+    return (data.ts || 0) >= cutoff && !(data.readBy || []).includes(cur.uid)
+  }).length
+  badgeCache = { uid: cur.uid, at: nowTs, value: count }
+  return count
 }
+
+/** Bust the cached badge count (e.g. right after marking notifications read). */
+export function invalidateUnreadBadgeCache() { badgeCache = { uid: null, at: 0, value: 0 } }
 
 // ════════════════════════════════════════════════════════════════════════════
 // SETTINGS / MAINTENANCE (operator)
@@ -1113,4 +1162,3 @@ export async function saveFcmToken(token) {
     return false
   }
 }
-

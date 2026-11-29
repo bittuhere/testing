@@ -1,5 +1,7 @@
-# Google AdSense ads.txt — replace ca-pub-PLACEHOLDER with your publisher ID
-# 1) Sign in to https://www.google.com/adsense/
-# 2) Copy the publisher ID (Settings → Account → Account information)
-# 3) Replace the line below and redeploy
-google.com, pub-5449109251750850, DIRECT, f08c47fec0942fa0
+# Arcade Hub ads.txt — Adsterra
+# Adsterra does NOT use ads.txt for its direct banners/social bar.
+# If you also run Adsterra "Direct Link"/popunder via an ad exchange, paste the
+# exact ads.txt lines THIS network gives you here (Account → Overview → ads.txt).
+# 1) Log in to https://adsterra.com
+# 2) Settings → Ads.txt / Developer → copy the seller lines
+# 3) Replace the line below and redeploy the site

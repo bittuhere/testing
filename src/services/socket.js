@@ -89,4 +89,3 @@ export function normalizeRoomState(state) {
 }
 
 export { isSocketConfigured }
-

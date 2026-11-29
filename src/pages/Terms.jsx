@@ -30,7 +30,7 @@ export default function Terms() {
         <p>Fair Copies is a temporary member-only convenience. Documents belong to their respective owners; Arcade Hub provides access, not ownership or redistribution rights. Do not bulk-download or re-host the archive. The feature terminates after April 2027.</p>
 
         <h2>6. Advertising</h2>
-        <p>Ads help keep the arcade free. Ads are served by Google AdSense; clicking your own ads or asking others to click them is prohibited and punishable by ban.</p>
+        <p>Ads help keep the arcade free. Ads are served by Adsterra; clicking your own ads or asking others to click them is prohibited and punishable by ban.</p>
 
         <h2>7. Termination</h2>
         <p>We may suspend or terminate accounts that breach these terms, with or without notice. You may delete your account data by requesting it via the contact page.</p>

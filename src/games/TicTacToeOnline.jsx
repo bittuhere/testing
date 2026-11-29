@@ -6,7 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import { getSocket, emitAck, isSocketConfigured, normalizeRoomState } from '../services/socket.js'
 import { listFriends, sendGameInvite } from '../services/db.js'
 import { sfx } from '../services/sfx.js'
-import { Users, Bot, Copy, Check, UserRound, Wifi, WifiOff, Send, RefreshCcw, DoorOpen, Crown } from 'lucide-react'
+import { Users, Bot, Copy, Check, UserRound, Wifi, WifiOff, Send, RefreshCcw, DoorOpen, Crown, Loader2 } from 'lucide-react'
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
 const winnerOf = (board) => {
@@ -54,10 +54,12 @@ export default function TicTacToeOnline() {
   const [screen, setScreen] = useState('menu') // menu | online | bot | local
   const [room, setRoom] = useState(null)
   const [roomError, setRoomError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState(null) // 'create' | 'join' | null
+  const busy = busyAction !== null
   const [copied, setCopied] = useState(false)
   const [friends, setFriends] = useState([])
   const [inviteTarget, setInviteTarget] = useState('')
+  const [inviting, setInviting] = useState(false)
   const [roomChat, setRoomChat] = useState([])
   const [chatDraft, setChatDraft] = useState('')
   const [joinCode, setJoinCode] = useState('')
@@ -129,9 +131,10 @@ export default function TicTacToeOnline() {
   }, [profile, toast, confirm])
 
   const createRoom = useCallback(async () => {
-    setBusy(true); setRoomError('')
+    if (busyAction) return
+    setBusyAction('create'); setRoomError('')
     const sock = attachSocket()
-    if (!sock) { setBusy(false); setRoomError('socket-missing'); return }
+    if (!sock) { setBusyAction(null); setRoomError('socket-missing'); return }
     try {
       const res = await emitAck(sock, 'room:create', { game: 'tictactoe' })
       if (res?.error) throw new Error(res.error)
@@ -140,14 +143,14 @@ export default function TicTacToeOnline() {
       sfx.select()
     } catch (e) {
       setRoomError(e.userMessage || e.message || 'Could not create the room.')
-    } finally { setBusy(false) }
-  }, [attachSocket])
+    } finally { setBusyAction(null) }
+  }, [attachSocket, busyAction])
 
   const joinRoom = useCallback(async (code) => {
-    if (!code) return
-    setBusy(true); setRoomError('')
+    if (!code || busyAction) return
+    setBusyAction('join'); setRoomError('')
     const sock = attachSocket()
-    if (!sock) { setBusy(false); setRoomError('socket-missing'); return }
+    if (!sock) { setBusyAction(null); setRoomError('socket-missing'); return }
     try {
       const res = await emitAck(sock, 'room:join', { game: 'tictactoe', code: code.trim().toUpperCase() })
       if (res?.error) throw new Error(res.error)
@@ -156,8 +159,8 @@ export default function TicTacToeOnline() {
       sfx.select()
     } catch (e) {
       setRoomError(e.userMessage || e.message || 'Could not join that room. Check the code.')
-    } finally { setBusy(false) }
-  }, [attachSocket])
+    } finally { setBusyAction(null) }
+  }, [attachSocket, busyAction])
 
   // Deep link ?room=CODE — auto join once profile is ready
   useEffect(() => {
@@ -183,15 +186,16 @@ export default function TicTacToeOnline() {
   }, [room?.code, toast])
 
   const inviteFriend = useCallback(async () => {
-    if (!inviteTarget || !room?.code) return
+    if (!inviteTarget || !room?.code || inviting) return
     const friend = friends.find((f) => f.uid === inviteTarget)
+    setInviting(true)
     try {
       socketRef.current?.emit('invite', { toUsername: friend?.username, game: 'tictactoe', code: room.code })
       await sendGameInvite({ targetUid: inviteTarget, gameId: 'tictactoe', gameName: 'Tic-Tac-Toe', roomCode: room.code })
       toast(`Invite sent to @${friend?.username}`, 'success')
       setInviteTarget('')
-    } catch (e) { toast(e?.userMessage || 'Could not send the invite.', 'error') }
-  }, [inviteTarget, room?.code, friends, toast])
+    } catch (e) { toast(e?.userMessage || 'Could not send the invite.', 'error') } finally { setInviting(false) }
+  }, [inviteTarget, inviting, room?.code, friends, toast])
 
   const sendRoomChat = useCallback(() => {
     const text = chatDraft.trim()
@@ -227,7 +231,7 @@ export default function TicTacToeOnline() {
           <p>Create a private room, share the code — or paste a friend&apos;s code to join instantly.</p>
           {isSocketConfigured ? (
             <>
-              <button className="btn btn-primary btn-block" onClick={createRoom} disabled={busy}>{busy ? 'Working…' : 'Create room'}</button>
+              <button className="btn btn-primary btn-block" onClick={createRoom} disabled={busy}>{busyAction === 'create' ? (<><Loader2 size={17} className="spin" /> Creating room…</>) : 'Create room'}</button>
               <div className="join-row">
                 <input
                   className="field-input join-input"
@@ -238,7 +242,7 @@ export default function TicTacToeOnline() {
                   onKeyDown={(e) => e.key === 'Enter' && joinRoom(joinCode)}
                   aria-label="Room code"
                 />
-                <button className="btn btn-secondary" onClick={() => joinRoom(joinCode)} disabled={busy || !joinCode.trim()}>Join</button>
+                <button className="btn btn-secondary" onClick={() => joinRoom(joinCode)} disabled={busy || !joinCode.trim()}>{busyAction === 'join' ? (<><Loader2 size={16} className="spin" /> Joining…</>) : 'Join'}</button>
               </div>
               {roomError && roomError !== 'socket-missing' && <p className="field-error-text">{roomError}</p>}
             </>
@@ -316,7 +320,7 @@ export default function TicTacToeOnline() {
               <option value="">Select a friend…</option>
               {friends.map((f) => <option key={f.uid} value={f.uid}>@{f.username}</option>)}
             </select>
-            <button className="btn btn-secondary" onClick={inviteFriend} disabled={!inviteTarget}><Send size={15} /> Invite</button>
+            <button className="btn btn-secondary" onClick={inviteFriend} disabled={!inviteTarget || inviting}>{inviting ? (<><Loader2 size={15} className="spin" /> Sending…</>) : (<><Send size={15} /> Invite</>)}</button>
           </div>
           {friends.length === 0 && <p className="field-hint">Add friends from the Friends page to invite them here in one tap.</p>}
         </div>
@@ -361,14 +365,17 @@ export default function TicTacToeOnline() {
           <div className="room-chat">
             <div className="room-chat-log">
               {roomChat.length === 0 && <p className="field-hint">Room chat is private to this match and disappears when you leave.</p>}
-              {roomChat.map((m, i) => (
-                <p key={i} className="room-chat-msg"><b>@{m.from}</b> {m.text}</p>
-              ))}
+              {roomChat.map((m, i) => {
+                const own = profile && (m.from === profile.username)
+                return (
+                  <div key={i} className={`rc-row ${own ? 'own' : ''}`}><div className="rc-bubble"><b>{own ? 'You' : '@' + m.from}</b>{m.text}</div></div>
+                )
+              })}
               <div ref={chatEndRef} />
             </div>
             <div className="room-chat-input">
               <input className="field-input" placeholder="Say something in the room…" value={chatDraft} onChange={(e) => setChatDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendRoomChat()} maxLength={300} aria-label="Room chat message" />
-              <button className="icon-btn" onClick={sendRoomChat} aria-label="Send"><Send size={18} /></button>
+              <button className="icon-btn" onClick={sendRoomChat} disabled={!chatDraft.trim()} aria-label="Send"><Send size={17} /></button>
             </div>
           </div>
         </>
@@ -376,4 +383,3 @@ export default function TicTacToeOnline() {
     </div>
   )
 }
-

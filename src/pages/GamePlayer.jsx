@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { getGame, LEADERBOARD_GAMES } from '../data/games.js'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useArc } from '../context/ArcContext.jsx'
+import ReviveAd from '../components/ReviveAd.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
@@ -43,6 +45,10 @@ export default function GamePlayer() {
   const [resetKey, setResetKey] = useState(0)
   const resetRef = useRef(null)
   const stagePanelRef = useRef(null)
+  const [reviveNonce, setReviveNonce] = useState(0)
+  const [reviveIndex, setReviveIndex] = useState(0)
+  const [reviveDismissed, setReviveDismissed] = useState(false)
+  const isPacMan = gameId === 'pacman'
   const [focus, setFocus] = useState(false)
   const isCanvas = !!CANVAS_GAMES[gameId]
   const isLeaderboard = LEADERBOARD_GAMES.some((g) => g.id === gameId)
@@ -67,12 +73,15 @@ export default function GamePlayer() {
   // Fired by canvas games after the crash animation completes
   const handleGameOver = useCallback(async (finalScore) => {
     const s = Math.floor(finalScore || 0)
+    setReviveDismissed(false)
     if (!isLeaderboard) return
     if (!profile) {
       setGameOverInfo({ score: s, needsAuth: true })
       return
     }
     setSubmitting(true)
+    // Optimistic overlay — revive is available instantly while the leaderboard write finishes
+    setGameOverInfo({ score: s, submitting: true })
     try {
       const result = await submitScore(gameId, s)
       setGameOverInfo({ score: s, isNewBest: result.isNewBest, best: result.best })
@@ -93,6 +102,19 @@ export default function GamePlayer() {
     setScore(0)
     setPhase('idle')
     setResetKey((k) => k + 1)
+    setReviveIndex(0)
+    setReviveDismissed(false)
+  }, [])
+
+  // Revive: hide the overlay, hand control back to the canvas game with 2s invulnerability
+  const handleRevive = useCallback(() => {
+    setGameOverInfo(null)
+    setScore((s) => s) // score continuity — the canvas game keeps its own state
+    setPhase('playing')
+    setReviveNonce((n) => n + 1)
+    setReviveIndex((i) => i + 1)
+    setReviveDismissed(false)
+    sfx.coin()
   }, [])
 
   const toggleSfx = useCallback(() => setSfxMuted(sfx.toggle()), [])
@@ -156,10 +178,11 @@ export default function GamePlayer() {
               <button className="icon-btn small" onClick={toggleSfx} aria-label={sfxMuted ? 'Unmute sounds' : 'Mute sounds'}>
                 {sfxMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
               </button>
-              <button className={`icon-btn small focus-toggle${focus ? ' focus-on' : ''}`} onClick={toggleFocus} aria-label={focus ? 'Exit focus mode' : 'Enter focus mode'} title={focus ? 'Exit focus (Esc)' : 'Focus mode'}>
-                {focus ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-                {focus && <span className="focus-exit-label">EXIT</span>}
-              </button>
+              {focus ? (
+                <button className="focus-toggle focus-on focus-exit-text" onClick={toggleFocus} aria-label="Exit focus mode" title="Exit focus (Esc)">EXIT</button>
+              ) : (
+                <button className="icon-btn small focus-toggle" onClick={toggleFocus} aria-label="Enter focus mode" title="Focus mode"><Maximize2 size={17} /></button>
+              )}
             </div>
           </div>
 
@@ -178,6 +201,7 @@ export default function GamePlayer() {
                 onScore={setScore}
                 onGameOver={handleGameOver}
                 registerReset={(fn) => { resetRef.current = fn }}
+                reviveNonce={reviveNonce}
               />
 
               {/* Overlays */}
@@ -199,12 +223,23 @@ export default function GamePlayer() {
                   {gameOverInfo.isNewBest && <div className="new-best-banner"><Sparkles size={17} /> NEW PERSONAL BEST!</div>}
                   {gameOverInfo.needsAuth && <p className="overlay-note">Sign in to save this score to the global leaderboard.</p>}
                   {gameOverInfo.submitError && <p className="overlay-note">{gameOverInfo.submitError}</p>}
-                  <div className="overlay-actions">
-                    <button className="btn btn-primary btn-lg" onClick={playAgain}><RotateCcw size={18} /> Play again</button>
-                    {gameOverInfo.needsAuth
-                      ? <Link className="btn btn-secondary btn-lg" to="/signup"><LogIn size={18} /> Sign up free</Link>
-                      : <Link className="btn btn-ghost btn-lg" to={`/leaderboard?game=${gameId}`}><ListOrdered size={18} /> Leaderboard</Link>}
-                  </div>
+                  {isCanvas && !reviveDismissed && (
+                    <ReviveAd
+                      gameName={game.name}
+                      reviveIndex={reviveIndex}
+                      isPacMan={isPacMan}
+                      onRevive={handleRevive}
+                      onDecline={() => setReviveDismissed(true)}
+                    />
+                  )}
+                  {(!isCanvas || reviveDismissed) && (
+                    <div className="overlay-actions">
+                      <button className="btn btn-primary btn-lg" onClick={playAgain}><RotateCcw size={18} /> Play again</button>
+                      {gameOverInfo.needsAuth
+                        ? <Link className="btn btn-secondary btn-lg" to="/signup"><LogIn size={18} /> Sign up free</Link>
+                        : <Link className="btn btn-ghost btn-lg" to={`/leaderboard?game=${gameId}`}><ListOrdered size={18} /> Leaderboard</Link>}
+                    </div>
+                  )}
                   {submitting && <p className="overlay-note">Saving score…</p>}
                 </div>
               )}
@@ -380,9 +415,6 @@ function MinecraftEmbed() {
       <div className="minecraft-topbar">
         <span className="chip chip-single"><span className="dot-live" /> Minecraft 26.3 · Eaglercraft</span>
         <div className="minecraft-actions">
-          <button className="icon-btn small" onClick={() => { try { const p = wrapRef.current?.requestFullscreen?.(); if (p && p.catch) p.catch(() => {}) } catch { /* best-effort */ } }} aria-label="Fullscreen">
-            <Maximize2 size={17} />
-          </button>
           <a className="icon-btn small" href={src} target="_blank" rel="noreferrer" aria-label="Open in new tab"><ExternalLink size={17} /></a>
         </div>
       </div>

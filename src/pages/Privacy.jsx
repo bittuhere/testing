@@ -25,7 +25,7 @@ export default function Privacy() {
           <li>To maintain leaderboards, friendships, chat, notifications and Fair Copies access.</li>
           <li>To moderate the community (abuse filter review, bans, mutes).</li>
           <li>To reply to contact messages.</li>
-          <li>To keep the lights on with non-intrusive advertising (Google AdSense — see §6).</li>
+          <li>To keep the lights on with non-intrusive advertising (Adsterra — see §6).</li>
         </ul>
 
         <h2>3. Fair Copies</h2>
@@ -37,8 +37,8 @@ export default function Privacy() {
         <h2>5. Your rights</h2>
         <p>You may request a copy, correction, or deletion of your account data at any time via the <a href="#/contact">contact page</a>. Operators can delete accounts and leaderboard entries; Firebase Authentication records may additionally be removed on request.</p>
 
-        <h2>6. Google AdSense &amp; third parties</h2>
-        <p>Google, as a third-party vendor, uses cookies to serve ads on this site. Google&apos;s use of the advertising cookie enables it and its partners to serve ads based on visits to this and/or other sites. You may opt out of personalised advertising by visiting <a href="https://www.google.com/settings/ads" target="_blank" rel="noreferrer">Google Ads Settings</a>. Third parties include: Google Firebase (auth + database), Google Drive API (Fair Copies), FormSubmit (contact delivery), Render (multiplayer server), and GitHub Pages (hosting).</p>
+        <h2>6. Adsterra &amp; third parties</h2>
+        <p>Adsterra, as a third-party ad network, may use cookies or similar technologies to serve and measure ads on this site, including ads based on visits to this and/or other sites. You can control cookies through your browser settings; disabling them may show fewer relevant ads but will not block the arcade. Third parties include: Adsterra (advertising), Google Firebase (auth + database), Google Drive API (Fair Copies), FormSubmit (contact delivery), Render (multiplayer server + email links), and GitHub Pages (hosting). Rewarded ads (ArcCoins) are served by the same network; watching is always optional and never required to play.</p>
 
         <h2>7. Children</h2>
         <p>Arcade Hub may be played by children but accounts should be created with a parent&apos;s or guardian&apos;s knowledge. We collect the minimum data necessary; no chat content is exposed publicly beyond the arcade rooms.</p>

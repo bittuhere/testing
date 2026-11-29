@@ -108,11 +108,30 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   }
 }
 
-export default function PacMan({ phase, setPhase, onScore, onGameOver, registerReset }) {
+export default function PacMan({ phase, setPhase, onScore, onGameOver, registerReset, reviveNonce = 0 }) {
   const canvasRef = useRef(null)
   const stateRef = useRef(freshState())
   const phaseRef = useRef(phase)
   phaseRef.current = phase
+  const reviveFirst = useRef(reviveNonce)
+
+  // Revive: 2 hearts restored, actors reset, ghosts can't touch you briefly
+  useEffect(() => {
+    if (reviveNonce === reviveFirst.current) return undefined
+    reviveFirst.current = reviveNonce
+    const s = stateRef.current
+    const nowT = performance.now()
+    s.lives = 2
+    s.crashElapsed = 0
+    s.reportedOver = false
+    s.frightenedTimer = 0
+    s.pausedUntil = nowT + 900
+    resetActors(s)
+    s.invulnerableUntil = nowT + 900 + 2500
+    phaseRef.current = 'playing'
+    setPhase?.('playing')
+    return undefined
+  }, [reviveNonce, setPhase])
 
   useEffect(() => {
     registerReset?.(() => {

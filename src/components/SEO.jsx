@@ -23,6 +23,14 @@ export default function SEO({ title, description, path = '' }) {
     set('meta[property="og:url"]', 'content', `${CONFIG.siteUrl}/#/${path}`)
     set('meta[name="twitter:title"]', 'content', fullTitle)
     set('meta[name="twitter:description"]', 'content', desc)
+    // Runtime canonical — correct on both the /testing/ and production deployments
+    let link = document.head.querySelector('link[rel="canonical"]')
+    if (!link) {
+      link = document.createElement('link')
+      link.setAttribute('rel', 'canonical')
+      document.head.appendChild(link)
+    }
+    link.setAttribute('href', `${CONFIG.siteUrl}/#/${path}`)
     return () => { document.title = 'Arcade Hub — Play Free Arcade Games Online' }
   }, [title, description, path])
   return null

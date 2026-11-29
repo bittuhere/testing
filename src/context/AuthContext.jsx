@@ -67,17 +67,21 @@ export function AuthProvider({ children }) {
     }
   }, [profile?.uid])
 
-  // Poll badges while signed in
+  // Poll badges while signed in — slow cadence + visibility-aware (Spark-plan friendly)
   useEffect(() => {
-    if (!profile) return
-    const t = setInterval(refreshBadges, 20000)
+    if (!profile) return undefined
+    const tick = () => { if (typeof document === 'undefined' || !document.hidden) refreshBadges() }
+    const t = setInterval(tick, 90000)
     const onAny = () => refreshBadges()
+    const onVisible = () => { if (!document.hidden) refreshBadges() }
     window.addEventListener('ah:chat', onAny)
     window.addEventListener('ah:notifications', onAny)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(t)
       window.removeEventListener('ah:chat', onAny)
       window.removeEventListener('ah:notifications', onAny)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [profile?.uid, refreshBadges])
 
@@ -90,6 +94,7 @@ export function AuthProvider({ children }) {
   const value = {
     profile,
     loading,
+    authReady: !loading,
     isOperator,
     mode: api.mode,
     unreadChat,

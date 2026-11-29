@@ -160,4 +160,3 @@ export function UIProvider({ children }) {
     </UIContext.Provider>
   )
 }
-

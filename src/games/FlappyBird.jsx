@@ -47,10 +47,12 @@ function freshState() {
   }
 }
 
-export default function FlappyBird({ phase, setPhase, onScore, onGameOver, registerReset }) {
+export default function FlappyBird({ phase, setPhase, onScore, onGameOver, registerReset, reviveNonce = 0 }) {
   const canvasRef = useRef(null)
   const stateRef = useRef(freshState())
   const phaseRef = useRef(phase)
+  const invulnUntilRef = useRef(0)
+  const reviveFirst = useRef(reviveNonce)
   phaseRef.current = phase
 
   useEffect(() => {
@@ -59,6 +61,25 @@ export default function FlappyBird({ phase, setPhase, onScore, onGameOver, regis
       onScore?.(0)
     })
   }, [registerReset, onScore])
+
+  // Revive: resume the SAME run — bird respawns mid-air, near pipes cleared, 2s shield
+  useEffect(() => {
+    if (reviveNonce === reviveFirst.current) return undefined
+    reviveFirst.current = reviveNonce
+    const s = stateRef.current
+    s.bird.y = PLAY_H * 0.4
+    s.bird.vy = 0
+    s.bird.rot = 0
+    s.bird.flashTimer = 0
+    s.crashElapsed = 0
+    s.reportedOver = false
+    s.screenShake = 0
+    s.pipes = s.pipes.filter((pipe) => pipe.x > W * 0.55)
+    invulnUntilRef.current = performance.now() + 2000
+    phaseRef.current = 'playing'
+    setPhase?.('playing')
+    return undefined
+  }, [reviveNonce, setPhase])
 
   const spawnFeathers = useCallback((x, y, count, color = '#fde68a') => {
     const s = stateRef.current
@@ -176,6 +197,7 @@ export default function FlappyBird({ phase, setPhase, onScore, onGameOver, regis
     const draw = () => {
       const s = stateRef.current
       const p = phaseRef.current
+      const invulnerable = p === 'playing' && performance.now() < invulnUntilRef.current
 
       ctx.save()
       if (s.screenShake > 0) {
@@ -260,6 +282,14 @@ export default function FlappyBird({ phase, setPhase, onScore, onGameOver, regis
         ctx.restore()
       }
 
+      if (invulnerable) {
+        ctx.save()
+        ctx.strokeStyle = 'rgba(59, 214, 255, 0.9)'
+        ctx.lineWidth = 3
+        ctx.setLineDash([6, 6])
+        ctx.beginPath(); ctx.arc(BIRD_X, s.bird.y, BIRD_R + 7 + Math.sin(performance.now() * 0.012) * 1.5, 0, Math.PI * 2); ctx.stroke()
+        ctx.restore()
+      }
       // Bird
       ctx.save()
       ctx.translate(BIRD_X, s.bird.y)
@@ -351,8 +381,8 @@ export default function FlappyBird({ phase, setPhase, onScore, onGameOver, regis
 
         // Ceiling
         if (s.bird.y - BIRD_R < 6) { s.bird.y = 6 + BIRD_R; s.bird.vy = 0 }
-        // Ground
-        if (s.bird.y + BIRD_R >= PLAY_H) { s.bird.y = PLAY_H - BIRD_R; triggerDeath(false) }
+        // Ground (ignored while revive shield is up)
+        if (s.bird.y + BIRD_R >= PLAY_H) { s.bird.y = PLAY_H - BIRD_R; if (performance.now() >= invulnUntilRef.current) triggerDeath(false); else s.bird.vy = Math.min(s.bird.vy, -120) }
 
         // Spawn pipes — frequency tightens slightly as the run goes on
         const spawnEvery = Math.max(1.18, 1.42 - s.score * 0.004)
@@ -377,7 +407,7 @@ export default function FlappyBird({ phase, setPhase, onScore, onGameOver, regis
             circleRectCollide(BIRD_X, s.bird.y, hitR, pipe.x, 0, PIPE_W, pipe.topH) ||
             circleRectCollide(BIRD_X, s.bird.y, hitR, pipe.x, pipe.bottomY, PIPE_W, PLAY_H - pipe.bottomY)
           ) {
-            triggerDeath(true)
+            if (performance.now() >= invulnUntilRef.current) triggerDeath(true)
           }
           if (pipe.x + PIPE_W < -40) s.pipes.splice(i, 1)
         }

@@ -48,7 +48,7 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
    and migrated without ever exposing the `secrets` collection to clients — AND enables username
    sign-in (it resolves username → email; without admin credentials on Render, username sign-in
    is unavailable and email sign-in still works).
-7. **AdSense** — replace `ca-pub-PLACEHOLDER` in `index.html`, `public/ads.txt`, `src/config.js`.
+7. **Adsterra** — create banners at adsterra.com, then set the `VITE_ADSTERRA_*` env vars (script + container id per slot + reward). Leave them blank and ad units collapse silently.
 8. **FCM push** — add the Web Push VAPID key as `VITE_FIREBASE_VAPID_KEY` and paste your Firebase
    client config into `public/firebase-messaging-sw.js`.
 9. **Canonical domain** — if your repo/site URL differs from `https://bittuhere.github.io/arcade-hub`,

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import { UIProvider, useUI } from './context/UIContext.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
+import { ArcProvider } from './context/ArcContext.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import App from './App.jsx'
 import './index.css'
@@ -35,10 +36,12 @@ createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
       <UIProvider>
         <AuthProvider>
-          <HashRouter>
-            <GlobalErrorReporter />
-            <App />
-          </HashRouter>
+          <ArcProvider>
+            <HashRouter>
+              <GlobalErrorReporter />
+              <App />
+            </HashRouter>
+          </ArcProvider>
         </AuthProvider>
       </UIProvider>
     </ErrorBoundary>

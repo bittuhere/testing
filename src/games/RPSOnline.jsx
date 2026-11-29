@@ -7,7 +7,7 @@ import { getSocket, emitAck, isSocketConfigured, normalizeRoomState } from '../s
 import { listFriends, sendGameInvite } from '../services/db.js'
 import { RockIcon, PaperIcon, ScissorsIcon, RpsChoice, rpsWinner } from '../components/RpsIcons.jsx'
 import { sfx } from '../services/sfx.js'
-import { Wifi, WifiOff, Users, Bot, Copy, Check, Send, DoorOpen, RefreshCcw, Hand, Swords, Crown } from 'lucide-react'
+import { Wifi, WifiOff, Users, Bot, Copy, Check, Send, DoorOpen, RefreshCcw, Hand, Swords, Crown, Loader2 } from 'lucide-react'
 
 export default function RPSOnline() {
   const { profile } = useAuth()
@@ -18,10 +18,15 @@ export default function RPSOnline() {
   const [screen, setScreen] = useState('menu') // menu | online | local | menu-bot
   const [room, setRoom] = useState(null)
   const [roomError, setRoomError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState(null) // 'create' | 'join' | null
+  const busy = busyAction !== null
   const [copied, setCopied] = useState(false)
   const [friends, setFriends] = useState([])
   const [inviteTarget, setInviteTarget] = useState('')
+  const [inviting, setInviting] = useState(false)
+  const [roomChat, setRoomChat] = useState([])
+  const [chatDraft, setChatDraft] = useState('')
+  const chatEndRef = useRef(null)
   const socketRef = useRef(null)
 
   // ── Local hotseat state ──
@@ -71,7 +76,12 @@ export default function RPSOnline() {
     socketRef.current = sock
     sock.on('room:state', (state) => setRoom(normalizeRoomState(state)))
     sock.on('room:event', (evt) => {
-      if (evt.type === 'notice') toast(evt.message || 'Connected.', 'info')
+      if (evt.type === 'chat') {
+        setRoomChat((prev) => [...prev.slice(-29), evt])
+        sfx.notify()
+      } else if (evt.type === 'notice') {
+        toast(evt.message || 'Connected.', 'info')
+      }
     })
     sock.on('invite', ({ from, code }) => {
       confirm({ title: `${from} invited you!`, message: 'Join their Rock Paper Scissors room right now?', confirmText: 'Join now' })
@@ -81,29 +91,30 @@ export default function RPSOnline() {
   }, [profile, toast, confirm])
 
   const createRoom = useCallback(async () => {
-    setBusy(true); setRoomError('')
+    if (busyAction) return
+    setBusyAction('create'); setRoomError('')
     const sock = attachSocket()
-    if (!sock) { setBusy(false); setRoomError('socket-missing'); return }
+    if (!sock) { setBusyAction(null); setRoomError('socket-missing'); return }
     try {
       const res = await emitAck(sock, 'room:create', { game: 'rpsonline' })
       if (res?.error) throw new Error(res.error)
       setRoom(normalizeRoomState(res.state) || null)
       setScreen('online'); sfx.select()
-    } catch (e) { setRoomError(e.userMessage || e.message || 'Could not create the room.') } finally { setBusy(false) }
-  }, [attachSocket])
+    } catch (e) { setRoomError(e.userMessage || e.message || 'Could not create the room.') } finally { setBusyAction(null) }
+  }, [attachSocket, busyAction])
 
   const joinRoom = useCallback(async (code) => {
-    if (!code) return
-    setBusy(true); setRoomError('')
+    if (!code || busyAction) return
+    setBusyAction('join'); setRoomError('')
     const sock = attachSocket()
-    if (!sock) { setBusy(false); setRoomError('socket-missing'); return }
+    if (!sock) { setBusyAction(null); setRoomError('socket-missing'); return }
     try {
       const res = await emitAck(sock, 'room:join', { game: 'rpsonline', code: code.trim().toUpperCase() })
       if (res?.error) throw new Error(res.error)
       setRoom(normalizeRoomState(res.state) || null)
       setScreen('online'); sfx.select()
-    } catch (e) { setRoomError(e.userMessage || e.message || 'Could not join that room.') } finally { setBusy(false) }
-  }, [attachSocket])
+    } catch (e) { setRoomError(e.userMessage || e.message || 'Could not join that room.') } finally { setBusyAction(null) }
+  }, [attachSocket, busyAction])
 
   useEffect(() => {
     if (deepRoom && profile && isSocketConfigured) joinRoom(deepRoom)
@@ -111,6 +122,7 @@ export default function RPSOnline() {
   }, [deepRoom, profile])
 
   useEffect(() => { listFriends().then(setFriends).catch(() => {}) }, [])
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [roomChat.length])
 
   const [joinCode, setJoinCode] = useState(deepRoom)
 
@@ -118,7 +130,7 @@ export default function RPSOnline() {
     const yes = await confirm({ title: 'Leave the room?', message: 'The room closes for both players.', confirmText: 'Leave', tone: 'danger' })
     if (!yes) return
     try { socketRef.current?.emit('room:leave', { code: room?.code }) } catch { /* ignore */ }
-    setRoom(null); setScreen('menu')
+    setRoom(null); setRoomChat([]); setChatDraft(''); setScreen('menu')
   }, [confirm, room?.code])
 
   const copyCode = useCallback(async () => {
@@ -126,18 +138,26 @@ export default function RPSOnline() {
   }, [room?.code, toast])
 
   const inviteFriend = useCallback(async () => {
-    if (!inviteTarget || !room?.code) return
+    if (!inviteTarget || !room?.code || inviting) return
     const friend = friends.find((f) => f.uid === inviteTarget)
+    setInviting(true)
     try {
       socketRef.current?.emit('invite', { toUsername: friend?.username, game: 'rpsonline', code: room.code })
       await sendGameInvite({ targetUid: inviteTarget, gameId: 'rpsonline', gameName: 'Rock Paper Scissors Online', roomCode: room.code })
       toast(`Invite sent to @${friend?.username}`, 'success')
       setInviteTarget('')
-    } catch (e) { toast(e?.userMessage || 'Could not send the invite.', 'error') }
-  }, [inviteTarget, room?.code, friends, toast])
+    } catch (e) { toast(e?.userMessage || 'Could not send the invite.', 'error') } finally { setInviting(false) }
+  }, [inviteTarget, inviting, room?.code, friends, toast])
 
   // Belt-and-braces: room.players is normalised to an array at every setRoom site; guard the render too.
   const players = Array.isArray(room?.players) ? room.players : []
+  const sendRoomChat = useCallback(() => {
+    const text = chatDraft.trim()
+    if (!text) return
+    socketRef.current?.emit('room:chat', { code: room?.code, text })
+    setChatDraft('')
+  }, [chatDraft, room?.code])
+
   const mySlot = players.find((p) => p.uid === profile?.uid)?.slot // 'X' | 'O'
   const myChoiceMade = room?.choicesMade?.[mySlot]
   const pick = useCallback((choice) => {
@@ -158,10 +178,10 @@ export default function RPSOnline() {
           <p>Best of five against someone real. Both throws land at the same time — no peeking.</p>
           {isSocketConfigured ? (
             <>
-              <button className="btn btn-primary btn-block" onClick={createRoom} disabled={busy}>{busy ? 'Working…' : 'Create room'}</button>
+              <button className="btn btn-primary btn-block" onClick={createRoom} disabled={busy}>{busyAction === 'create' ? (<><Loader2 size={17} className="spin" /> Creating room…</>) : 'Create room'}</button>
               <div className="join-row">
                 <input className="field-input join-input" placeholder="ROOM CODE" value={joinCode} maxLength={8} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && joinRoom(joinCode)} aria-label="Room code" />
-                <button className="btn btn-secondary" onClick={() => joinRoom(joinCode)} disabled={busy || !joinCode.trim()}>Join</button>
+                <button className="btn btn-secondary" onClick={() => joinRoom(joinCode)} disabled={busy || !joinCode.trim()}>{busyAction === 'join' ? (<><Loader2 size={16} className="spin" /> Joining…</>) : 'Join'}</button>
               </div>
               {roomError && roomError !== 'socket-missing' && <p className="field-error-text">{roomError}</p>}
             </>
@@ -245,7 +265,7 @@ export default function RPSOnline() {
               <option value="">Select a friend…</option>
               {friends.map((f) => <option key={f.uid} value={f.uid}>@{f.username}</option>)}
             </select>
-            <button className="btn btn-secondary" onClick={inviteFriend} disabled={!inviteTarget}><Send size={15} /> Invite</button>
+            <button className="btn btn-secondary" onClick={inviteFriend} disabled={!inviteTarget || inviting}>{inviting ? (<><Loader2 size={15} className="spin" /> Sending…</>) : (<><Send size={15} /> Invite</>)}</button>
           </div>
         </div>
       )}
@@ -292,9 +312,26 @@ export default function RPSOnline() {
           ) : (
             <button className="btn btn-primary btn-lg" onClick={rematch}><RefreshCcw size={18} /> Rematch (both must vote)</button>
           )}
+
+          {/* In-room chat */}
+          <div className="room-chat">
+            <div className="room-chat-log">
+              {roomChat.length === 0 && <p className="field-hint">Room chat is private to this match and disappears when you leave.</p>}
+              {roomChat.map((m, i) => {
+                const own = profile && (m.from === profile.username)
+                return (
+                  <div key={i} className={`rc-row ${own ? 'own' : ''}`}><div className="rc-bubble"><b>{own ? 'You' : '@' + m.from}</b>{m.text}</div></div>
+                )
+              })}
+              <div ref={chatEndRef} />
+            </div>
+            <div className="room-chat-input">
+              <input className="field-input" placeholder="Say something in the room…" value={chatDraft} onChange={(e) => setChatDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendRoomChat()} maxLength={300} aria-label="Room chat message" />
+              <button className="icon-btn" onClick={sendRoomChat} disabled={!chatDraft.trim()} aria-label="Send"><Send size={17} /></button>
+            </div>
+          </div>
         </>
       )}
     </div>
   )
 }
-

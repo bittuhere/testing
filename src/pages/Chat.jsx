@@ -1,5 +1,7 @@
 // Arcade Hub — global chat + direct messages (abuse-filtered, seen/unseen, 14-day expiry)
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+// WhatsApp-style: conversation list ↔ full thread on mobile, two-pane on desktop,
+// day dividers, grouped bubbles, in-bubble time + read ticks, smart auto-scroll.
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   GLOBAL_CHANNEL, dmChannelId, subscribeMessages, sendMessage, markChannelRead,
@@ -14,18 +16,19 @@ import { getSocket, isSocketConfigured, emitAck } from '../services/socket.js'
 import { sfx } from '../services/sfx.js'
 import {
   MessagesSquare, Users, Send, Trash2, ShieldCheck, Clock3, Globe2, Swords, Loader2, Check, CheckCheck,
+  ChevronLeft, ChevronDown,
 } from 'lucide-react'
 
 const MULTIPLAYER_GAMES = GAMES.filter((g) => g.category === 'multiplayer')
 
-function dayLabel(ts) {
+const timeOnly = (ts) => new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+const dayKeyOf = (ts) => new Date(ts).toDateString()
+function dayDividerLabel(ts) {
   const d = new Date(ts), now = new Date()
-  const sameDay = d.toDateString() === now.toDateString()
+  if (d.toDateString() === now.toDateString()) return 'Today'
   const y = new Date(now); y.setDate(now.getDate() - 1)
-  const time = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
-  if (sameDay) return `Today · ${time}`
-  if (d.toDateString() === y.toDateString()) return `Yesterday · ${time}`
-  return `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${time}`
+  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
 export default function Chat() {
@@ -40,7 +43,12 @@ export default function Chat() {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [inviteGame, setInviteGame] = useState(MULTIPLAYER_GAMES[0]?.id || '')
+  const [inviteBusy, setInviteBusy] = useState(false)
+  // 'list' = conversation list (WhatsApp home), 'thread' = open chat — mobile only behaviour
+  const [mobileView, setMobileView] = useState('list')
+  const [showJump, setShowJump] = useState(false)
   const listRef = useRef(null)
+  const nearBottomRef = useRef(true)
 
   const activeFriend = useMemo(
     () => (activeChannel.startsWith('dm:') ? friends.find((f) => dmChannelId(profile.uid, f.uid) === activeChannel) : null),
@@ -54,6 +62,7 @@ export default function Chat() {
   // Subscribe to the active channel
   useEffect(() => {
     setLoadingMessages(true)
+    nearBottomRef.current = true // opening a chat re-anchors to the newest message
     const unsub = subscribeMessages(activeChannel, (msgs) => {
       setMessages(msgs)
       setLoadingMessages(false)
@@ -63,17 +72,38 @@ export default function Chat() {
     return unsub
   }, [activeChannel, refreshBadges])
 
-  // Auto-scroll on new messages
+  // Smart auto-scroll: follow new messages only when the reader is already at the bottom
   useEffect(() => {
     const el = listRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    if (nearBottomRef.current || messages.length === 0) {
+      el.scrollTop = el.scrollHeight
+      setShowJump(false)
+    } else {
+      setShowJump(true)
+    }
   }, [messages.length, activeChannel])
+
+  const onScroll = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    nearBottomRef.current = distance < 96
+    setShowJump(distance >= 160)
+  }, [])
+
+  const jumpToBottom = useCallback(() => {
+    nearBottomRef.current = true
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
+    setShowJump(false)
+  }, [])
 
   const submit = useCallback(async (e) => {
     e?.preventDefault()
     const text = draft.trim()
     if (!text || sending) return
     setSending(true)
+    nearBottomRef.current = true // always follow your own message
     try {
       const msg = await sendMessage(activeChannel, text)
       setDraft('')
@@ -98,9 +128,10 @@ export default function Chat() {
   }, [confirm, toast])
 
   const inviteToGame = useCallback(async () => {
-    if (!activeFriend) return
+    if (!activeFriend || inviteBusy) return
     const game = MULTIPLAYER_GAMES.find((g) => g.id === inviteGame)
     if (!game) return
+    setInviteBusy(true)
     try {
       // Create the room NOW so the invite deep-link lands both players in a live room.
       // The inviter is then whisked into the game lobby to wait for their friend.
@@ -125,18 +156,38 @@ export default function Chat() {
       navigate(`/game/${game.id}?room=${roomCode}`)
     } catch (err) {
       toast(err?.userMessage || 'Could not send the invite.', 'error')
+    } finally {
+      setInviteBusy(false)
     }
-  }, [activeFriend, inviteGame, profile, toast, navigate])
+  }, [activeFriend, inviteGame, inviteBusy, profile, toast, navigate])
+
+  const pickChannel = useCallback((ch) => {
+    setActiveChannel(ch)
+    setMobileView('thread')
+  }, [])
 
   const channelTitle = activeChannel === GLOBAL_CHANNEL ? 'Global Arcade Chat' : `@${activeFriend?.username || '…'}`
   const channelSub = activeChannel === GLOBAL_CHANNEL
     ? 'Everyone in the arcade hears you'
     : activeFriend?.online ? 'Online now' : 'Last seen recently'
 
+  // Pre-compute day dividers + message grouping (WhatsApp groups consecutive bubbles)
+  const rows = useMemo(() => {
+    const out = []
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]
+      const prev = messages[i - 1]
+      const showDay = !prev || dayKeyOf(prev.ts) !== dayKeyOf(msg.ts)
+      const grouped = !showDay && prev && prev.from === msg.from
+      out.push({ msg, showDay, grouped })
+    }
+    return out
+  }, [messages])
+
   return (
-    <div className="page container">
+    <div className="page container chat-page">
       <SEO title="Chat" description="Hang out in the Arcade Hub global chat or message friends directly — abuse filtered, seen ticks included." path="chat" />
-      <div className="page-head">
+      <div className="page-head chat-page-head">
         <div>
           <span className="eyebrow">Community</span>
           <h1 className="page-title">Chat &amp; <span className="hl">Rivals</span></h1>
@@ -145,14 +196,15 @@ export default function Chat() {
         <span className="chip chip-multiplayer"><ShieldCheck size={13} /> Filtered &amp; moderated</span>
       </div>
 
-      <div className="chat-layout">
-        {/* ── Sidebar: channels ── */}
+      <div className={`chat-layout ${mobileView === 'thread' ? 'mobile-thread' : 'mobile-list'}`}>
+        {/* ── Sidebar: conversation list (WhatsApp home) ── */}
         <aside className="chat-sidebar" aria-label="Conversations">
           <div className="chat-sidebar-head">
-            <strong>Conversations</strong>
+            <strong>Chats</strong>
+            <span className="chat-sidebar-count">{1 + friends.length}</span>
           </div>
           <div className="chat-channels">
-            <button className={`channel-item ${activeChannel === GLOBAL_CHANNEL ? 'active' : ''}`} onClick={() => setActiveChannel(GLOBAL_CHANNEL)}>
+            <button className={`channel-item ${activeChannel === GLOBAL_CHANNEL ? 'active' : ''}`} onClick={() => pickChannel(GLOBAL_CHANNEL)}>
               <span className="channel-globe"><Globe2 size={19} /></span>
               <span className="channel-txt">
                 <span className="channel-name">Global Arcade</span>
@@ -171,8 +223,8 @@ export default function Chat() {
             {friends.map((f) => {
               const ch = dmChannelId(profile.uid, f.uid)
               return (
-                <button key={f.uid} className={`channel-item ${activeChannel === ch ? 'active' : ''}`} onClick={() => setActiveChannel(ch)}>
-                  <Avatar name={f.username} color={f.avatarColor} size={34} />
+                <button key={f.uid} className={`channel-item ${activeChannel === ch ? 'active' : ''}`} onClick={() => pickChannel(ch)}>
+                  <Avatar name={f.username} color={f.avatarColor} size={40} />
                   <span className="channel-txt">
                     <span className="channel-name"><span className={`presence-dot ${f.online ? 'online' : ''}`} /> @{f.username}</span>
                     <span className="channel-preview">{f.online ? 'Online now' : 'Offline'}</span>
@@ -183,55 +235,72 @@ export default function Chat() {
           </div>
         </aside>
 
-        {/* ── Main thread ── */}
+        {/* ── Thread (WhatsApp chat screen) ── */}
         <section className="chat-main" aria-label={`Chat with ${channelTitle}`}>
           <header className="chat-header">
-            <MessagesSquare size={20} className="chat-header-icon" />
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <button className="icon-btn chat-back" onClick={() => setMobileView('list')} aria-label="Back to conversations"><ChevronLeft size={21} /></button>
+            {activeChannel === GLOBAL_CHANNEL
+              ? <span className="chat-header-avatar globe"><Globe2 size={19} /></span>
+              : <Avatar name={activeFriend?.username || '?'} color={activeFriend?.avatarColor} size={40} />}
+            <div className="chat-header-txt">
               <h3>{channelTitle}</h3>
-              <span>{channelSub}</span>
+              <span className={activeFriend?.online ? 'chat-presence online' : 'chat-presence'}>{channelSub}</span>
             </div>
             {activeFriend && (
               <div className="invite-cluster">
                 <select className="field-input invite-select" value={inviteGame} onChange={(e) => setInviteGame(e.target.value)} aria-label="Choose a game to invite to">
                   {MULTIPLAYER_GAMES.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
-                <button className="invite-fab" onClick={inviteToGame}><Swords size={14} /> Invite to play</button>
+                <button className="invite-fab" onClick={inviteToGame} disabled={inviteBusy}>
+                  {inviteBusy ? <Loader2 size={14} className="spin" /> : <Swords size={14} />} {inviteBusy ? 'Sending…' : 'Invite to play'}
+                </button>
               </div>
             )}
           </header>
 
-          <div className="chat-messages" ref={listRef} aria-live="polite">
+          <div className="chat-messages" ref={listRef} onScroll={onScroll} aria-live="polite">
             {loadingMessages && <div className="page-loading" style={{ minHeight: 120 }}><Loader2 size={22} className="spin" /></div>}
             {!loadingMessages && messages.length === 0 && (
               <div className="chat-empty">
-                <MessagesSquare size={40} strokeWidth={1.4} />
+                <MessagesSquare size={44} strokeWidth={1.4} />
                 <p><strong>Silence… for now.</strong><br />{activeChannel === GLOBAL_CHANNEL ? 'Be the first to say hello to the arcade.' : `Say hi to @${activeFriend?.username} — first message sets the tone.`}</p>
               </div>
             )}
-            {messages.map((msg) => {
+            {rows.map(({ msg, showDay, grouped }) => {
               const own = msg.from === profile.uid
               const seen = own && msg.readBy?.length > 1
               return (
-                <div key={msg.id} className={`msg-row ${own ? 'own' : ''}`}>
-                  {!own && <Avatar name={msg.fromName} color={msg.avatarColor} size={32} />}
-                  <div className="msg-col">
-                    <div className="msg-bubble">
-                      {!own && <span className="msg-author">@{msg.fromName}{msg.flagged ? ' · filtered' : ''}</span>}
-                      {msg.text}
-                      {msg.flagged && <div className="msg-flag">Masked by the abuse filter</div>}
-                    </div>
-                    <div className="msg-meta">
-                      <span>{dayLabel(msg.ts)}</span>
-                      {own && <span className={`seen-tick ${seen ? 'seen' : ''}`} title={seen ? 'Seen' : 'Delivered'}>{seen ? <CheckCheck size={14} /> : <Check size={14} />}</span>}
-                      {(own || isOperator) && (
-                        <button className="msg-delete" onClick={() => removeMessage(msg)} aria-label="Delete message" title="Delete message"><Trash2 size={13} /></button>
+                <Fragment key={msg.id}>
+                  {showDay && <div className="day-divider"><span>{dayDividerLabel(msg.ts)}</span></div>}
+                  <div className={`msg-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''}`}>
+                    {!own && (grouped
+                      ? <span className="msg-avatar-spacer" aria-hidden="true" />
+                      : <Avatar name={msg.fromName} color={msg.avatarColor} size={30} />)}
+                    <div className="msg-col">
+                      <div className="msg-bubble">
+                        {!own && !grouped && <span className="msg-author">@{msg.fromName}{msg.flagged ? ' · filtered' : ''}</span>}
+                        <span className="msg-text">{msg.text}</span>
+                        <span className="msg-foot">
+                          <span className="msg-time">{timeOnly(msg.ts)}</span>
+                          {own && <span className={`seen-tick ${seen ? 'seen' : ''}`} title={seen ? 'Seen' : 'Delivered'}>{seen ? <CheckCheck size={13} /> : <Check size={13} />}</span>}
+                        </span>
+                      </div>
+                      {(msg.flagged || own || isOperator) && (
+                        <div className="msg-meta">
+                          {msg.flagged && <span className="msg-flag">Masked by the abuse filter</span>}
+                          {(own || isOperator) && (
+                            <button className="msg-delete" onClick={() => removeMessage(msg)} aria-label="Delete message" title="Delete message"><Trash2 size={12} /></button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
-                </div>
+                </Fragment>
               )
             })}
+            {showJump && (
+              <button className="jump-bottom" onClick={jumpToBottom} aria-label="Jump to latest messages"><ChevronDown size={18} /></button>
+            )}
           </div>
 
           <form className="chat-input-row" onSubmit={submit}>
@@ -242,13 +311,15 @@ export default function Chat() {
               maxLength={500}
               disabled={profile.muted || sending}
               onChange={(e) => setDraft(e.target.value)}
+              autoComplete="off"
               aria-label="Type a message"
             />
-            <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim() || profile.muted} aria-label="Send message">
-              <Send size={18} />
+            {draft.length > 350 && <span className="char-counter">{500 - draft.length}</span>}
+            <button type="submit" className="send-fab" disabled={sending || !draft.trim() || profile.muted} aria-label="Send message">
+              {sending ? <Loader2 size={19} className="spin" /> : <Send size={19} />}
             </button>
           </form>
-          <p className="chat-note"><Clock3 size={11} /> Messages auto-delete after 14 days · 500 char limit · be kind — the filter is watching.</p>
+          <p className="chat-note"><Clock3 size={11} /> 14-day auto-delete · 500 char limit · play nice</p>
         </section>
       </div>
     </div>

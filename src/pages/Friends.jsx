@@ -59,7 +59,11 @@ export default function Friends() {
     }
   }, [search, toast, loadAll])
 
+  const [pendingId, setPendingId] = useState(null)
+
   const respond = useCallback(async (id, accept) => {
+    if (pendingId) return
+    setPendingId(id)
     try {
       await respondFriendRequest(id, accept)
       toast(accept ? 'Friend added! Welcome to the rivalry.' : 'Request declined.', accept ? 'success' : 'info')
@@ -68,20 +72,25 @@ export default function Friends() {
       loadAll()
     } catch (err) {
       toast(err?.userMessage || 'Could not update that request.', 'error')
+    } finally {
+      setPendingId(null)
     }
-  }, [toast, loadAll, refreshBadges])
+  }, [toast, loadAll, refreshBadges, pendingId])
 
   const remove = useCallback(async (friend) => {
     const yes = await confirm({ title: `Remove @${friend.username}?`, message: 'You can always add them again later with a fresh request.', confirmText: 'Remove', tone: 'danger' })
-    if (!yes) return
+    if (!yes || pendingId) return
+    setPendingId(friend.uid)
     try {
       await removeFriend(friend.uid)
       toast(`@${friend.username} removed from friends.`, 'info')
       loadAll()
     } catch (err) {
       toast(err?.userMessage || 'Could not remove friend.', 'error')
+    } finally {
+      setPendingId(null)
     }
-  }, [confirm, toast, loadAll])
+  }, [confirm, toast, loadAll, pendingId])
 
   const onlineCount = friends.filter((f) => f.online).length
 
@@ -136,8 +145,8 @@ export default function Friends() {
                   <b>@{req.fromName}</b>
                   <small>Wants to be your rival</small>
                 </div>
-                <button className="tiny-btn accept" onClick={() => respond(req.id, true)} title="Accept"><UserCheck size={16} /></button>
-                <button className="tiny-btn danger" onClick={() => respond(req.id, false)} title="Decline"><UserX size={16} /></button>
+                <button className="tiny-btn accept" onClick={() => respond(req.id, true)} disabled={!!pendingId} title="Accept">{pendingId === req.id ? '…' : <UserCheck size={16} />}</button>
+                <button className="tiny-btn danger" onClick={() => respond(req.id, false)} disabled={!!pendingId} title="Decline">{pendingId === req.id ? '…' : <UserX size={16} />}</button>
               </div>
             ))}
             {outgoing.map((req) => (
@@ -172,7 +181,7 @@ export default function Friends() {
               </div>
               <Link to={`/chat`} className="tiny-btn" title="Open chat"><MessageSquare size={15} /></Link>
               <Link to="/game/tictactoe" className="tiny-btn" title="Challenge to Tic-Tac-Toe"><Swords size={15} /></Link>
-              <button className="tiny-btn danger" onClick={() => remove(f)} title="Remove friend"><Trash2 size={15} /></button>
+              <button className="tiny-btn danger" onClick={() => remove(f)} disabled={!!pendingId} title="Remove friend">{pendingId === f.uid ? '…' : <Trash2 size={15} />}</button>
             </div>
           ))}
         </div>

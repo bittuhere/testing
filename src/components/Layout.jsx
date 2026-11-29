@@ -2,13 +2,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Coins,
   Bell, MessageSquare, Menu, X, LogOut, UserRound, ShieldCheck, Gamepad2, ChevronDown,
   Info, Wrench, FlaskConical, Home, Trophy, Users, Library,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useArc } from '../context/ArcContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import { sfx } from '../services/sfx.js'
 import Avatar from './Avatar.jsx'
+import LoadingScreen from './LoadingScreen.jsx'
 import AdUnit from './AdUnit.jsx'
 
 function Logo({ size = 40 }) {
@@ -48,7 +51,9 @@ function BottomNav({ unreadChat = 0 }) {
 
 export default function Layout({ children }) {
   const { profile, isOperator, logout, unreadChat, unreadNotif, settings, mode } = useAuth()
+  const { coins } = useArc()
   const { confirm } = useUI()
+  const { authReady } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
   const [dropOpen, setDropOpen] = useState(false)
   const [announceDismissed, setAnnounceDismissed] = useState(() => sessionStorage.getItem('ah.announce.dismissed') === '1')
@@ -81,6 +86,9 @@ export default function Layout({ children }) {
       </div>
     )
   }
+
+  // Auth still resolving — show the arcade splash instead of a flash of logged-out UI
+  if (!authReady) return <LoadingScreen />
 
   const navLink = (to, label) => (
     <NavLink key={to} to={to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>{label}</NavLink>
@@ -126,6 +134,12 @@ export default function Layout({ children }) {
           <div className="nav-actions">
             {/* Right side order: Notification → Options (hamburger) → Account */}
             {profile && (
+              <NavLink to="/arc" className="coin-chip" aria-label={`ArcCoins: ${coins} — open your wallet`} title="ArcCoins — tap to open your wallet">
+                <Coins size={16} aria-hidden="true" />
+                <span>{coins}</span>
+              </NavLink>
+            )}
+            {profile && (
               <NavLink to="/notifications" className="icon-btn" aria-label={`Notifications (${unreadNotif} unread)`}>
                 <Bell size={20} />
                 {unreadNotif > 0 && <span className="badge">{unreadNotif > 99 ? '99+' : unreadNotif}</span>}
@@ -150,6 +164,7 @@ export default function Layout({ children }) {
                           {isOperator && <span className="operator-pill"><ShieldCheck size={11} /> Operator</span>}
                         </div>
                       </div>
+                      <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>
                       <button role="menuitem" onClick={() => navigate('/profile')}><UserRound size={17} /> My Profile</button>
                       <button role="menuitem" onClick={() => navigate('/notifications')}><Bell size={17} /> Notifications</button>
                       <button role="menuitem" onClick={() => navigate('/friends')}><Users size={17} /> Friends</button>
@@ -179,6 +194,7 @@ export default function Layout({ children }) {
             <Link to="/friends"><Users size={17} /> Friends</Link>
             {profile ? (
               <>
+                <Link to="/arc"><Coins size={17} /> ArcCoins · {coins}</Link>
                 <Link to="/profile"><UserRound size={17} /> My Profile</Link>
                 {isOperator && <Link to="/admin"><ShieldCheck size={17} /> Admin Panel</Link>}
                 <button className="mobile-logout" onClick={handleLogout}><LogOut size={17} /> Log out</button>
