@@ -1,3 +1,4 @@
+/* Arcade Hub */
 # Arcade Hub
 
 A complete free online arcade — Flappy Bird, Pac-Man, Snake, Chrome Dino, Rock-Paper-Scissors,
