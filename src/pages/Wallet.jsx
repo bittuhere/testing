@@ -17,7 +17,7 @@ export default function Wallet() {
 
   useEffect(() => { refresh() }, [refresh])
 
-  const startAd = async () => {
+  const startAd = () => {
     if (watching) return
     if (!adCfg?.script) {
       toast('The ad network is not connected yet — ask the operator to finish the Adsterra setup.', 'info')
@@ -25,18 +25,25 @@ export default function Wallet() {
     }
     setWatching(true)
     setSecondsLeft(6)
-    const host = hostRef.current
-    if (host && host.dataset.injected !== '1') {
-      host.dataset.injected = '1'
-      const box = document.createElement('div')
-      box.id = adCfg.containerId
-      host.appendChild(box)
-      const script = document.createElement('script')
-      script.src = adCfg.script
-      script.async = true
-      host.appendChild(script)
-    }
   }
+
+  // Inject the reward ad only AFTER the host becomes visible — Adsterra's
+  // loader measures the container once at script execution; a display:none
+  // host is 0px wide and the unit never renders.
+  useEffect(() => {
+    if (!watching) return undefined
+    const host = hostRef.current
+    if (!host || host.dataset.injected === '1') return undefined
+    host.dataset.injected = '1'
+    const box = document.createElement('div')
+    box.id = adCfg.containerId
+    host.appendChild(box)
+    const script = document.createElement('script')
+    script.src = adCfg.script
+    script.async = true
+    host.appendChild(script)
+    return undefined
+  }, [watching, adCfg?.script, adCfg?.containerId])
 
   useEffect(() => {
     if (!watching || secondsLeft <= 0) return undefined
