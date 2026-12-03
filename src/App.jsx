@@ -2,6 +2,7 @@
 import { Routes, Route } from 'react-router-dom'
 import Layout from './components/Layout.jsx'
 import RequireAuth from './components/RequireAuth.jsx'
+import CONFIG from './config.js'
 
 import Home from './pages/Home.jsx'
 import Games from './pages/Games.jsx'
@@ -48,7 +49,7 @@ export default function App() {
         <Route path="/complete-profile" element={<CompleteProfile />} />
         <Route path="/auth/action" element={<AuthAction />} />
         <Route path="/fix-account" element={<FixAccount />} />
-        <Route path="/arc" element={<RequireAuth><Wallet /></RequireAuth>} />
+        <Route path="/arc" element={CONFIG.ads?.h5Ads ? <RequireAuth><Wallet /></RequireAuth> : <Wallet />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </Layout>

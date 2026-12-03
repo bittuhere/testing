@@ -13,6 +13,7 @@ import { sfx } from '../services/sfx.js'
 import Avatar from './Avatar.jsx'
 import LoadingScreen from './LoadingScreen.jsx'
 import AdUnit from './AdUnit.jsx'
+import CONFIG from '../config.js'
 
 function Logo({ size = 40 }) {
   return (
@@ -133,7 +134,7 @@ export default function Layout({ children }) {
 
           <div className="nav-actions">
             {/* Right side order: Notification → Options (hamburger) → Account */}
-            {profile && (
+            {profile && CONFIG.ads?.h5Ads && (
               <NavLink to="/arc" className="coin-chip" aria-label={`ArcCoins: ${coins} — open your wallet`} title="ArcCoins — tap to open your wallet">
                 <Coins size={16} aria-hidden="true" />
                 <span>{coins}</span>
@@ -164,7 +165,7 @@ export default function Layout({ children }) {
                           {isOperator && <span className="operator-pill"><ShieldCheck size={11} /> Operator</span>}
                         </div>
                       </div>
-                      <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>
+                      {CONFIG.ads?.h5Ads && <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>}
                       <button role="menuitem" onClick={() => navigate('/profile')}><UserRound size={17} /> My Profile</button>
                       <button role="menuitem" onClick={() => navigate('/notifications')}><Bell size={17} /> Notifications</button>
                       <button role="menuitem" onClick={() => navigate('/friends')}><Users size={17} /> Friends</button>
@@ -194,7 +195,7 @@ export default function Layout({ children }) {
             <Link to="/friends"><Users size={17} /> Friends</Link>
             {profile ? (
               <>
-                <Link to="/arc"><Coins size={17} /> ArcCoins · {coins}</Link>
+                {CONFIG.ads?.h5Ads && <Link to="/arc"><Coins size={17} /> ArcCoins · {coins}</Link>}
                 <Link to="/profile"><UserRound size={17} /> My Profile</Link>
                 {isOperator && <Link to="/admin"><ShieldCheck size={17} /> Admin Panel</Link>}
                 <button className="mobile-logout" onClick={handleLogout}><LogOut size={17} /> Log out</button>

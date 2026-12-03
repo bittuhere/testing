@@ -70,7 +70,8 @@ service cloud.firestore {
         && request.resource.data.uid.size() <= 128;
       allow update: if isOperator()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'createdAt']);
-      allow delete: if isOperator();
+      allow delete: if isOperator()
+        || (signedIn() && resource.data.type == 'invite' && request.auth.uid in resource.data.targets);
     }
 
     // ?? Email -> uid index (account recovery) ??

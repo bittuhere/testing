@@ -40,29 +40,23 @@ export const CONFIG = {
   // ── Multiplayer backend (Node.js on Render) — see server/ ───────────────
   socketUrl: env('VITE_SOCKET_URL') || 'https://arcade-hub-bittuhere.onrender.com',
 
-  // ── Monetisation (Adsterra) ──────────────────────────────────────────────
-  // AdSense blocks subpath/subdomain deployments, so Arcade Hub uses Adsterra.
-  // Create 728x90 (or responsive) banners for homeTop/gameSide/leaderboard and
-  // ONE "reward-style" banner for rewarded ad watches. Paste the script src and
-  // container id Adsterra gives you. Leave blank → the unit collapses silently.
-  adsterra: {
-    homeTop: {
-      script: env('VITE_ADSTERRA_HOME_SCRIPT') || '',
-      containerId: env('VITE_ADSTERRA_HOME_CONTAINER') || '',
+  // ── Monetisation ───────────────────────────────────────────────────────
+  // Google AdSense (banners + optional H5 Games rewarded ads). Set
+  // VITE_ADSENSE_CLIENT=ca-pub-… plus one VITE_ADSENSE_SLOT_* id per slot and
+  // the units turn on automatically. Set nothing → every unit collapses.
+  ads: {
+    adsenseClient: env('VITE_ADSENSE_CLIENT'), // ca-pub-…
+    adsenseSlots: {
+      homeTop: env('VITE_ADSENSE_SLOT_HOME'),
+      gameSide: env('VITE_ADSENSE_SLOT_GAME'),
+      leaderboard: env('VITE_ADSENSE_SLOT_LEADERBOARD'),
     },
-    gameSide: {
-      script: env('VITE_ADSTERRA_GAME_SCRIPT') || '',
-      containerId: env('VITE_ADSTERRA_GAME_CONTAINER') || '',
-    },
-    leaderboard: {
-      script: env('VITE_ADSTERRA_LEADERBOARD_SCRIPT') || '',
-      containerId: env('VITE_ADSTERRA_LEADERBOARD_CONTAINER') || '',
-    },
-    reward: {
-      script: env('VITE_ADSTERRA_REWARD_SCRIPT') || '',
-      containerId: env('VITE_ADSTERRA_REWARD_CONTAINER') || '',
-    },
+    // Master switch for the H5 Games Ads integration AND the ArcCoins
+    // economy (revives, wallet, coin chips). '/^on$/i' — set VITE_H5_ADS=ON
+    // (repo Variables or Secrets) to reveal it; anything else keeps it hidden.
+    h5Ads: /^on$/i.test(env('VITE_H5_ADS')),
   },
+
   // ArcCoins economy: 1 watched ad = 5 coins; revive = 10 + 5 × revives per 30-min window.
   arc: { adReward: 5, reviveBase: 10, reviveStep: 5, maxAdGrantsPerDay: 40 },
 

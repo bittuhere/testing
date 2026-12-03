@@ -759,6 +759,14 @@ const pingHandler = (_req, res) => {
 }
 app.get('/ping', pingHandler)
 app.head('/ping', pingHandler) // explicit HEAD support (Render allows HEAD probes)
+
+// Public room-existence probe — used by the Notifications page to disable an
+// invite's "Join" button once the room expired (2h idle sweep / empty room).
+// Returns only a boolean; room codes are random 6-char bearer codes shared in invites.
+app.get('/room/:code', (req, res) => {
+  const code = String(req.params.code || '').toUpperCase().trim().slice(0, 12)
+  res.json({ ok: true, exists: rooms.has(code) })
+})
 app.all('/ping', (_req, res) => res.status(405).json({ ok: false, error: 'Method not allowed' })) // anything else
 
 app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, uptime: process.uptime() }))

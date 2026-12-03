@@ -1,8 +1,9 @@
 // Arcade Hub — /arc  (wallet: balance, earn by watching ads, spend on revives)
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useArc } from '../context/ArcContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import CONFIG from '../config.js'
+import { initH5Ads, showRewardedAd, h5AdsActive } from '../services/h5ads.js'
 import SEO from '../components/SEO.jsx'
 import { sfx } from '../services/sfx.js'
 import { Coins, Play, Loader2, Sparkles, Heart, Info, Gamepad2, Zap } from 'lucide-react'
@@ -10,63 +11,56 @@ import { Coins, Play, Loader2, Sparkles, Heart, Info, Gamepad2, Zap } from 'luci
 export default function Wallet() {
   const { coins, grantFromAd, refresh } = useArc()
   const { toast } = useUI()
-  const adCfg = CONFIG.adsterra?.reward
   const [watching, setWatching] = useState(false)
-  const [secondsLeft, setSecondsLeft] = useState(0)
-  const hostRef = useRef(null)
 
   useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { if (h5AdsActive()) initH5Ads() }, [])
 
-  const startAd = () => {
+  const grantAdReward = async () => {
+    const out = await grantFromAd()
+    if (out?.ok) { toast('+5 ArcCoins — cha-ching!', 'success'); sfx.coin() }
+    else if (out?.error === 'cooldown') toast(`Slow down — wait ${out.waitSeconds}s between ads.`, 'info')
+    else if (out?.error === 'daily-cap') toast('Daily ad limit reached — come back tomorrow!', 'info')
+    else toast('Ad reward could not be credited. Try again.', 'error')
+  }
+
+  const startAd = async () => {
     if (watching) return
-    if (!adCfg?.script) {
-      toast('The ad network is not connected yet — ask the operator to finish the Adsterra setup.', 'info')
+    if (typeof window === 'undefined' || typeof window.adBreak !== 'function') {
+      if (!CONFIG.ads?.adsenseClient) {
+        toast('Rewarded ads are not connected yet — the operator still owes an AdSense approval.', 'info')
+        return
+      }
+      initH5Ads()
+      toast('Rewarded ad service is warming up — tap again in a few seconds.', 'info')
       return
     }
     setWatching(true)
-    setSecondsLeft(6)
+    const result = await showRewardedAd('arc_coin_reward')
+    setWatching(false)
+    if (result === 'viewed') await grantAdReward()
+    else if (result === 'dismissed') toast('Watch the full ad to earn ArcCoins.', 'info')
+    else toast('No rewarded ad available right now — try again later.', 'info')
   }
 
-  // Inject the reward ad only AFTER the host becomes visible — Adsterra's
-  // loader measures the container once at script execution; a display:none
-  // host is 0px wide and the unit never renders.
-  useEffect(() => {
-    if (!watching) return undefined
-    const host = hostRef.current
-    if (!host || host.dataset.injected === '1') return undefined
-    host.dataset.injected = '1'
-    const box = document.createElement('div')
-    box.id = adCfg.containerId
-    host.appendChild(box)
-    const script = document.createElement('script')
-    script.src = adCfg.script
-    script.async = true
-    host.appendChild(script)
-    return undefined
-  }, [watching, adCfg?.script, adCfg?.containerId])
-
-  useEffect(() => {
-    if (!watching || secondsLeft <= 0) return undefined
-    const t = setInterval(() => setSecondsLeft((v) => v - 1), 1000)
-    return () => clearInterval(t)
-  }, [watching, secondsLeft])
-
-  useEffect(() => {
-    if (watching && secondsLeft === 0) {
-      let cancelled = false
-      grantFromAd().then((out) => {
-        if (cancelled) return
-        if (out?.ok) { toast('+5 ArcCoins — cha-ching!', 'success'); sfx.coin() }
-        else if (out?.error === 'cooldown') toast(`Slow down, speedrunner — wait ${out.waitSeconds}s between ads.`, 'info')
-        else if (out?.error === 'daily-cap') toast('Daily ad limit reached — come back tomorrow!', 'info')
-        else toast('Ad reward could not be credited. Try again.', 'error')
-        setWatching(false)
-      })
-      return () => { cancelled = true }
-    }
-    return undefined
-  }, [watching, secondsLeft, grantFromAd, toast])
-
+  if (!CONFIG.ads?.h5Ads) {
+    // H5_ADS is OFF (or unset) — the ArcCoins economy is hidden from players.
+    return (
+      <div className="page container arc-page">
+        <SEO title="ArcCoins" description="ArcCoins — the Arcade Hub currency. Coming soon." path="arc" />
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">Arcade Hub</span>
+            <h1 className="page-title">Arc<span className="hl">Coins</span></h1>
+            <p className="page-sub">A little something is brewing in the vault.</p>
+          </div>
+        </div>
+        <div className="arc-note arc-note-soft" style={{ maxWidth: 520 }}>
+          <Gamepad2 size={15} /> ArcCoins are coming soon — watch tiny ads, stack coins, and revive mid-run when the pixels turn against you.
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="page container arc-page">
       <SEO title="ArcCoins" description="ArcCoins — the Arcade Hub currency. Watch ads, stack coins, and revive mid-game when the pixels turn against you." path="arc" />
@@ -84,12 +78,10 @@ export default function Wallet() {
           <div className="arc-balance-count">{coins}</div>
           <div className="arc-balance-label">ARCCOINS IN THE VAULT</div>
           <button className="btn btn-primary btn-lg arc-earn-btn" onClick={startAd} disabled={watching}>
-            {watching ? <><Loader2 size={19} className="spin" /> Watching ad… {secondsLeft}s</> : <><Play size={19} /> Watch ad · +5 <Coins size={17} /></>}
+            {watching ? <><Loader2 size={19} className="spin" /> Watching…</> : <><Play size={19} /> Watch ad · +5 <Coins size={17} /></>}
           </button>
           <p className="arc-fineprint">One ad = 5 ArcCoins · max 40 ads per day · 30s cooldown between ads</p>
-          {/* Reward ad renders here once the operator wires Adsterra (see README step 7) */}
-          <div ref={hostRef} className={`arc-reward-host${watching ? ' live' : ''}`} aria-hidden={!watching} />
-          {watching && <p className="arc-watching-hint"><Zap size={13} /> Keep this tab open — your coins land when the timer hits zero.</p>}
+          {watching && <p className="arc-watching-hint"><Zap size={13} /> Ad playing — your coins land when it finishes.</p>}
         </section>
 
         <section className="arc-rules-card">

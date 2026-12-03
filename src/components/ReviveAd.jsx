@@ -2,29 +2,29 @@
 // Rules: reviving spends ArcCoins (10 → 15 → 20… per 30-min window, server-enforced).
 // "No thanks" is ALWAYS present but locked for the first 5 seconds and styled
 // smaller than the Watch-Ad button. Clicking it reveals the normal game-over actions.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useArc } from '../context/ArcContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import { reviveCostFor, adReward } from '../services/arcWallet.js'
 import CONFIG from '../config.js'
+import { initH5Ads, showRewardedAd, h5AdsActive } from '../services/h5ads.js'
 import { sfx } from '../services/sfx.js'
 import { Coins, Play, Heart, Loader2, Zap, Ghost, X } from 'lucide-react'
 
-const AD_COUNTDOWN = 6
 const DECLINE_LOCK_SECONDS = 5
 
 export default function ReviveAd({ gameName, reviveIndex = 0, onRevive, onDecline, isPacMan = false }) {
   const { coins, grantFromAd, spendForRevive } = useArc()
   const { toast } = useUI()
-  const adCfg = CONFIG.adsterra?.reward
   const [watching, setWatching] = useState(false)
-  const [secondsLeft, setSecondsLeft] = useState(0)
   const [lockLeft, setLockLeft] = useState(DECLINE_LOCK_SECONDS)
   const [busy, setBusy] = useState(false)
-  const hostRef = useRef(null)
 
   const cost = reviveCostFor(reviveIndex)
   const canAfford = coins >= cost
+
+  const adsActive = h5AdsActive() // AdSense H5 Games Ads live (VITE_H5_ADS=ON + client)
+  useEffect(() => { if (adsActive) initH5Ads() }, [adsActive])
 
   // "No thanks" lock ticker
   useEffect(() => {
@@ -33,56 +33,31 @@ export default function ReviveAd({ gameName, reviveIndex = 0, onRevive, onDeclin
     return () => clearInterval(t)
   }, [lockLeft])
 
-  // Inject the reward ad only AFTER the host becomes visible.
-  // Adsterra's loader measures the container once at script execution — a
-  // display:none host is 0px wide and the unit never renders.
-  useEffect(() => {
-    if (!watching) return undefined
-    const host = hostRef.current
-    if (!host || host.dataset.injected === '1') return undefined
-    host.dataset.injected = '1'
-    const box = document.createElement('div')
-    box.id = adCfg.containerId
-    host.appendChild(box)
-    const script = document.createElement('script')
-    script.src = adCfg.script
-    script.async = true
-    host.appendChild(script)
-    return undefined
-  }, [watching, adCfg?.script, adCfg?.containerId])
+  const grantAdReward = async () => {
+    const out = await grantFromAd()
+    if (out?.ok) { toast(`+${adReward} ArcCoins`, 'success'); sfx.coin() }
+    else if (out?.error === 'cooldown') toast(`Ad cooldown — wait ${out.waitSeconds}s.`, 'info')
+    else if (out?.error === 'daily-cap') toast('Daily ad limit reached — come back tomorrow.', 'info')
+    else toast('Ad reward could not be credited.', 'error')
+  }
 
-  // Ad countdown ticker
-  useEffect(() => {
-    if (!watching || secondsLeft <= 0) return undefined
-    const t = setInterval(() => setSecondsLeft((v) => v - 1), 1000)
-    return () => clearInterval(t)
-  }, [watching, secondsLeft])
-
-  // Ad finished → credit coins
-  useEffect(() => {
-    if (watching && secondsLeft === 0) {
-      let cancelled = false
-      grantFromAd().then((out) => {
-        if (cancelled) return
-        if (out?.ok) { toast(`+${adReward} ArcCoins`, 'success'); sfx.coin() }
-        else if (out?.error === 'cooldown') toast(`Ad cooldown — wait ${out.waitSeconds}s.`, 'info')
-        else if (out?.error === 'daily-cap') toast('Daily ad limit reached — come back tomorrow.', 'info')
-        else toast('Ad reward could not be credited.', 'error')
-        setWatching(false)
-      })
-      return () => { cancelled = true }
-    }
-    return undefined
-  }, [watching, secondsLeft, grantFromAd, toast])
-
-  const startAd = () => {
+  const startAd = async () => {
     if (watching) return
-    if (!adCfg?.script) {
-      toast('Ads are not connected yet — the operator still owes us an Adsterra link.', 'info')
+    if (typeof window === 'undefined' || typeof window.adBreak !== 'function') {
+      if (!CONFIG.ads?.adsenseClient) {
+        toast('Rewarded ads are not connected yet — the operator still owes an AdSense approval.', 'info')
+        return
+      }
+      initH5Ads()
+      toast('Rewarded ad service is warming up — tap again in a few seconds.', 'info')
       return
     }
     setWatching(true)
-    setSecondsLeft(AD_COUNTDOWN)
+    const result = await showRewardedAd('arc_coin_reward')
+    setWatching(false)
+    if (result === 'viewed') await grantAdReward()
+    else if (result === 'dismissed') toast('Watch the full ad to earn ArcCoins.', 'info')
+    else toast('No rewarded ad available right now — try again later.', 'info')
   }
 
   const revive = async () => {
@@ -113,13 +88,11 @@ export default function ReviveAd({ gameName, reviveIndex = 0, onRevive, onDeclin
 
       <div className="revive-balance"><Coins size={17} /> <b>{coins}</b> ArcCoins</div>
 
-      {/* Reward ad surface */}
-      <div ref={hostRef} className={`revive-ad-host${watching ? ' live' : ''}`} aria-hidden={!watching} />
-      {watching && <p className="revive-ad-hint"><Zap size={13} /> Ad playing — reward lands in <b>{secondsLeft}s</b></p>}
+      {watching && <p className="revive-ad-hint"><Zap size={13} /> Ad playing — your coins land when it finishes.</p>}
 
       <div className="revive-actions">
         <button type="button" className="btn btn-secondary revive-watch-btn" onClick={startAd} disabled={watching}>
-          {watching ? <><Loader2 size={18} className="spin" /> Watching… {secondsLeft}s</> : <><Play size={19} /> Watch ad · +{adReward} <Coins size={17} /></>}
+          {watching ? <><Loader2 size={18} className="spin" /> Watching…</> : <><Play size={19} /> Watch ad · +{adReward} <Coins size={17} /></>}
         </button>
 
         <button type="button" className="btn btn-primary revive-confirm-btn" onClick={revive} disabled={busy || !canAfford || watching} title={canAfford ? `Revive for ${cost} ArcCoins` : `You need ${cost} ArcCoins — watch an ad first`}>

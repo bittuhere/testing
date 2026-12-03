@@ -905,6 +905,33 @@ export async function markNotificationsReadByIds(ids) {
   window.dispatchEvent(new Event('ah:notifications'))
 }
 
+/**
+ * Permanently delete notifications by id (invite cleanup).
+ * Only the invitee may delete their own game invites (enforced by Firestore
+ * rules: type == 'invite' AND the caller is in targets) — the operator may
+ * delete anything. Local/demo mode mirrors this with a straight id filter.
+ */
+export async function deleteNotificationsByIds(ids) {
+  const cur = await thisGetCurrent()
+  if (!cur) throw err('Sign in required.')
+  const unique = [...new Set((ids || []).filter(Boolean))].slice(0, 400)
+  if (unique.length === 0) return { ok: true, deleted: 0 }
+  if (!isFirebaseConfigured) {
+    const set = new Set(unique)
+    const all = lsRead(LS.notifications, [])
+    const kept = all.filter((n) => !set.has(n.id))
+    lsWrite(LS.notifications, kept)
+    window.dispatchEvent(new Event('ah:notifications'))
+    return { ok: true, deleted: all.length - kept.length }
+  }
+  const batch = writeBatch(db)
+  for (const id of unique) batch.delete(doc(db, 'notifications', id))
+  await batch.commit()
+  invalidateUnreadBadgeCache()
+  window.dispatchEvent(new Event('ah:notifications'))
+  return { ok: true, deleted: unique.length }
+}
+
 // Module-level stale-while-revalidate cache — the navbar badge should never
 // re-hit Firestore more than once every 60s no matter who calls it.
 let badgeCache = { uid: null, at: 0, value: 0 }

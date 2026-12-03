@@ -1,12 +1,17 @@
 // Arcade Hub — notifications: operator broadcasts + targeted private messages
-// Game invites deep-link straight into the room.
+// Game invites deep-link straight into the room. Repeated invites from the
+// same player for the same game collapse into ONE card — the Join button
+// always opens the newest room. Room liveness is probed against the
+// multiplayer server; once a room expires its Join button becomes "Expired".
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { listMyNotifications, markNotificationsReadByIds } from '../services/db.js'
+import { listMyNotifications, markNotificationsReadByIds, deleteNotificationsByIds } from '../services/db.js'
 import { pushSupported, enablePushNotifications } from '../services/fcm.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import SEO from '../components/SEO.jsx'
-import { Megaphone, Lock, Gamepad2, BellOff, Loader2, Bell, BellRing } from 'lucide-react'
+import CONFIG from '../config.js'
+import { getGame } from '../data/games.js'
+import { Megaphone, Lock, Gamepad2, BellOff, Loader2, Bell, BellRing, Trash2, X } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
 import { useUI } from '../context/UIContext.jsx'
 
@@ -22,12 +27,16 @@ const dayLabel = (ts) => {
 
 export default function Notifications() {
   const { profile, unreadNotif, refreshBadges } = useAuth()
-  const { toast } = useUI()
+  const { toast, confirm } = useUI()
   const [pushBusy, setPushBusy] = useState(false)
   const [pushDone, setPushDone] = useState(() => localStorage.getItem('ah.push.enabled') === '1')
   const [tab, setTab] = useState('all') // all | global | private
   const [data, setData] = useState({ global: [], private: [] })
   const [loading, setLoading] = useState(true)
+  const [joiningKey, setJoiningKey] = useState(null)
+  const [deletingKey, setDeletingKey] = useState(null)
+  // roomCode → 'checking' | true | false | 'unknown'
+  const [roomsAlive, setRoomsAlive] = useState({})
   const navigate = useNavigate()
 
   const enablePush = async () => {
@@ -51,18 +60,15 @@ export default function Notifications() {
 
   useEffect(() => { load() }, [load])
 
-  const [joiningId, setJoiningId] = useState(null)
-
   const visible = useMemo(() => {
     if (tab === 'global') return data.global.map((n) => ({ ...n, scope: 'global' }))
     if (tab === 'private') return data.private.map((n) => ({ ...n, scope: 'private' }))
     return [...data.global.map((n) => ({ ...n, scope: 'global' })), ...data.private.map((n) => ({ ...n, scope: 'private' }))].sort((a, b) => b.ts - a.ts)
   }, [data, tab])
 
-  const isUnread = (n) => !(n.readBy || []).includes(profile?.uid)
+  const isUnread = useCallback((n) => !(n.readBy || []).includes(profile?.uid), [profile?.uid])
 
   // Auto-mark notifications as read the moment they render on screen.
-  // Local state flips instantly (no reload); the batch commit happens in the background.
   useEffect(() => {
     if (loading) return
     const uid = profile?.uid
@@ -78,21 +84,119 @@ export default function Notifications() {
     if (ids.length) markNotificationsReadByIds(ids).catch(() => {})
   }, [data, loading, profile?.uid, refreshBadges])
 
-  const handleInvite = async (n) => {
-    if (joiningId) return
-    setJoiningId(n.id ?? n.roomCode)
-    // optimistic: instantly flip this invite to read
-    if (n.id) {
-      const uid = profile?.uid
-      setData((d) => ({
-        global: d.global.map((x) => (x.id === n.id && uid ? { ...x, readBy: [...(x.readBy || []), uid] } : x)),
-        private: d.private.map((x) => (x.id === n.id && uid ? { ...x, readBy: [...(x.readBy || []), uid] } : x)),
+  // Collapse repeated invites: one card per (sender, game), newest room wins.
+  const cards = useMemo(() => {
+    const gameNameFor = (n) => {
+      const g = getGame(n.gameId)
+      if (g?.name) return g.name
+      const m = /invited you to play (.+?)$/i.exec(n.title || '')
+      return m ? m[1].trim() : 'a multiplayer game'
+    }
+    const invites = visible.filter((n) => n.type === 'invite')
+    const singles = visible.filter((n) => n.type !== 'invite').map((n) => ({
+      kind: 'single', key: n.id ?? `${n.scope}-${n.ts}`, ts: n.ts, scope: n.scope, n, unread: isUnread(n),
+    }))
+    const groups = new Map()
+    for (const n of invites) {
+      const k = `${n.createdBy || '?'}::${n.gameId || 'game'}`
+      if (!groups.has(k)) groups.set(k, [])
+      groups.get(k).push(n)
+    }
+    const inviteCards = [...groups.entries()].map(([k, list]) => {
+      const items = [...list].sort((a, b) => b.ts - a.ts)
+      const latest = items[0]
+      const ids = items.map((x) => x.id).filter(Boolean)
+      return {
+        kind: 'inviteGroup',
+        key: k,
+        ids,
+        count: items.length,
+        n: latest,
+        ts: latest.ts,
+        scope: 'private',
+        roomCode: latest.roomCode || null,
+        gameId: latest.gameId,
+        gameName: gameNameFor(latest),
+        unread: items.some(isUnread),
+      }
+    })
+    return [...singles, ...inviteCards].sort((a, b) => b.ts - a.ts)
+  }, [visible, isUnread])
+
+  // Probe room liveness for invite room codes (unique set, hard-capped at 40).
+  useEffect(() => {
+    const codes = [...new Set(
+      cards.filter((c) => c.kind === 'inviteGroup' && c.roomCode).map((c) => c.roomCode)
+    )].slice(0, 40)
+    const missing = codes.filter((c) => roomsAlive[c] === undefined)
+    if (!missing.length) return undefined
+    setRoomsAlive((r) => {
+      const next = { ...r }
+      for (const c of missing) next[c] = 'checking'
+      return next
+    })
+    let cancelled = false
+    ;(async () => {
+      await Promise.all(missing.map(async (code) => {
+        const ctrl = new AbortController()
+        const t = setTimeout(() => ctrl.abort(), 6000)
+        try {
+          const res = await fetch(`${CONFIG.socketUrl}/room/${encodeURIComponent(code)}`, { signal: ctrl.signal })
+          const j = await res.json().catch(() => null)
+          if (cancelled) return
+          setRoomsAlive((r) => ({ ...r, [code]: j?.exists === true ? true : j?.exists === false ? false : 'unknown' }))
+        } catch {
+          if (!cancelled) setRoomsAlive((r) => ({ ...r, [code]: 'unknown' })) // probe failed — let the user try
+        } finally {
+          clearTimeout(t)
+        }
       }))
-      markNotificationsReadByIds([n.id]).catch(() => {})
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards])
+
+  const handleJoinGroup = async (card) => {
+    if (joiningKey) return
+    setJoiningKey(card.key)
+    const uid = profile?.uid
+    if (card.ids.length && uid) {
+      setData((d) => ({
+        global: d.global,
+        private: d.private.map((x) => (card.ids.includes(x.id) && !(x.readBy || []).includes(uid)
+          ? { ...x, readBy: [...(x.readBy || []), uid] }
+          : x)),
+      }))
+      markNotificationsReadByIds(card.ids).catch(() => {})
     }
     refreshBadges()
-    if (n.gameId && n.roomCode) navigate(`/game/${n.gameId}?room=${n.roomCode}`)
-    setJoiningId(null)
+    if (card.gameId && card.roomCode) navigate(`/game/${card.gameId}?room=${card.roomCode}`)
+    setJoiningKey(null)
+  }
+
+  const removeInvites = async (card) => {
+    if (deletingKey) return
+    if (card.count > 1) {
+      const ok = await confirm({
+        title: `Delete ${card.count} invites?`,
+        message: `This removes every ${card.gameName} invite from ${card.n.createdBy} (including older rooms). This cannot be undone.`,
+        confirmText: 'Delete all',
+        tone: 'danger',
+      })
+      if (!ok) return
+    }
+    setDeletingKey(card.key)
+    try {
+      await deleteNotificationsByIds(card.ids)
+      setData((d) => ({ global: d.global, private: d.private.filter((x) => !card.ids.includes(x.id)) }))
+      refreshBadges()
+      toast(card.count > 1 ? `${card.count} invites removed.` : 'Invite removed.', 'success')
+      sfx.coin()
+    } catch {
+      toast('Could not delete — the invite is still here. Try again.', 'error')
+    } finally {
+      setDeletingKey(null)
+    }
   }
 
   return (
@@ -102,7 +206,7 @@ export default function Notifications() {
         <div>
           <span className="eyebrow">Your inbox</span>
           <h1 className="page-title">Notifications <span className="hl">{unreadNotif > 0 ? `(${unreadNotif})` : ''}</span></h1>
-          <p className="page-sub"><strong>Global</strong> = announcements from the operator to every player. <strong>Private</strong> = messages or game invites meant only for you.</p>
+          <p className="page-sub"><strong>Global</strong> = announcements from the operator to every player. <strong>Private</strong> = messages or game invites meant only for you. Repeat invites from the same player are grouped together.</p>
         </div>
         <div className="notif-head-actions">
           {pushSupported() && (
@@ -126,7 +230,7 @@ export default function Notifications() {
 
       {loading ? (
         <div className="page-loading"><Loader2 size={28} className="spin" /><p>Checking the wire…</p></div>
-      ) : visible.length === 0 ? (
+      ) : cards.length === 0 ? (
         <div className="drive-empty">
           <BellOff size={46} strokeWidth={1.4} />
           <h3>All quiet on the arcade front</h3>
@@ -135,24 +239,57 @@ export default function Notifications() {
         </div>
       ) : (
         <div className="notif-list">
-          {visible.map((n) => {
-            const unread = isUnread(n)
-            const invite = n.type === 'invite'
+          {cards.map((card) => {
+            const n = card.n
+            const unread = card.unread
+            const invite = card.kind === 'inviteGroup'
+            const alive = invite && card.roomCode ? roomsAlive[card.roomCode] : undefined
             return (
-              <article key={n.id} className={`notif-card ${unread ? 'unread' : ''}`}>
-                <div className={`notif-icon ${invite ? 'invite' : n.scope === 'private' ? 'private' : ''}`}>
-                  {invite ? <Gamepad2 size={20} /> : n.scope === 'global' ? <Megaphone size={20} /> : <Lock size={20} />}
+              <article key={card.key} className={`notif-card ${unread ? 'unread' : ''}`}>
+                <div className={`notif-icon ${invite ? 'invite' : card.scope === 'private' ? 'private' : ''}`}>
+                  {invite ? <Gamepad2 size={20} /> : card.scope === 'global' ? <Megaphone size={20} /> : <Lock size={20} />}
                 </div>
                 <div className="notif-body">
                   <div className="notif-head">
-                    <strong>{n.title}</strong>
+                    <strong>
+                      {n.title}
+                      {invite && card.count > 1 && <span className="notif-count-badge">×{card.count}</span>}
+                    </strong>
                     <span className="notif-time">{dayLabel(n.ts)}</span>
                   </div>
-                  <p>{n.body}</p>
+                  <p>
+                    {invite && card.count > 1
+                      ? `${card.count} invites from ${n.createdBy} — joining opens the newest ${card.gameName} room${card.roomCode ? ` (${card.roomCode})` : ''}.`
+                      : n.body}
+                  </p>
                   <div className="notif-foot">
-                    <span className={`notif-scope ${n.scope}`}>{n.scope === 'global' ? 'GLOBAL · from operator' : invite ? 'GAME INVITE' : 'PRIVATE'} · by {n.createdBy}</span>
-                    {invite && n.roomCode && (
-                      <button className="btn btn-primary btn-sm" onClick={() => handleInvite(n)} disabled={!!joiningId}>{joiningId ? <Loader2 size={14} className="spin" /> : null} Join game <span className="room-code">{n.roomCode}</span></button>
+                    <span className={`notif-scope ${card.scope}`}>{card.scope === 'global' ? 'GLOBAL · from operator' : invite ? 'GAME INVITE' : 'PRIVATE'} · by {n.createdBy}</span>
+                    {invite && card.roomCode && (
+                      alive === false ? (
+                        <button type="button" className="btn btn-secondary btn-sm notif-expired" disabled title="This room expired — ask for a fresh invite">
+                          <X size={14} /> Expired
+                        </button>
+                      ) : (alive === 'checking' || alive === undefined) ? (
+                        <button type="button" className="btn btn-secondary btn-sm" disabled title="Checking whether the room is still open…">
+                          <Loader2 size={14} className="spin" /> Checking…
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => handleJoinGroup(card)} disabled={!!joiningKey}>
+                          {joiningKey === card.key ? <Loader2 size={14} className="spin" /> : null} Join game <span className="room-code">{card.roomCode}</span>
+                        </button>
+                      )
+                    )}
+                    {invite && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm notif-delete-btn"
+                        onClick={() => removeInvites(card)}
+                        disabled={deletingKey === card.key}
+                        aria-label={card.count > 1 ? `Delete all ${card.count} invites from ${n.createdBy}` : 'Delete invite'}
+                        title={card.count > 1 ? `Delete all ${card.count} invites` : 'Delete invite'}
+                      >
+                        {deletingKey === card.key ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
+                      </button>
                     )}
                   </div>
                 </div>

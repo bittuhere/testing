@@ -1,4 +1,3 @@
-/* Arcade Hub */
 # Arcade Hub
 
 A complete free online arcade — Flappy Bird, Pac-Man, Snake, Chrome Dino, Rock-Paper-Scissors,
@@ -49,7 +48,9 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
    and migrated without ever exposing the `secrets` collection to clients — AND enables username
    sign-in (it resolves username → email; without admin credentials on Render, username sign-in
    is unavailable and email sign-in still works).
-7. **Adsterra** — create banners at adsterra.com, then set the `VITE_ADSTERRA_*` env vars (script + container id per slot + reward). Leave them blank and ad units collapse silently.
+7. **Monetisation** — one network, two switches, everything else stays hidden:
+   - **Google AdSense (banners)** — create the display units (Home / Game sidebar / Leaderboard), then set `VITE_ADSENSE_CLIENT` (`ca-pub-…`) and `VITE_ADSENSE_SLOT_HOME`, `VITE_ADSENSE_SLOT_GAME`, `VITE_ADSENSE_SLOT_LEADERBOARD`. Units render automatically and collapse silently when unset. See `guides/ADSENSE_H5_GUIDE.md`.
+   - **Google H5 Games Ads (rewarded)** — the **ArcCoins economy** (revives + wallet). Set `VITE_H5_ADS=ON` AND `VITE_ADSENSE_CLIENT` with H5 Games Ads enabled on the account. Unset/anything-but-ON hides the entire economy — players never see it. Rewards are granted server-capped (+5 coins, 30s cooldown, 40/day). See `guides/ADSENSE_H5_GUIDE.md`.
 8. **FCM push** — add the Web Push VAPID key as `VITE_FIREBASE_VAPID_KEY` and paste your Firebase
    client config into `public/firebase-messaging-sw.js`.
 9. **Canonical domain** — if your repo/site URL differs from `https://bittuhere.github.io/arcade-hub`,

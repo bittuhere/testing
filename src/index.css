@@ -1303,7 +1303,7 @@ html { -webkit-text-size-adjust: 100%; }
 .room-chat-input .icon-btn { border-radius: 50%; width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--border-strong); background: var(--panel-3); }
 .room-chat-input .icon-btn:disabled { opacity: 0.4; }
 .fair-drive-anchor { scroll-margin-top: 92px; }
-.focus-exit-text { font-family: var(--font-mono); font-weight: 800; letter-spacing: 1.4px; font-size: 0.78rem; color: #101018; background: var(--accent); border: 1px solid #101018; border-radius: 9px; height: 36px; padding: 0 14px; }
+.focus-toggle.focus-on.focus-exit-text { font-family: var(--font-mono); font-weight: 800; letter-spacing: 1.4px; font-size: 0.78rem; color: #101018; background: var(--accent); border: 1px solid #101018; border-radius: 9px; height: 36px; padding: 0 14px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* ── Auth-boot splash (slow networks) ─────────────────────────── */
@@ -1324,7 +1324,7 @@ html { -webkit-text-size-adjust: 100%; }
 @keyframes line-fade { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
 @media (prefers-reduced-motion: reduce) { .loading-logo, .loading-led { animation: none } }
 
-/* ═══════════ ArcCoins + Adsterra + auth action pages ═══════════ */
+/* ═══════════ ArcCoins + auth action pages ═══════════ */
 .coin-chip {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
   border-radius: 999px; border: 2px solid #5A4300; text-decoration: none;
@@ -1358,8 +1358,6 @@ html { -webkit-text-size-adjust: 100%; }
 .arc-balance-label { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 2.6px; color: var(--muted); }
 .arc-earn-btn { margin-top: 6px; min-width: 250px; justify-content: center; }
 .arc-fineprint { font-size: 0.72rem; color: var(--faint); }
-.arc-reward-host { display: none; width: 100%; margin-top: 8px; }
-.arc-reward-host.live { display: grid; place-items: center; min-height: 90px; }
 .arc-watching-hint { font-size: 0.78rem; color: #9BF0C9; display: flex; align-items: center; gap: 6px; }
 .arc-rules-card h2 { display: flex; align-items: center; gap: 9px; font-family: var(--font-display); font-size: 1.05rem; color: var(--text); margin-bottom: 16px; }
 .arc-rules-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
@@ -1381,8 +1379,6 @@ html { -webkit-text-size-adjust: 100%; }
 .revive-head strong { display: block; color: var(--text); font-size: 0.98rem; }
 .revive-head span { color: var(--muted); font-size: 0.78rem; }
 .revive-balance { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 0.9rem; color: #FFE98A; background: #241B00; border: 1px solid #5A4300; padding: 5px 14px; border-radius: 999px; }
-.revive-ad-host { display: none; }
-.revive-ad-host.live { display: grid; place-items: center; min-height: 70px; width: 100%; }
 .revive-ad-hint { font-size: 0.78rem; color: #9BF0C9; display: flex; align-items: center; gap: 6px; margin: 0; }
 .revive-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; width: 100%; }
 .revive-watch-btn { font-size: 0.92rem; }
@@ -1437,3 +1433,9 @@ html { -webkit-text-size-adjust: 100%; }
 .fix-account-steps li::marker { color: var(--accent); font-family: var(--font-mono); }
 .fix-account-foot { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.72rem; color: var(--faint); text-align: center; }
 @media (max-width: 560px) { .fix-account-card, .auth-action-card { padding: 22px 16px; } }
+
+/* ── Invite grouping + invite delete (Notifications) ── */
+.notif-count-badge { font-family: var(--font-mono); font-size: 0.64rem; font-weight: 800; color: #101018; background: var(--green, #3BD6A0); border-radius: 999px; padding: 2px 9px; margin-left: 8px; letter-spacing: 0.5px; vertical-align: 2px; }
+.notif-delete-btn { color: var(--faint); padding: 6px 10px; }
+.notif-delete-btn:hover:not(:disabled) { color: #FF8A8A; border-color: #4A2323; background: rgba(255, 112, 112, 0.08); }
+.notif-expired { opacity: 0.72; cursor: not-allowed; }

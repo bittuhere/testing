@@ -5,6 +5,7 @@ import { getGame, LEADERBOARD_GAMES } from '../data/games.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useArc } from '../context/ArcContext.jsx'
 import ReviveAd from '../components/ReviveAd.jsx'
+import CONFIG from '../config.js'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
@@ -223,7 +224,7 @@ export default function GamePlayer() {
                   {gameOverInfo.isNewBest && <div className="new-best-banner"><Sparkles size={17} /> NEW PERSONAL BEST!</div>}
                   {gameOverInfo.needsAuth && <p className="overlay-note">Sign in to save this score to the global leaderboard.</p>}
                   {gameOverInfo.submitError && <p className="overlay-note">{gameOverInfo.submitError}</p>}
-                  {isCanvas && !reviveDismissed && (
+                  {isCanvas && !reviveDismissed && CONFIG.ads?.h5Ads && (
                     <ReviveAd
                       gameName={game.name}
                       reviveIndex={reviveIndex}
@@ -232,7 +233,7 @@ export default function GamePlayer() {
                       onDecline={() => setReviveDismissed(true)}
                     />
                   )}
-                  {(!isCanvas || reviveDismissed) && (
+                  {(!isCanvas || reviveDismissed || !CONFIG.ads?.h5Ads) && (
                     <div className="overlay-actions">
                       <button className="btn btn-primary btn-lg" onClick={playAgain}><RotateCcw size={18} /> Play again</button>
                       {gameOverInfo.needsAuth
