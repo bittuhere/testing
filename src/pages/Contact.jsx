@@ -137,7 +137,7 @@ export default function Contact() {
           <div className="panel contact-card">
             <MessageSquareWarning size={22} />
             <h3>Report a player</h3>
-            <p>Name the account, the game, and what happened. Chat logs from the last 14 days are reviewable.</p>
+            <p>Name the account, the game, and what happened. Include any relevant details so the operator can investigate.</p>
           </div>
         </aside>
       </div>

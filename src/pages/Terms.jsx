@@ -10,7 +10,7 @@ export default function Terms() {
 
       <div className="prose">
         <h2>1. The service</h2>
-        <p>Arcade Hub offers free browser-based games, a global leaderboard, friend/chat features and (until April 2027) a Fair Copies PDF viewer. The service is provided “as is” without warranties of any kind.</p>
+        <p>Arcade Hub offers free browser-based games, a global leaderboard, friend features and (until April 2027) a Fair Copies PDF viewer. The service is provided “as is” without warranties of any kind.</p>
 
         <h2>2. Accounts</h2>
         <ul>
@@ -23,8 +23,8 @@ export default function Terms() {
         <h2>3. Leaderboards &amp; fair play</h2>
         <p>Score submissions are subject to automatic sanity checks. The operator may reset scores that are demonstrably impossible, and may void leaderboard results obtained by cheating, exploits or account sharing. Wins are yours to brag about; disputes go to the <a href="#/contact">contact page</a>.</p>
 
-        <h2>4. Chat &amp; conduct</h2>
-        <p>Chat is filtered for profanity and slurs, and messages expire after 14 days. Do not harass, threaten, sexualise minors, or post illegal content. Operators may mute or ban violations without prior notice.</p>
+        <h2>4. Community conduct</h2>
+        <p>Do not harass, threaten, sexualise minors, or use the service for illegal content. Operators may restrict or ban accounts that violate these terms.</p>
 
         <h2>5. Fair Copies</h2>
         <p>Fair Copies is a temporary member-only convenience. Documents belong to their respective owners; Arcade Hub provides access, not ownership or redistribution rights. Do not bulk-download or re-host the archive. The feature terminates after April 2027.</p>

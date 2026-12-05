@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>404 — Game Over</title>
+  <meta name="description" content="The cabinet you're looking for was unplugged, moved, or never existed. The rest of the arcade is still lit up." />
+  <link rel="canonical" href="https://yourdomain.com/404" />
+  <meta property="og:title" content="404 — Game Over" />
+  <meta property="og:description" content="The cabinet you're looking for was unplugged, moved, or never existed." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://yourdomain.com/404" />
+
+  <!-- Fonts: Bungee (display) · Inter (body) · JetBrains Mono (mono) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ═════════════════════════════════════════════════════════════════
+       Subset of Arcade Hub design system — only what NotFound uses.
+       Values copied verbatim from index.css.
+       ═════════════════════════════════════════════════════════════════ */
+    :root {
+      --bg: #101018;
+      --bg-2: #14141F;
+      --panel: #181824;
+      --panel-2: #1F1F2E;
+      --panel-3: #262638;
+      --border: #2C2C40;
+      --border-strong: #3A3A55;
+      --text: #F5F5FA;
+      --muted: #A0A0BC;
+      --faint: #6E6E8C;
+      --accent: #FFB400;
+      --accent-dark: #E09E00;
+      --accent-2: #FF4D8D;
+      --cyan: #3BD6FF;
+      --green: #00E0A4;
+      --red: #FF5A5A;
+      --purple: #B388FF;
+      --ink: #101018;
+      --shadow: 0 6px 0 rgba(0, 0, 0, 0.35);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --font-display: 'Bungee', 'Arial Black', system-ui, sans-serif;
+      --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-body);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    a { color: inherit; text-decoration: none; }
+    ::selection { background: var(--accent); color: var(--ink); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+    .container { width: min(1200px, 100% - 32px); margin-inline: auto; }
+    .page { padding: 34px 0 20px; }
+
+    /* ── Buttons ─────────────────────────────────────────────────── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--font-body); font-weight: 800; font-size: 0.95rem;
+      border: 2px solid var(--ink); border-radius: var(--radius-sm);
+      padding: 12px 22px; color: var(--ink);
+      background: var(--accent); box-shadow: 4px 4px 0 rgba(0,0,0,0.45);
+      transition: transform .12s ease, box-shadow .12s ease, filter .12s ease;
+      white-space: nowrap; user-select: none;
+    }
+    .btn:hover { transform: translate(-1px, -2px); box-shadow: 6px 6px 0 rgba(0,0,0,0.45); filter: brightness(1.05); }
+    .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(0,0,0,0.45); }
+    .btn-primary { background: var(--accent); color: var(--ink); }
+    .btn-ghost { background: transparent; color: var(--text); border-color: var(--border-strong); box-shadow: none; }
+    .btn-ghost:hover { background: var(--panel-2); box-shadow: none; }
+    .btn-lg { padding: 15px 30px; font-size: 1.05rem; border-radius: 14px; }
+
+    .hero-ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 26px; }
+
+    /* ── 404 ─────────────────────────────────────────────────────── */
+    .notfound {
+      min-height: 70vh; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      text-align: center; gap: 14px; padding: 40px 16px;
+    }
+    .notfound h1 {
+      font-family: var(--font-display);
+      font-size: clamp(4rem, 16vw, 7rem);
+      color: var(--accent);
+      text-shadow: 6px 6px 0 #3A2A00;
+      line-height: 1;
+    }
+    .insert-coin {
+      font-family: var(--font-mono);
+      color: var(--accent-2);
+      letter-spacing: 3px;
+      animation: blink 1.1s steps(2) infinite;
+      font-size: 0.9rem;
+    }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+    .notfound-zero { color: var(--accent-2); }
+    .notfound-sub {
+      font-family: var(--font-display);
+      letter-spacing: 1px;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+    .notfound-text { color: var(--faint); max-width: 420px; }
+
+    /* ── Motion safety (global kill-switch from index.css) ──────── */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001s !important;
+        transition-duration: 0.001s !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="page container notfound">
+    <p class="insert-coin">INSERT COIN TO CONTINUE</p>
+    <h1>4<span class="notfound-zero">0</span>4</h1>
+    <h2 class="notfound-sub">GAME OVER — page not found</h2>
+    <p class="notfound-text">The cabinet you're looking for was unplugged, moved, or never existed. The rest of the arcade is still lit up.</p>
+    <div class="hero-ctas" style="justify-content: center">
+      <a href="/" class="btn btn-primary btn-lg">
+        <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24"
+             fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/>
+          <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+        </svg>
+        Back to the lobby
+      </a>
+      <a href="/#/games" class="btn btn-ghost btn-lg">
+        <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24"
+             fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <line x1="6" x2="10" y1="11" y2="11"/>
+          <line x1="8" x2="8" y1="9" y2="13"/>
+          <line x1="15" x2="15.01" y1="12" y2="12"/>
+          <line x1="18" x2="18.01" y1="10" y2="10"/>
+          <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>
+        </svg>
+        Browse the cabinets
+      </a>
+    </div>
+  </div>
+</body>
+</html>

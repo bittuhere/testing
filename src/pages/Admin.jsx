@@ -1,5 +1,5 @@
 // Arcade Hub — operator admin panel
-// Sections: Overview · Users · Leaderboards · Notifications · Moderation · Inbox · Settings
+// Sections: Overview · Users · Leaderboards · Notifications · Inbox · Settings
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
@@ -9,8 +9,8 @@ import { LEADERBOARD_GAMES } from '../data/games.js'
 import { getLeaderboard, getProfileByUsername } from '../services/db.js'
 import * as admin from '../services/db.js'
 import {
-  LayoutDashboard, Users, Trophy, Megaphone, ShieldAlert, Inbox, Settings,
-  Loader2, Search, Download, Ban, MessageSquareOff, Trash2, ShieldCheck,
+  LayoutDashboard, Users, Trophy, Megaphone, Inbox, Settings,
+  Loader2, Search, Download, Ban, Trash2, ShieldCheck,
   Send, Globe2, Lock, Wrench, Save, AlertTriangle, UserRoundX,
 } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
@@ -20,7 +20,6 @@ const SECTIONS = [
   { id: 'users', label: 'Users', icon: Users },
   { id: 'leaderboards', label: 'Leaderboards', icon: Trophy },
   { id: 'notifications', label: 'Notifications', icon: Megaphone },
-  { id: 'moderation', label: 'Moderation', icon: ShieldAlert },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -50,7 +49,7 @@ export default function Admin() {
         <div>
           <span className="eyebrow">Operator console</span>
           <h1 className="page-title">Admin <span className="hl">Panel</span></h1>
-          <p className="page-sub">Full control: players, boards, broadcasts, moderation, site health. With great power…</p>
+          <p className="page-sub">Full control: players, boards, broadcasts, contact inbox, and site health.</p>
         </div>
         <span className="chip chip-leaderboard"><ShieldCheck size={13} /> Operator mode</span>
       </div>
@@ -69,7 +68,6 @@ export default function Admin() {
           {section === 'users' && <UsersSection />}
           {section === 'leaderboards' && <LeaderboardsSection />}
           {section === 'notifications' && <NotificationsSection />}
-          {section === 'moderation' && <ModerationSection />}
           {section === 'inbox' && <InboxSection />}
           {section === 'settings' && <SettingsSection />}
         </div>
@@ -87,8 +85,6 @@ function Overview({ stats, lbSnapshot, onRefresh }) {
     { b: stats.banned, s: 'banned' },
     { b: stats.plays, s: 'ranked runs' },
     { b: stats.scoreEntries, s: 'leaderboard entries' },
-    { b: stats.messagesToday, s: 'messages (24h)' },
-    { b: stats.flagged, s: 'flagged messages' },
     { b: stats.contact, s: 'contact messages' },
   ]
   return (
@@ -132,8 +128,8 @@ function UsersSection() {
   useEffect(() => { load('') }, [load])
 
   const exportCsv = useCallback(() => {
-    const header = 'username,email,role,banned,muted,created\n'
-    const rows = users.map((u) => [u.username, u.email, u.role, u.banned, u.muted, new Date(u.createdAt || 0).toISOString()].join(',')).join('\n')
+    const header = 'username,email,role,banned,created\n'
+    const rows = users.map((u) => [u.username, u.email, u.role, u.banned, new Date(u.createdAt || 0).toISOString()].join(',')).join('\n')
     const blob = new Blob([header + rows], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -163,20 +159,17 @@ function UsersSection() {
                   <span className="lb-user"><Avatar name={u.username} color={u.avatarColor} size={28} /><span>@{u.username}<small className="email-sub">{u.email}</small></span></span>
                 </td>
                 <td>{u.role === 'operator' ? <span className="status-pill status-active">operator</span> : 'player'}</td>
-                <td>{u.banned ? <span className="status-pill status-banned">banned</span> : u.muted ? <span className="status-pill status-muted">muted</span> : <span className="status-pill status-active">active</span>}</td>
+                <td>{u.banned ? <span className="status-pill status-banned">banned</span> : <span className="status-pill status-active">active</span>}</td>
                 <td>{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</td>
                 <td>
                   <div className="row-actions">
                     <button className="tiny-btn warn" title={u.banned ? 'Unban' : 'Ban'} onClick={async () => {
-                      const yes = await confirm({ title: u.banned ? `Unban @${u.username}?` : `Ban @${u.username}?`, message: u.banned ? 'They regain full access immediately.' : 'They will be locked out of chat, scoring and friends.', confirmText: u.banned ? 'Unban' : 'Ban', tone: u.banned ? 'primary' : 'danger' })
+                      const yes = await confirm({ title: u.banned ? `Unban @${u.username}?` : `Ban @${u.username}?`, message: u.banned ? 'They regain full access immediately.' : 'They will be locked out of the site, scoring, and friend features.', confirmText: u.banned ? 'Unban' : 'Ban', tone: u.banned ? 'primary' : 'danger' })
                       if (!yes) return
                       await admin.adminSetBanned(u.uid, !u.banned)
                       toast(u.banned ? 'Player unbanned.' : 'Player banned.', 'success')
                       load(search)
                     }}><Ban size={13} /></button>
-                    <button className="tiny-btn" title={u.muted ? 'Unmute' : 'Mute chat'} onClick={async () => { await admin.adminSetMuted(u.uid, !u.muted); toast(u.muted ? 'Chat unmuted.' : 'Chat muted.', 'success'); load(search) }}>
-                      <MessageSquareOff size={13} />
-                    </button>
                     <button className="tiny-btn danger" title="Delete player data" onClick={async () => {
                       const typed = await prompt2(confirm, u.username)
                       if (!typed) return
@@ -286,7 +279,7 @@ function NotificationsSection() {
         if (p) found.push(p.uid); else missing.push(n)
       }
       if (found.length) await admin.sendPrivateNotification({ targetUids: found, title: title.trim(), body: body.trim() })
-      toast(`Private message sent to ${found.length} player${found.length === 1 ? '' : 's'}${missing.length ? ` — not found: ${missing.join(', ')}` : ''}`, found.length ? 'success' : 'error')
+      toast(`Private notification sent to ${found.length} player${found.length === 1 ? '' : 's'}${missing.length ? ` — not found: ${missing.join(', ')}` : ''}`, found.length ? 'success' : 'error')
       if (!missing.length) { setTargets(''); setTitle(''); setBody('') }
     } catch (err) { toast(err?.userMessage || 'Send failed.', 'error') } finally { setBusy(false) }
   }
@@ -304,7 +297,7 @@ function NotificationsSection() {
       </form>
 
       <form className="panel" onSubmit={sendPrivate}>
-        <h3 className="side-title"><Lock size={17} /> Private message</h3>
+        <h3 className="side-title"><Lock size={17} /> Private notification</h3>
         <p className="field-hint">Target specific players — only they will ever see it. Separate usernames with commas.</p>
         <label className="field-label" htmlFor="notif-targets">Usernames</label>
         <input id="notif-targets" className="field-input" value={targets} onChange={(e) => setTargets(e.target.value)} placeholder="anurag, bittuhere, player_two" />
@@ -312,53 +305,8 @@ function NotificationsSection() {
         <input id="notif-title-2" className="field-input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="You have been selected…" />
         <label className="field-label" htmlFor="notif-body-2">Message</label>
         <textarea id="notif-body-2" className="field-input" rows={3} maxLength={500} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Private intel for these players only…" />
-        <button className="btn btn-secondary btn-block" style={{ marginTop: 14 }} disabled={busy}><Send size={16} /> Send private message</button>
+        <button className="btn btn-secondary btn-block" style={{ marginTop: 14 }} disabled={busy}><Send size={16} /> Send private notification</button>
       </form>
-    </div>
-  )
-}
-
-/* ─────────────────────────── Moderation ─────────────────────────── */
-function ModerationSection() {
-  const { toast, confirm } = useUI()
-  const [flagged, setFlagged] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try { setFlagged(await admin.adminFlaggedMessages(60)) } finally { setLoading(false) }
-  }, [])
-
-  useEffect(() => { load() }, [load])
-
-  return (
-    <div className="panel">
-      <div className="mini-lb-head">
-        <h4>Flagged by the abuse filter ({flagged.length})</h4>
-        <button className="tiny-btn" onClick={load}>Refresh</button>
-      </div>
-      <p className="field-hint" style={{ marginBottom: 12 }}>Messages that tripped the profanity filter. Delete offenders, then mute repeat abusers from the Users tab.</p>
-      {loading ? (
-        <div className="page-loading" style={{ minHeight: 80 }}><Loader2 size={22} className="spin" /></div>
-      ) : flagged.length === 0 ? (
-        <p className="field-hint" style={{ padding: '12px 4px' }}>No flagged messages. The arcade stays civil tonight.</p>
-      ) : (
-        <div className="flag-list">
-          {flagged.map((m) => (
-            <div key={m.id} className="flag-row">
-              <div className="flag-meta"><strong>@{m.fromName}</strong> · {new Date(m.ts).toLocaleString('en-IN')} · <span className="flag-hits">{(m.hits || []).join(', ')}</span></div>
-              <p className="flag-text">{m.text}</p>
-              <button className="tiny-btn danger" onClick={async () => {
-                const yes = await confirm({ title: 'Delete this message?', message: 'It disappears for everyone, everywhere.', confirmText: 'Delete', tone: 'danger' })
-                if (!yes) return
-                await admin.deleteMessage(m)
-                toast('Flagged message deleted.', 'success')
-                load()
-              }}><Trash2 size={13} /> Delete</button>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

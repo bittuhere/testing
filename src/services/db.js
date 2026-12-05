@@ -25,9 +25,8 @@ import CONFIG, { isFirebaseConfigured } from '../config.js'
 import { auth, db, googleProvider } from '../firebase.js'
 import {
   normalizeUsername, sha256, verifyPasswordHash,
-  avatarColorFor, threadIdFor,
+  avatarColorFor,
 } from '../utils/validation.js'
-import { filterMessage } from '../utils/abuse.js'
 
 const err = (userMessage, cause) => {
   const e = new Error(cause || userMessage)
@@ -50,7 +49,6 @@ const LS = {
   secrets: 'ah.local.secrets',
   usernames: 'ah.local.usernames',
   scores: 'ah.local.scores',
-  messages: 'ah.local.messages',
   friendReqs: 'ah.local.friendReqs',
   notifications: 'ah.local.notifications',
   contact: 'ah.local.contact',
@@ -68,7 +66,6 @@ const lsSecrets = () => lsRead(LS.secrets, {})
 const lsUsernames = () => lsRead(LS.usernames, {})
 const uid = () => 'u_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8)
 const now = () => Date.now()
-const FOURTEEN_DAYS = 14 * 24 * 60 * 60 * 1000
 
 // ════════════════════════════════════════════════════════════════════════════
 // AUTH & PROFILES
@@ -133,7 +130,6 @@ function buildProfile({ uid: uid_, username, email, provider }) {
     avatarColor: avatarColorFor(username),
     role: CONFIG.operators.includes(normalizeUsername(username)) ? 'operator' : 'user',
     banned: false,
-    muted: false,
     verified: true,
     provider: provider || 'password',
     createdAt: now(),
@@ -497,161 +493,6 @@ export async function getMyGameStat(gameId) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// CHAT (global + direct messages) — messages auto-expire after 14 days
-// ════════════════════════════════════════════════════════════════════════════
-export function dmChannelId(a, b) { return 'dm:' + threadIdFor(a, b) }
-export const GLOBAL_CHANNEL = 'global'
-
-export async function sendMessage(channel, rawText) {
-  const cur = await thisGetCurrent()
-  if (!cur) throw err('Sign in to chat.')
-  if (cur.muted) throw err('Your chat access has been muted by a moderator.')
-  if (cur.banned) throw err('Your account is banned.')
-  const text = String(rawText || '').trim()
-  if (!text) throw err('Type a message first.')
-  if (text.length > 500) throw err('Messages are limited to 500 characters.')
-  const { clean, flagged, hits } = filterMessage(text)
-  const msg = {
-    channel,
-    from: cur.uid,
-    fromName: cur.username,
-    avatarColor: cur.avatarColor || avatarColorFor(cur.username),
-    text: clean,
-    flagged,
-    hits: flagged ? hits : [],
-    ts: now(),
-    readBy: [cur.uid],
-    expireAt: now() + FOURTEEN_DAYS,
-  }
-  if (!isFirebaseConfigured) {
-    const all = lsRead(LS.messages, [])
-    all.push({ id: uid(), ...msg })
-    lsWrite(LS.messages, all.slice(-1500))
-    window.dispatchEvent(new Event('ah:chat'))
-    return { ...msg, id: 'local' }
-  }
-  // Firestore TTL policies need a Timestamp — write expireAt as one so the
-  // 14-day auto-deletion (enabled in the console) actually fires. The ms number
-  // stays in the demo path above.
-  const ref = await addDoc(collection(db, 'messages'), { ...msg, expireAt: Timestamp.fromMillis(msg.expireAt) })
-  return { id: ref.id, ...msg }
-}
-
-function visibleMessages(all, channel, max) {
-  const cutoff = now() - FOURTEEN_DAYS
-  return all
-    .filter((m) => m.channel === channel && m.ts >= cutoff && !m.deleted)
-    .sort((a, b) => a.ts - b.ts)
-    .slice(-max)
-}
-
-export async function fetchMessages(channel, max = 100) {
-  if (!isFirebaseConfigured) {
-    return visibleMessages(lsRead(LS.messages, []), channel, max)
-  }
-  try {
-    const snap = await getDocs(query(collection(db, 'messages'), where('channel', '==', channel), qLimit(300)))
-    return visibleMessages(snap.docs.map((d) => ({ id: d.id, ...d.data() })), channel, max)
-  } catch {
-    return []
-  }
-}
-
-/** Subscribe to a channel. cb(messagesArray). Returns unsubscribe. */
-export function subscribeMessages(channel, cb, max = 100) {
-  if (!isFirebaseConfigured) {
-    const handler = () => fetchMessages(channel, max).then(cb)
-    handler()
-    const iv = setInterval(handler, 2500)
-    window.addEventListener('ah:chat', handler)
-    return () => { clearInterval(iv); window.removeEventListener('ah:chat', handler) }
-  }
-  try {
-    return onSnapshot(
-      query(collection(db, 'messages'), where('channel', '==', channel), qLimit(300)),
-      (snap) => cb(visibleMessages(snap.docs.map((d) => ({ id: d.id, ...d.data() })), channel, max)),
-      () => cb([])
-    )
-  } catch {
-    cb([]); return () => {}
-  }
-}
-
-export async function markChannelRead(channel) {
-  const cur = await thisGetCurrent()
-  if (!cur) return
-  const msgs = await fetchMessages(channel, 100)
-  const unread = msgs.filter((m) => !(m.readBy || []).includes(cur.uid))
-  if (!unread.length) return
-  if (!isFirebaseConfigured) {
-    const all = lsRead(LS.messages, [])
-    for (const m of all) {
-      if (m.channel === channel && !(m.readBy || []).includes(cur.uid)) m.readBy = [...(m.readBy || []), cur.uid]
-    }
-    lsWrite(LS.messages, all)
-    window.dispatchEvent(new Event('ah:chat'))
-    return
-  }
-  const batch = writeBatch(db)
-  for (const m of unread.slice(0, 400)) {
-    batch.update(doc(db, 'messages', m.id), { readBy: arrayUnion(cur.uid) })
-  }
-  await batch.commit().catch(() => {})
-}
-
-export async function deleteMessage(message) {
-  const cur = await thisGetCurrent()
-  if (!cur) throw err('Sign in required.')
-  const mine = message.from === cur.uid
-  if (!mine && !isOperatorProfile(cur)) throw err('You can only delete your own messages.')
-  if (!isFirebaseConfigured) {
-    const all = lsRead(LS.messages, [])
-    const next = all.filter((m) => m.id !== message.id)
-    lsWrite(LS.messages, next)
-    window.dispatchEvent(new Event('ah:chat'))
-    return
-  }
-  await deleteDoc(doc(db, 'messages', message.id))
-}
-
-/** Unread counts for the signed-in user: { total, global, perThread: {channel:count} } */
-export async function getUnreadCounts() {
-  const cur = await thisGetCurrent()
-  if (!cur) return { total: 0, global: 0, perThread: {} }
-  const cutoff = now() - FOURTEEN_DAYS
-  const countFor = (msgs) => msgs.filter((m) => m.ts >= cutoff && m.from !== cur.uid && !(m.readBy || []).includes(cur.uid)).length
-
-  if (!isFirebaseConfigured) {
-    const all = lsRead(LS.messages, [])
-    const globalCount = countFor(all.filter((m) => m.channel === GLOBAL_CHANNEL))
-    const perThread = {}
-    for (const m of all) {
-      if (m.channel?.startsWith('dm:') && m.channel.includes(cur.uid) && m.ts >= cutoff && m.from !== cur.uid && !(m.readBy || []).includes(cur.uid)) {
-        perThread[m.channel] = (perThread[m.channel] || 0) + 1
-      }
-    }
-    const total = globalCount + Object.values(perThread).reduce((a, b) => a + b, 0)
-    return { total, global: globalCount, perThread }
-  }
-
-  const friendIds = await listFriendIds()
-  const channels = [GLOBAL_CHANNEL, ...friendIds.map((fid) => dmChannelId(cur.uid, fid))]
-  const perThread = {}
-  let globalCount = 0
-  for (const ch of channels) {
-    try {
-      const snap = await getDocs(query(collection(db, 'messages'), where('channel', '==', ch), qLimit(150)))
-      const msgs = snap.docs.map((d) => d.data())
-      const c = countFor(msgs)
-      if (ch === GLOBAL_CHANNEL) globalCount = c
-      else if (c) perThread[ch] = c
-    } catch { /* channel unreadable — skip */ }
-  }
-  const total = globalCount + Object.values(perThread).reduce((a, b) => a + b, 0)
-  return { total, global: globalCount, perThread }
-}
-
-// ════════════════════════════════════════════════════════════════════════════
 // FRIENDS
 // ════════════════════════════════════════════════════════════════════════════
 export async function listFriendIds() {
@@ -814,7 +655,7 @@ export async function sendPrivateNotification({ targetUids, title, body, type = 
   await addDoc(collection(db, 'notifications'), note)
 }
 
-/** Game invite notification — used by friends & chat "Invite to game". */
+/** Game invite notification — sent from the Friends page. */
 export async function sendGameInvite({ targetUid, gameId, gameName, roomCode }) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to invite players.')
@@ -1043,15 +884,6 @@ export async function adminSetBanned(uid_, banned) {
   await updateDoc(doc(db, 'users', uid_), { banned: !!banned, ...(banned ? { online: false } : {}) })
 }
 
-export async function adminSetMuted(uid_, muted) {
-  await requireOperator()
-  if (!isFirebaseConfigured) {
-    const users = lsUsers(); if (users[uid_]) users[uid_].muted = !!muted
-    lsWrite(LS.users, users); return
-  }
-  await updateDoc(doc(db, 'users', uid_), { muted: !!muted })
-}
-
 export async function adminDeleteUser(uid_) {
   await requireOperator()
   if (!isFirebaseConfigured) {
@@ -1116,17 +948,6 @@ export async function adminClearLeaderboard(gameId) {
   await batch.commit()
 }
 
-export async function adminFlaggedMessages(max = 50) {
-  await requireOperator()
-  if (!isFirebaseConfigured) {
-    return lsRead(LS.messages, []).filter((m) => m.flagged).sort((a, b) => b.ts - a.ts).slice(0, max)
-  }
-  try {
-    const snap = await getDocs(query(collection(db, 'messages'), where('flagged', '==', true), qLimit(max)))
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts)
-  } catch { return [] }
-}
-
 export async function adminContactMessages(max = 30) {
   await requireOperator()
   if (!isFirebaseConfigured) return lsRead(LS.contact, []).slice(0, max)
@@ -1139,26 +960,17 @@ export async function adminStats() {
   if (!isFirebaseConfigured) {
     const users = Object.values(lsUsers())
     const scores = lsRead(LS.scores, [])
-    const messages = lsRead(LS.messages, [])
-    const cutoff = now() - 24 * 3600 * 1000
     return {
       users: users.length,
       online: users.filter((u) => u.online).length,
       banned: users.filter((u) => u.banned).length,
       plays: scores.reduce((a, s) => a + (s.plays || 0), 0),
       scoreEntries: scores.length,
-      messagesToday: messages.filter((m) => m.ts >= cutoff).length,
-      flagged: messages.filter((m) => m.flagged).length,
       contact: lsRead(LS.contact, []).length,
     }
   }
-  const [usersSnap, msgsSnap] = await Promise.all([
-    getDocs(query(collection(db, 'users'), qLimit(500))),
-    getDocs(query(collection(db, 'messages'), qLimit(300))),
-  ])
+  const usersSnap = await getDocs(query(collection(db, 'users'), qLimit(500)))
   const users = usersSnap.docs.map((d) => d.data())
-  const msgs = msgsSnap.docs.map((d) => d.data())
-  const cutoff = now() - 24 * 3600 * 1000
   const lb = await adminLeaderboardSnapshot()
   return {
     users: users.length,
@@ -1166,8 +978,6 @@ export async function adminStats() {
     banned: users.filter((u) => u.banned).length,
     plays: Object.values(lb).reduce((a, g) => a + g.plays, 0),
     scoreEntries: Object.values(lb).reduce((a, g) => a + g.entries, 0),
-    messagesToday: msgs.filter((m) => m.ts >= cutoff).length,
-    flagged: msgs.filter((m) => m.flagged).length,
     contact: (await adminContactMessages(100)).length,
   }
 }

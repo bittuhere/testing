@@ -133,7 +133,7 @@ function sendCodeMail_(email, code) {
     bodyHtml:
       '<p style="margin:0 0 6px">Punch this one-time code into Arcade Hub to finish signing up:</p>'
       + '<div style="font-family:\'Courier New\',monospace;font-size:44px;letter-spacing:14px;text-indent:14px;text-align:center;background:#0B0B12;border:2px dashed #3BD6FF;border-radius:14px;padding:20px 8px;margin:16px 0;color:#FFFFFF;font-weight:700">' + code + '</div>'
-      + '<p style="margin:0">It expires in <b style="color:#FFD34D">10 minutes</b>. Arcade Hub staff will <b>never</b> ask you for this code — not in chat, not in DMs, not ever.</p>',
+      + '<p style="margin:0">It expires in <b style="color:#FFD34D">10 minutes</b>. Arcade Hub staff will <b>never</b> ask you to share this code with anyone.</p>',
     footnote: 'Didn’t try to sign up? Someone typed your email by mistake — ignore this message and the link does nothing.',
   });
   const text = 'Arcade Hub verification code: ' + code + '\nExpires in 10 minutes. Never share it with anyone.';

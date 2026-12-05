@@ -14,7 +14,7 @@ export default function Privacy() {
           <li><strong>Account data</strong> — username (lowercase, zero-or-one underscore), email address, and a salted password hash. New accounts use SHA-256; legacy accounts imported from the old database were stored with SHA-1 and are transparently upgraded to SHA-256 on first login. We never store or see plain-text passwords.</li>
           <li><strong>Profile data</strong> — avatar color, bio, favorite game, friends list, online status and last-seen time.</li>
           <li><strong>Gameplay data</strong> — best scores, play counts per game, and leaderboard entries (your username is publicly visible on leaderboards).</li>
-          <li><strong>Community data</strong> — messages you send (stored for 14 days, then purged automatically), abuse-filter flags when triggered, friend requests, notifications and read receipts.</li>
+          <li><strong>Community data</strong> — friend requests, notifications and game invitations.</li>
           <li><strong>Contact form data</strong> — name, email and message when you write to us (delivered by FormSubmit and copied to the admin inbox).</li>
           <li><strong>Technical data</strong> — standard logs (IP address, browser, device) inherent to serving the site; Google Analytics may collect anonymised statistics if configured.</li>
         </ul>
@@ -22,8 +22,8 @@ export default function Privacy() {
         <h2>2. How we use it</h2>
         <ul>
           <li>To run your account, authenticate you, and keep your session secure.</li>
-          <li>To maintain leaderboards, friendships, chat, notifications and Fair Copies access.</li>
-          <li>To moderate the community (abuse filter review, bans, mutes).</li>
+          <li>To maintain leaderboards, friendships, notifications and Fair Copies access.</li>
+          <li>To protect the service and enforce account bans when necessary.</li>
           <li>To reply to contact messages.</li>
           <li>To keep the lights on with non-intrusive advertising (Google AdSense — see §6).</li>
         </ul>
@@ -41,7 +41,7 @@ export default function Privacy() {
         <p>Google AdSense, as a third-party ad network, may use cookies or similar technologies to serve and measure ads on this site, including ads based on visits to this and/or other sites. You can control cookies through your browser settings; disabling them may show fewer relevant ads but will not block the arcade. Third parties include: Google AdSense (advertising, when enabled), Google Firebase (auth + database), Google Drive API (Fair Copies), FormSubmit (contact delivery), Render (multiplayer server + email links), and GitHub Pages (hosting). Rewarded ads (ArcCoins), when enabled, are served by Google (H5 Games Ads) and/or the display network; watching is always optional and never required to play.</p>
 
         <h2>7. Children</h2>
-        <p>Arcade Hub may be played by children but accounts should be created with a parent&apos;s or guardian&apos;s knowledge. We collect the minimum data necessary; no chat content is exposed publicly beyond the arcade rooms.</p>
+        <p>Arcade Hub may be played by children but accounts should be created with a parent&apos;s or guardian&apos;s knowledge. We collect the minimum data necessary; leaderboard usernames are visible publicly.</p>
 
         <h2>8. Changes</h2>
         <p>We may update this policy; material changes will be announced in-app with a site-wide banner.</p>

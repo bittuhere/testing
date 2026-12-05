@@ -13,11 +13,7 @@ rules_version = '2';
 //  - The operator (usernames `anurag` / `bittuhere`) is resolved via the usernames
 //    collection - no custom claims required. exists() guards are used so a MISSING
 //    operator doc never breaks rule evaluation for everyone else.
-//  - DM channels look like 'dm:<uidA>::<uidB>' (pair sorted client-side) and are
-//    readable/writable ONLY by their two participants (or the operator).
-//  - Chat/notification update rules are limited to `readBy` (seen receipts).
-//  - Messages auto-expire: enable a Firestore TTL policy on `expireAt` (console ->
-//    Firestore -> TTL) - not expressible in these rules.
+//  - Notifications may be read by their recipients; only readBy receipts can be updated.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -36,18 +32,6 @@ service cloud.firestore {
         (exists(/databases/$(database)/documents/usernames/bittuhere)
           && get(/databases/$(database)/documents/usernames/bittuhere).data.uid == request.auth.uid)
       );
-    }
-
-    // DM channels: caller must be one of the two uids embedded in the channel id.
-    // Uses a CONSTANT regex + string compares (dynamic regex arguments cause
-    // evaluation errors in Firestore rules, denying everything silently).
-    function isDmChannel(channel) {
-      return channel.matches('^dm:[A-Za-z0-9_-]+::[A-Za-z0-9_-]+$')
-        && (channel.split('::')[0] == 'dm:' + request.auth.uid
-            || channel.split('::')[1] == request.auth.uid);
-    }
-    function channelAllowed(channel) {
-      return channel == 'global' || isDmChannel(channel);
     }
 
     // Symmetric friendIds maintenance: an impostor may only add/remove THEMSELVES
@@ -90,11 +74,11 @@ service cloud.firestore {
       allow create: if isOwner(uid)
         && request.resource.data.username is string
         && request.resource.data.username.size() <= 20;
-      // Owner may edit own profile but NEVER role/banned/muted/verified.
+      // Owner may edit own profile but NEVER role/banned/verified.
       // A signed-in friend-add/remove flow may touch ONLY friendIds, and only with themselves.
       allow update: if isOperator()
         || (isOwner(uid)
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'banned', 'muted', 'verified', 'arcCoins', 'arcWallet']))
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'banned', 'verified', 'arcCoins', 'arcWallet']))
         || (signedIn()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendIds'])
             && onlyMeChangedFriends());
@@ -115,24 +99,6 @@ service cloud.firestore {
         && request.resource.data.avatarColor is string
         && request.resource.data.avatarColor.size() <= 16;
       allow delete: if isOperator();
-    }
-
-    // ?? Chat messages (14-day TTL - enable TTL policy on field `expireAt`) ??
-    // DM channels are readable/writable only by their two participants (or operator).
-    match /messages/{id} {
-      allow read: if signedIn() && (channelAllowed(resource.data.channel) || isOperator());
-      allow create: if signedIn()
-        && request.resource.data.from == request.auth.uid
-        && channelAllowed(request.resource.data.channel)
-        && request.resource.data.text is string
-        && request.resource.data.text.size() <= 500
-        && request.resource.data.channel is string
-        && request.resource.data.ts is number;
-      // Senders/recipients may ONLY update readBy (seen receipts); deletes by sender or operator
-      allow update: if signedIn() && channelAllowed(resource.data.channel)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
-      allow delete: if signedIn()
-        && (resource.data.from == request.auth.uid || isOperator());
     }
 
     // ?? Friend requests ??

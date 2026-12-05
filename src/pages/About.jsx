@@ -25,7 +25,7 @@ export default function About() {
         <h2>What we stand for</h2>
         <ul>
           <li><strong>Free, always.</strong> The arcade is supported by unobtrusive ads, never by paywalls on gameplay or leaderboards.</li>
-          <li><strong>Fair play.</strong> Hashed credentials (with automatic SHA-1 → SHA-256 upgrades for legacy accounts), abuse filtering in chat, and operator moderation keep the floor friendly.</li>
+          <li><strong>Fair play.</strong> Hashed credentials (with automatic SHA-1 → SHA-256 upgrades for legacy accounts) and operator review of account bans help keep the floor friendly.</li>
           <li><strong>Privacy by default.</strong> We store the minimum needed to run your account. No selling data, no creepy trackers. See the <Link to="/privacy">Privacy Policy</Link>.</li>
         </ul>
 
@@ -40,8 +40,8 @@ export default function About() {
         {[
           { icon: Gamepad2, title: 'Free games', text: 'No quarters, no pay-to-win. Open and play.' },
           { icon: Trophy, title: 'Real ranks', text: 'A leaderboard that actually means something.' },
-          { icon: Users, title: 'Real community', text: 'Friends, chats and rivalries included.' },
-          { icon: ShieldCheck, title: 'Safe floor', text: 'Filtered chat, verified accounts, real humans moderating.' },
+          { icon: Users, title: 'Real community', text: 'Friends, game invites and rivalries included.' },
+          { icon: ShieldCheck, title: 'Safe floor', text: 'Verified accounts, fair leaderboards, real humans moderating.' },
           { icon: Library, title: 'Fair Copies', text: 'Study documents, one login away, until April 2027.' },
           { icon: Heart, title: 'Made with care', text: 'Every pixel, sound and score tuned by hand.' },
         ].map(({ icon: Icon, title, text }) => (

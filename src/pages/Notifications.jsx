@@ -1,4 +1,4 @@
-// Arcade Hub — notifications: operator broadcasts + targeted private messages
+// Arcade Hub — notifications: operator broadcasts + targeted private alerts
 // Game invites deep-link straight into the room. Repeated invites from the
 // same player for the same game collapse into ONE card — the Join button
 // always opens the newest room. Room liveness is probed against the
@@ -201,12 +201,12 @@ export default function Notifications() {
 
   return (
     <div className="page container">
-      <SEO title="Notifications" description="Arcade Hub notifications — global broadcasts from the operator and private messages sent just for you." path="notifications" />
+      <SEO title="Notifications" description="Arcade Hub notifications — global broadcasts from the operator, private alerts, and game invites." path="notifications" />
       <div className="page-head">
         <div>
           <span className="eyebrow">Your inbox</span>
           <h1 className="page-title">Notifications <span className="hl">{unreadNotif > 0 ? `(${unreadNotif})` : ''}</span></h1>
-          <p className="page-sub"><strong>Global</strong> = announcements from the operator to every player. <strong>Private</strong> = messages or game invites meant only for you. Repeat invites from the same player are grouped together.</p>
+          <p className="page-sub"><strong>Global</strong> = announcements from the operator to every player. <strong>Private</strong> = alerts and game invites visible only to you. Repeat invites from the same player are grouped together.</p>
         </div>
         <div className="notif-head-actions">
           {pushSupported() && (

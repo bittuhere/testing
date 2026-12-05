@@ -1,4 +1,5 @@
 // Exercise the demo-mode (localStorage) data layer end-to-end in Node.
+process.env.VITE_FIREBASE_API_KEY = 'YOUR_TEST_KEY'
 import { JSDOM } from 'jsdom'
 
 const dom = new JSDOM('', { url: 'http://localhost/' })
@@ -11,7 +12,7 @@ g.navigator = dom.window.navigator
 g.dispatchEvent = () => {}
 dom.window.dispatchEvent = () => {}
 
-const db = await import('./src/services/db.js')
+const db = await import('../src/services/db.js')
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1) } else console.log('ok:', msg) }
 const errMsg = async (p) => { try { await p } catch (e) { return e.userMessage || e.message } return null }
@@ -38,12 +39,6 @@ const lb = await db.getLeaderboard('pacman', 10)
 assert(lb.length === 1 && lb[0].best === 1234 && lb[0].username === 'anurag', 'leaderboard entry written')
 const mine = await db.getMyGameStat('pacman')
 assert(mine.best === 1234 && mine.plays === 1, 'getMyGameStat')
-
-// ── chat: send global message, verify 14-day expiry filter shape ──
-const msg = await db.sendMessage('global', 'classic arcade night <@123>')
-assert(msg.fromName === 'anurag', 'message sent with metadata')
-const msgs = await db.fetchMessages('global', 10)
-assert(msgs.length === 1, 'message list returns the message')
 
 // ── friends ──
 await db.signOutUser()

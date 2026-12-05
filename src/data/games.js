@@ -35,7 +35,7 @@ export const GAMES = [
     id: 'tictactoe', name: 'Tic-Tac-Toe Online', art: 'tictactoe', category: 'multiplayer',
     tagline: 'Challenge friends or random rivals in real time.',
     accent: '#3BD6FF', plays: '96k', skill: 'Two players',
-    instructions: ['Create a room and share the 6-letter code', 'Or invite a friend directly from chat', 'Classic 3×3 — first to three in a row wins', 'Rematch instantly, loser goes first'],
+    instructions: ['Create a room and share the 6-letter code', 'Invite a friend from the Friends page', 'Classic 3×3 — first to three in a row wins', 'Rematch instantly, loser goes first'],
   },
   {
     id: 'rpsonline', name: 'Rock Paper Scissors Online', art: 'rpsonline', category: 'multiplayer',

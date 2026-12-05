@@ -14,16 +14,13 @@ export const useAuth = () => {
 export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [unreadChat, setUnreadChat] = useState(0)
   const [unreadNotif, setUnreadNotif] = useState(0)
   const [settings, setSettings] = useState({ maintenance: false, announcement: '' })
   const heartbeatRef = useRef(null)
 
   const refreshBadges = useCallback(async () => {
     try {
-      const [chat, notif] = await Promise.all([api.getUnreadCounts(), api.unreadNotificationCount()])
-      setUnreadChat(chat.total)
-      setUnreadNotif(notif)
+      setUnreadNotif(await api.unreadNotificationCount())
     } catch { /* non-fatal */ }
   }, [])
 
@@ -36,7 +33,7 @@ export function AuthProvider({ children }) {
       setProfile(p)
       setLoading(false)
       if (p) refreshBadges()
-      else { setUnreadChat(0); setUnreadNotif(0) }
+      else setUnreadNotif(0)
     })
     refreshSettings()
     const settingsTimer = setInterval(refreshSettings, 30000)
@@ -74,12 +71,10 @@ export function AuthProvider({ children }) {
     const t = setInterval(tick, 90000)
     const onAny = () => refreshBadges()
     const onVisible = () => { if (!document.hidden) refreshBadges() }
-    window.addEventListener('ah:chat', onAny)
     window.addEventListener('ah:notifications', onAny)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(t)
-      window.removeEventListener('ah:chat', onAny)
       window.removeEventListener('ah:notifications', onAny)
       document.removeEventListener('visibilitychange', onVisible)
     }
@@ -97,7 +92,6 @@ export function AuthProvider({ children }) {
     authReady: !loading,
     isOperator,
     mode: api.mode,
-    unreadChat,
     unreadNotif,
     settings,
     refreshBadges,

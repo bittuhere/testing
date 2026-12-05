@@ -2,7 +2,7 @@
   "name": "arcade-hub",
   "version": "1.0.0",
   "private": true,
-  "description": "Arcade Hub — play Flappy Bird, Pac-Man, Snake, Dino Run, online Tic-Tac-Toe and Rock-Paper-Scissors, browse Fair Copies (PDF library), chat with friends, and compete on global leaderboards.",
+  "description": "Arcade Hub — play Flappy Bird, Pac-Man, Snake, Dino Run, online Tic-Tac-Toe and Rock-Paper-Scissors, browse Fair Copies (PDF library), add friends, and compete on global leaderboards.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

@@ -6,11 +6,11 @@ import AdUnit from '../components/AdUnit.jsx'
 import GameArt from '../components/GameArt.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import {
-  Play, Trophy, Zap, ChevronRight, ShieldCheck, Users, MessagesSquare, Library,
+  Play, Trophy, Zap, ChevronRight, ShieldCheck, Users, Library,
   Gamepad2, Star, ArrowRight, Rocket,
 } from 'lucide-react'
 
-const TICKER = ['FLAPPY BIRD', 'PAC-MAN', 'SNAKE', 'DINO RUN', 'MINECRAFT 26.3', 'TIC-TAC-TOE ONLINE', 'ROCK PAPER SCISSORS', 'GLOBAL LEADERBOARD', 'FRIENDS & CHAT']
+const TICKER = ['FLAPPY BIRD', 'PAC-MAN', 'SNAKE', 'DINO RUN', 'MINECRAFT 26.3', 'TIC-TAC-TOE ONLINE', 'ROCK PAPER SCISSORS', 'GLOBAL LEADERBOARD', 'FRIENDS & RIVALS']
 
 export default function Home() {
   const { profile } = useAuth()
@@ -100,12 +100,7 @@ export default function Home() {
           <div className="feature-item">
             <div className="feature-icon"><Users size={26} /></div>
             <h3>Friends &amp; rivals</h3>
-            <p>Add players by username, see who&apos;s online, and throw challenges straight from chat.</p>
-          </div>
-          <div className="feature-item">
-            <div className="feature-icon"><MessagesSquare size={26} /></div>
-            <h3>Friendly chat</h3>
-            <p>Global room + private messages with an abuse filter. Messages expire after 14 days.</p>
+            <p>Add players by username, see who&apos;s online, and send game invites to your rivals.</p>
           </div>
           <div className="feature-item">
             <div className="feature-icon"><ShieldCheck size={26} /></div>

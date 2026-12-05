@@ -11,7 +11,7 @@ import Avatar from '../components/Avatar.jsx'
 import { normalizeUsername, validateUsername } from '../utils/validation.js'
 import { sfx } from '../services/sfx.js'
 import {
-  UserPlus, UserCheck, UserX, Users, Search, Loader2, MessageSquare, Swords, Trash2,
+  UserPlus, UserCheck, UserX, Users, Search, Loader2, Swords, Trash2,
   Gamepad2, Inbox, CheckCheck,
 } from 'lucide-react'
 
@@ -103,7 +103,6 @@ export default function Friends() {
           <h1 className="page-title">Friends &amp; <span className="hl">Rivals</span></h1>
           <p className="page-sub">{friends.length} friend{friends.length === 1 ? '' : 's'} · <span className="online-count">{onlineCount} online now</span></p>
         </div>
-        <Link to="/chat" className="btn btn-secondary btn-sm"><MessageSquare size={16} /> Open chat</Link>
       </div>
 
       <div className="friends-grid">
@@ -167,9 +166,9 @@ export default function Friends() {
           <h3 className="side-title"><Users size={17} /> Your friends</h3>
           {loading && <div className="page-loading" style={{ minHeight: 120 }}><Loader2 size={24} className="spin" /></div>}
           {!loading && friends.length === 0 && (
-            <div className="channel-empty" style={{ padding: '34px 10px' }}>
+            <div className="friends-empty" style={{ padding: '34px 10px' }}>
               <Gamepad2 size={36} strokeWidth={1.4} />
-              <p><strong>Your crew is empty.</strong><br />Add friends by username — challenge them to Tic-Tac-Toe, trash talk in chat, climb the board together.</p>
+              <p><strong>Your crew is empty.</strong><br />Add friends by username — challenge them to Tic-Tac-Toe and climb the board together.</p>
             </div>
           )}
           {friends.map((f) => (
@@ -179,7 +178,6 @@ export default function Friends() {
                 <b><span className={`presence-dot ${f.online ? 'online' : ''}`} /> @{f.username}</b>
                 <small>{f.online ? 'Online now' : 'Offline'}{f.favoriteGame ? ` · Loves ${f.favoriteGame}` : ''}</small>
               </div>
-              <Link to={`/chat`} className="tiny-btn" title="Open chat"><MessageSquare size={15} /></Link>
               <Link to="/game/tictactoe" className="tiny-btn" title="Challenge to Tic-Tac-Toe"><Swords size={15} /></Link>
               <button className="tiny-btn danger" onClick={() => remove(f)} disabled={!!pendingId} title="Remove friend">{pendingId === f.uid ? '…' : <Trash2 size={15} />}</button>
             </div>

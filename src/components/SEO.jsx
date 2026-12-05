@@ -16,7 +16,7 @@ export default function SEO({ title, description, path = '' }) {
       }
       el.setAttribute(attr, value)
     }
-    const desc = description || 'Play Flappy Bird, Pac-Man, Snake, Dino Run and more free online at Arcade Hub — with global leaderboards, friends, chat and multiplayer.'
+    const desc = description || 'Play Flappy Bird, Pac-Man, Snake, Dino Run and more free online at Arcade Hub — with global leaderboards, friends and multiplayer.'
     set('meta[name="description"]', 'content', desc)
     set('meta[property="og:title"]', 'content', fullTitle)
     set('meta[property="og:description"]', 'content', desc)

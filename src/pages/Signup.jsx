@@ -200,7 +200,7 @@ export default function Signup() {
         <img src={import.meta.env.BASE_URL + "assets/auth-cabinet.jpg"} alt="" />
         <div className="auth-art-overlay">
           <h2>Insert coin. Free.</h2>
-          <p>One account unlocks every cabinet, the leaderboard and your friends&apos; trash talk.</p>
+          <p>One account unlocks every cabinet, the leaderboard, friends and new rivals.</p>
         </div>
       </aside>
 

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Coins,
-  Bell, MessageSquare, Menu, X, LogOut, UserRound, ShieldCheck, Gamepad2, ChevronDown,
+  Bell, Menu, X, LogOut, UserRound, ShieldCheck, Gamepad2, ChevronDown,
   Info, Wrench, FlaskConical, Home, Trophy, Users, Library,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -30,20 +30,18 @@ function Logo({ size = 40 }) {
 }
 
 // Icon-only bottom navigation for phones (no room for text labels)
-function BottomNav({ unreadChat = 0 }) {
+function BottomNav() {
   const items = [
     { to: '/', label: 'Home', Icon: Home },
     { to: '/games', label: 'Games', Icon: Gamepad2 },
     { to: '/leaderboard', label: 'Leaderboard', Icon: Trophy },
     { to: '/fair-copies', label: 'Fair Copies', Icon: Library },
-    { to: '/chat', label: 'Chat', Icon: MessageSquare, badge: unreadChat },
   ]
   return (
     <nav className="bottom-nav" aria-label="Quick navigation">
-      {items.map(({ to, label, Icon, badge }) => (
+      {items.map(({ to, label, Icon }) => (
         <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `bottom-nav-item${isActive ? ' active' : ''}`} aria-label={label} title={label}>
           <Icon size={23} strokeWidth={2} aria-hidden="true" />
-          {badge > 0 && <span className="bottom-nav-dot">{badge > 9 ? '9+' : badge}</span>}
         </NavLink>
       ))}
     </nav>
@@ -51,7 +49,7 @@ function BottomNav({ unreadChat = 0 }) {
 }
 
 export default function Layout({ children }) {
-  const { profile, isOperator, logout, unreadChat, unreadNotif, settings, mode } = useAuth()
+  const { profile, isOperator, logout, unreadNotif, settings, mode } = useAuth()
   const { coins } = useArc()
   const { confirm } = useUI()
   const { authReady } = useAuth()
@@ -77,7 +75,7 @@ export default function Layout({ children }) {
   }
 
   // Maintenance mode: regular players see a splash; operator keeps access
-  if (settings?.maintenance && !isOperator) {
+  if (settings?.maintenance && !isOperator && location.pathname !== '/contact') {
     return (
       <div className="maintenance-screen">
         <Logo size={84} />
@@ -129,7 +127,6 @@ export default function Layout({ children }) {
             {navLink('/games', 'Games')}
             {navLink('/leaderboard', 'Leaderboard')}
             {navLink('/fair-copies', 'Fair Copies')}
-            {navLink('/chat', 'Chat')}
           </nav>
 
           <div className="nav-actions">
@@ -191,7 +188,6 @@ export default function Layout({ children }) {
             <Link to="/games"><Gamepad2 size={17} /> Games</Link>
             <Link to="/leaderboard"><Trophy size={17} /> Leaderboard</Link>
             <Link to="/fair-copies"><Library size={17} /> Fair Copies</Link>
-            <Link to="/chat"><MessageSquare size={17} /> Chat</Link>
             <Link to="/friends"><Users size={17} /> Friends</Link>
             {profile ? (
               <>
@@ -234,7 +230,6 @@ export default function Layout({ children }) {
           <nav aria-label="Community">
             <h4>Community</h4>
             <Link to="/leaderboard">Global leaderboard</Link>
-            <Link to="/chat">Chat room</Link>
             <Link to="/friends">Friends</Link>
             <Link to="/fair-copies">Fair Copies (PDF library)</Link>
             <Link to="/notifications">Notifications</Link>
@@ -256,7 +251,7 @@ export default function Layout({ children }) {
         </div>
       </footer>
 
-      <BottomNav unreadChat={unreadChat} />
+      <BottomNav />
     </div>
   )
 }

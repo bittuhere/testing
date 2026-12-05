@@ -9,7 +9,6 @@ import Games from './pages/Games.jsx'
 import GamePlayer from './pages/GamePlayer.jsx'
 import Leaderboard from './pages/Leaderboard.jsx'
 import FairCopies from './pages/FairCopies.jsx'
-import Chat from './pages/Chat.jsx'
 import Friends from './pages/Friends.jsx'
 import Notifications from './pages/Notifications.jsx'
 import Profile from './pages/Profile.jsx'
@@ -35,7 +34,6 @@ export default function App() {
         <Route path="/game/:gameId" element={<GamePlayer />} />
         <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/fair-copies" element={<RequireAuth><FairCopies /></RequireAuth>} />
-        <Route path="/chat" element={<RequireAuth><Chat /></RequireAuth>} />
         <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
         <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
         <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />

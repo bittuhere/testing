@@ -46,6 +46,7 @@ export default function GamePlayer() {
   const [resetKey, setResetKey] = useState(0)
   const resetRef = useRef(null)
   const stagePanelRef = useRef(null)
+  const registerReset = useCallback((fn) => { resetRef.current = fn }, [])
   const [reviveNonce, setReviveNonce] = useState(0)
   const [reviveIndex, setReviveIndex] = useState(0)
   const [reviveDismissed, setReviveDismissed] = useState(false)
@@ -107,7 +108,7 @@ export default function GamePlayer() {
     setReviveDismissed(false)
   }, [])
 
-  // Revive: hide the overlay, hand control back to the canvas game with 2s invulnerability
+  // Revive: each canvas game resumes its run with a short invulnerability window
   const handleRevive = useCallback(() => {
     setGameOverInfo(null)
     setScore((s) => s) // score continuity — the canvas game keeps its own state
@@ -121,22 +122,16 @@ export default function GamePlayer() {
   const toggleSfx = useCallback(() => setSfxMuted(sfx.toggle()), [])
 
   // Immersive focus mode: once a game starts, the stage takes over the viewport
-  const exitFocus = useCallback(() => {
-    setFocus(false)
-    if (document.fullscreenElement) document.exitFullscreen?.().catch?.(() => {})
-  }, [])
-  const toggleFocus = useCallback(() => {
-    setFocus((f) => {
-      const next = !f
-      if (next) {
-        try { const p = stagePanelRef.current?.requestFullscreen?.(); if (p && p.catch) p.catch(() => {}) } catch { /* fullscreen is best-effort */ }
-      } else if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch?.(() => {})
-      }
-      return next
-    })
-  }, [])
+  const exitFocus = useCallback(() => { setFocus(false) }, [])
+  const toggleFocus = useCallback(() => setFocus((f) => !f), [])
   useEffect(() => { if (phase === 'playing') setFocus(true) }, [phase])
+
+  useEffect(() => {
+    if (gameId !== 'dino' || !focus || phase !== 'playing' || !window.matchMedia('(max-width: 860px)').matches) return undefined
+    const orientation = window.screen?.orientation
+    orientation?.lock?.('landscape').catch?.(() => {})
+    return () => { orientation?.unlock?.() }
+  }, [gameId, focus, phase])
   useEffect(() => {
     if (!focus) return undefined
     const onKey = (e) => { if (e.code === 'Escape') exitFocus() }
@@ -164,7 +159,7 @@ export default function GamePlayer() {
 
       <div className={`game-page${focus ? ' game-focus' : ''}`}>
         {/* ── Stage ── */}
-        <div className={`game-stage-panel${focus ? ' focus-active' : ''}`} ref={stagePanelRef}>
+        <div className={`game-stage-panel${focus ? ' focus-active' : ''}${gameId === 'dino' ? ' dino-stage' : ''}`} ref={stagePanelRef}>
           <div className="game-stage-head">
             <div className="game-stage-title">
               <Gamepad2 size={19} />
@@ -201,12 +196,12 @@ export default function GamePlayer() {
                 setPhase={setPhase}
                 onScore={setScore}
                 onGameOver={handleGameOver}
-                registerReset={(fn) => { resetRef.current = fn }}
+                registerReset={registerReset}
                 reviveNonce={reviveNonce}
               />
 
               {/* Overlays */}
-              {phase === 'idle' && (
+              {phase === 'idle' && gameId !== 'dino' && (
                 <div className="game-overlay" onPointerDown={() => setPhase('playing')}>
                   <span className="overlay-kicker">{game.name}</span>
                   <h2>READY?</h2>
@@ -297,7 +292,7 @@ export default function GamePlayer() {
               <ul className="how-to">
                 <li>Rooms are private and close when both players leave.</li>
                 <li>Invites expire the moment they&apos;re accepted or ignored.</li>
-                <li>Trash talk is welcome — abuse is filtered automatically.</li>
+                <li>Keep room chat respectful and focused on the match.</li>
               </ul>
             </div>
           )}
@@ -343,6 +338,7 @@ function MinecraftEmbed() {
   const [indeterminate, setIndeterminate] = useState(false)
   const [blobUrl, setBlobUrl] = useState(null)
   const [directSrc, setDirectSrc] = useState(false)
+  const [fromCache, setFromCache] = useState(false)
   const src = `${import.meta.env.BASE_URL}games/minecraft/index.html`
   const attemptRef = useRef(0)
   const blobRef = useRef(null)
@@ -358,9 +354,17 @@ function MinecraftEmbed() {
     const attempt = (attemptRef.current += 1)
     const alive = () => attemptRef.current === attempt
     setPhase('loading'); setProgress(0); setBytes(0); setTotalBytes(MC_SIZE_BYTES)
-    setIndeterminate(false); setDirectSrc(false); setBlob(null)
+    setIndeterminate(false); setDirectSrc(false); setFromCache(false); setBlob(null)
     try {
-      const res = await fetch(src, { cache: 'default' })
+      let res
+      const cache = 'caches' in window ? await caches.open('arcade-hub-minecraft-v1') : null
+      if (navigator.storage?.persist) navigator.storage.persist().catch(() => {})
+      const cached = cache ? await cache.match(src) : null
+      if (cached) { res = cached; setFromCache(true) }
+      else {
+        res = await fetch(src, { cache: 'no-cache' })
+        if (res.ok && cache) { try { await cache.put(src, res.clone()) } catch { /* storage quota/private mode */ } }
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const len = Number(res.headers.get('Content-Length')) || 0
       if (len) setTotalBytes(len)
@@ -442,7 +446,7 @@ function MinecraftEmbed() {
               </g>
             </svg>
             <h3 className="mc-title">MINECRAFT 26.3</h3>
-            <p className="mc-status">{phase === 'launching' ? 'Downloaded — launching the client…' : 'Downloading the full client…'}</p>
+            <p className="mc-status">{phase === 'launching' ? (fromCache ? 'Loaded from this device — launching…' : 'Downloaded — launching the client…') : 'First visit: saving the client to this device…'}</p>
             <div className={`mc-bar${indeterminate && phase === 'loading' ? ' mc-bar-indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} aria-label="Minecraft download progress">
               <div className="mc-bar-fill" style={{ width: `${Math.max(2, progress)}%` }} />
             </div>
@@ -450,7 +454,7 @@ function MinecraftEmbed() {
               <span>{Math.floor(progress)}%</span>
               <span>{formatMB(bytes)}{totalBytes ? ` / ${formatMB(totalBytes)}` : ''}</span>
             </div>
-            <p className="mc-tip">First launch downloads the full ~75 MB client. On a slow connection keep this tab open — you only pay it once per visit.</p>
+            <p className="mc-tip">The ~75 MB client is cached on this device after its first download. Clear browser storage to remove the cached copy.</p>
           </div>
         )}
 

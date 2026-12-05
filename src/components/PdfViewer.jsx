@@ -197,10 +197,6 @@ export default function PdfViewer({ file, onClose }) {
         )}
       </div>
 
-      {/* Bottom hint bar */}
-      <div className="pdf-bottombar">
-        <span className="pdf-hint-desktop">Find, page navigation, zoom and thumbnails live inside the PDF.js toolbar · Esc to close · view-only (no printing or saving from the viewer)</span>
-      </div>
     </div>
   )
 }

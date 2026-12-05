@@ -3,13 +3,13 @@
 
 // Trim every VITE_* value — secrets pasted via GitHub's UI often carry a
 // trailing newline, which silently breaks DOM id lookups and key comparisons.
-const env = (key) => (import.meta.env?.[key] ?? '').trim()
+const env = (key) => String(import.meta.env?.[key] ?? (typeof process !== 'undefined' ? process.env?.[key] : '') ?? '').trim()
 
 export const CONFIG = {
   siteName: 'Arcade Hub',
   // Derived from the LIVE origin at runtime so the same build works on the
   // testing (/testing/) and production (/) deployments — no rebuild needed.
-  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin + import.meta.env.BASE_URL : 'https://bittuhere.github.io/testing')).replace(/\/+$/, ''),
+  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin + (import.meta.env?.BASE_URL || '/') : 'https://bittuhere.github.io/testing')).replace(/\/+$/, ''),
   contactEmail: 'anurag670singh@gmail.com',
 
   // ── Firebase (client SDK) — Arcade Hub production project ──────────────

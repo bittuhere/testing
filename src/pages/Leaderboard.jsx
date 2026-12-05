@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { LEADERBOARD_GAMES } from '../data/games.js'
-import { getLeaderboard } from '../services/db.js'
+import { getLeaderboard, getProfile } from '../services/db.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
@@ -17,6 +17,9 @@ export default function Leaderboard() {
   const active = LEADERBOARD_GAMES.some((g) => g.id === searchParams.get('game')) ? searchParams.get('game') : 'flappy'
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
+  const [viewing, setViewing] = useState(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileScores, setProfileScores] = useState([])
   const { profile } = useAuth()
 
   const load = useCallback(async (gameId) => {
@@ -34,6 +37,21 @@ export default function Leaderboard() {
 
   const podium = [entries[1], entries[0], entries[2]] // silver | gold | bronze layout
   const gameName = LEADERBOARD_GAMES.find((g) => g.id === active)?.name || 'Game'
+  const openPlayer = useCallback(async (entry) => {
+    if (!entry?.uid) return
+    setViewing({ uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
+    setProfileLoading(true); setProfileScores([])
+    try {
+      const [person, boards] = await Promise.all([
+        getProfile(entry.uid),
+        Promise.all(LEADERBOARD_GAMES.map(async (g) => ({ game: g, entries: await getLeaderboard(g.id, 100) }))),
+      ])
+      setViewing(person || { uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
+      setProfileScores(boards.map(({ game, entries: rows }) => ({ ...game, score: rows.find((r) => r.uid === entry.uid)?.best ?? null })))
+    } catch {
+      setViewing((v) => v ? { ...v, _loadFailed: true } : v)
+    } finally { setProfileLoading(false) }
+  }, [])
 
   return (
     <div className="page container">
@@ -80,13 +98,13 @@ export default function Leaderboard() {
               const place = [2, 1, 3][i]
               const medalColor = MEDAL[place - 1]
               return (
-                <div key={entry.uid} className={`podium-slot ${place === 1 ? 'first' : ''}`}>
+                <button type="button" key={entry.uid} className={`podium-slot profile-clickable ${place === 1 ? 'first' : ''}`} onClick={() => openPlayer(entry)} aria-label={`View @${entry.username} profile`}>
                   <div className="podium-medal">{place === 1 ? <Crown size={30} color={medalColor} strokeWidth={1.8} /> : <Medal size={26} color={medalColor} strokeWidth={1.8} />}</div>
                   <div className="podium-rank">#{place}</div>
                   <Avatar name={entry.username} color={entry.avatarColor} size={place === 1 ? 66 : 52} />
                   <div className="podium-name">@{entry.username}</div>
                   <div className="podium-score">{entry.best}</div>
-                </div>
+                </button>
               )
             })}
           </div>
@@ -99,7 +117,7 @@ export default function Leaderboard() {
               </thead>
               <tbody>
                 {entries.slice(3).map((entry, i) => (
-                  <tr key={entry.uid} className={profile?.uid === entry.uid ? 'me' : ''}>
+                  <tr key={entry.uid} className={`${profile?.uid === entry.uid ? 'me ' : ''}profile-row-clickable`} onClick={() => openPlayer(entry)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openPlayer(entry) }} tabIndex={0} aria-label={`View @${entry.username} profile`}>
                     <td className="lb-rank">#{i + 4}</td>
                     <td>
                       <span className="lb-user">
@@ -116,6 +134,28 @@ export default function Leaderboard() {
             {entries.length <= 3 && <p className="field-hint" style={{ padding: 14 }}>Everyone&apos;s on the podium — plenty of room for challengers.</p>}
           </div>
         </>
+      )}
+
+      {viewing && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewing(null) }}>
+          <section className="modal-card leaderboard-profile-modal" role="dialog" aria-modal="true" aria-labelledby="leaderboard-profile-title">
+            <button className="modal-close" onClick={() => setViewing(null)} aria-label="Close profile">×</button>
+            <div className="leaderboard-profile-head">
+              <Avatar name={viewing.username} color={viewing.avatarColor} size={64} />
+              <div><span className="eyebrow">Arcade Hub player</span><h2 id="leaderboard-profile-title">@{viewing.username}</h2>{viewing.role === 'operator' && <span className="chip chip-leaderboard">Operator</span>}</div>
+            </div>
+            {profileLoading ? <div className="page-loading" style={{ minHeight: 90 }}>Loading profile…</div> : <>
+              {viewing.bio && <p className="leaderboard-profile-bio">{viewing.bio}</p>}
+              <div className="leaderboard-profile-meta">
+                {viewing.favoriteGame && <span><b>Favorite game</b>{viewing.favoriteGame}</span>}
+                {viewing.createdAt && <span><b>Member since</b>{new Date(viewing.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</span>}
+              </div>
+              <h3 className="side-title">Leaderboard bests</h3>
+              <div className="leaderboard-profile-scores">{profileScores.map((g) => <div key={g.id}><span>{g.name}</span><strong>{g.score ?? '—'}</strong></div>)}</div>
+              {viewing._loadFailed && <p className="field-hint">Some profile details could not be loaded.</p>}
+            </>}
+          </section>
+        </div>
       )}
 
       {!profile && (

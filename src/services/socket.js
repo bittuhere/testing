@@ -6,10 +6,10 @@
 //   client → server  'rps:pick'    {code, choice}    → server stores pick; reveals when both picked
 //   client → server  'room:leave'  {code}
 //   client → server  'room:rematch'{code}
-//   client → server  'room:chat'   {code, text}
+//   client → server  'room:chat'   {code, text}     // match-room only; no global chat
 //   client → server  'invite'      {toUsername, game, code}
 //   server → client  'room:state'  {state}
-//   server → client  'room:event'  {type, ...}       // 'player-joined' | 'player-left' | 'rematch' | 'chat'
+//   server → client  'room:event'  {type, ...}       // room lifecycle | match-room chat
 //   server → client  'invite'      {from, game, code}
 import { io } from 'socket.io-client'
 import CONFIG, { isSocketConfigured } from '../config.js'
