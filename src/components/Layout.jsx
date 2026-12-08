@@ -4,7 +4,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Coins,
   Bell, Menu, X, LogOut, UserRound, ShieldCheck, Gamepad2, ChevronDown,
-  Info, Wrench, FlaskConical, Home, Trophy, Users, Library,
+  Info, Wrench, FlaskConical, Home, Trophy, Users, Library, MessageCircle,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useArc } from '../context/ArcContext.jsx'
@@ -30,11 +30,12 @@ function Logo({ size = 40 }) {
 }
 
 // Icon-only bottom navigation for phones (no room for text labels)
-function BottomNav() {
+function BottomNav({ profile }) {
   const items = [
     { to: '/', label: 'Home', Icon: Home },
     { to: '/games', label: 'Games', Icon: Gamepad2 },
     { to: '/leaderboard', label: 'Leaderboard', Icon: Trophy },
+    ...(profile ? [{ to: '/messages', label: 'Messages', Icon: MessageCircle }] : []),
     { to: '/fair-copies', label: 'Fair Copies', Icon: Library },
   ]
   return (
@@ -138,6 +139,11 @@ export default function Layout({ children }) {
               </NavLink>
             )}
             {profile && (
+              <NavLink to="/messages" className="icon-btn chat-entry" aria-label="Open friend messages" title="Friend messages">
+                <MessageCircle size={20} aria-hidden="true" />
+              </NavLink>
+            )}
+            {profile && (
               <NavLink to="/notifications" className="icon-btn" aria-label={`Notifications (${unreadNotif} unread)`}>
                 <Bell size={20} />
                 {unreadNotif > 0 && <span className="badge">{unreadNotif > 99 ? '99+' : unreadNotif}</span>}
@@ -165,6 +171,7 @@ export default function Layout({ children }) {
                       {CONFIG.ads?.h5Ads && <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>}
                       <button role="menuitem" onClick={() => navigate('/profile')}><UserRound size={17} /> My Profile</button>
                       <button role="menuitem" onClick={() => navigate('/notifications')}><Bell size={17} /> Notifications</button>
+                      <button role="menuitem" onClick={() => navigate('/messages')}><MessageCircle size={17} /> Friend Messages</button>
                       <button role="menuitem" onClick={() => navigate('/friends')}><Users size={17} /> Friends</button>
                       {isOperator && <button role="menuitem" className="menu-admin" onClick={() => navigate('/admin')}><ShieldCheck size={17} /> Admin Panel</button>}
                       <button role="menuitem" className="menu-danger" onClick={handleLogout}><LogOut size={17} /> Log out</button>
@@ -191,6 +198,7 @@ export default function Layout({ children }) {
             <Link to="/friends"><Users size={17} /> Friends</Link>
             {profile ? (
               <>
+                <Link to="/messages"><MessageCircle size={17} /> Friend Messages</Link>
                 {CONFIG.ads?.h5Ads && <Link to="/arc"><Coins size={17} /> ArcCoins · {coins}</Link>}
                 <Link to="/profile"><UserRound size={17} /> My Profile</Link>
                 {isOperator && <Link to="/admin"><ShieldCheck size={17} /> Admin Panel</Link>}
@@ -230,6 +238,7 @@ export default function Layout({ children }) {
           <nav aria-label="Community">
             <h4>Community</h4>
             <Link to="/leaderboard">Global leaderboard</Link>
+            <Link to="/messages">Friend messages</Link>
             <Link to="/friends">Friends</Link>
             <Link to="/fair-copies">Fair Copies (PDF library)</Link>
             <Link to="/notifications">Notifications</Link>
@@ -251,7 +260,7 @@ export default function Layout({ children }) {
         </div>
       </footer>
 
-      <BottomNav />
+      <BottomNav profile={profile} />
     </div>
   )
 }

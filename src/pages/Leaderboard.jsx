@@ -1,31 +1,78 @@
-// Arcade Hub — global leaderboards (Flappy Bird / Pac-Man / Snake / Dino Run)
-import { useCallback, useEffect, useState } from 'react'
+// Arcade Hub — global leaderboards with mode-aware Pac-Man categories.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { LEADERBOARD_GAMES } from '../data/games.js'
-import { getLeaderboard, getProfile } from '../services/db.js'
+import { getLeaderboard, getPlayerGameStat, getProfile, listFriendRequests, respondFriendRequest, sendFriendRequest } from '../services/db.js'
+import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_LEGACY_BOARD_ID, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
-import { Trophy, Crown, Medal, Loader2, RefreshCw, LogIn } from 'lucide-react'
-import { sfx } from '../services/sfx.js'
+import {
+  Trophy, Crown, Medal, Loader2, RefreshCw, LogIn, UserPlus, UserCheck,
+  CalendarDays, Gamepad2, ShieldCheck, Users, X, Clock3, Sparkles, MessageCircle,
+} from 'lucide-react'
 
 const MEDAL = ['#FFD34D', '#C9C9D9', '#E09E5A']
+const PROFILE_SCORE_BOARDS = [
+  ...LEADERBOARD_GAMES.filter((game) => game.id !== 'pacman').map((game) => ({
+    id: game.id, name: game.name, kind: 'game',
+  })),
+  ...PACMAN_LEADERBOARDS.map((board) => ({
+    id: board.id, name: `Pac-Man · ${board.label}`, kind: 'pacman', mode: board.mode, difficulty: board.difficulty,
+  })),
+  { id: PACMAN_LEGACY_BOARD_ID, name: 'Pac-Man · Legacy / unclassified', kind: 'legacy' },
+]
+
+const validMode = (value) => PACMAN_MODES.some((item) => item.id === value)
+const validDifficulty = (value) => PACMAN_DIFFICULTIES.some((item) => item.id === value)
+const titleCase = (value = '') => value ? value[0].toUpperCase() + value.slice(1) : ''
+const toDate = (value) => value?.toDate ? value.toDate() : new Date(value)
+const memberDate = (value) => {
+  if (!value) return '—'
+  const date = toDate(value)
+  return Number.isFinite(date.getTime()) ? date.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '—'
+}
+const lastSeenLabel = (value) => {
+  if (!value) return '—'
+  const date = toDate(value)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
+}
 
 export default function Leaderboard() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const active = LEADERBOARD_GAMES.some((g) => g.id === searchParams.get('game')) ? searchParams.get('game') : 'flappy'
+  const { profile } = useAuth()
+  const { toast } = useUI()
+  const active = LEADERBOARD_GAMES.some((game) => game.id === searchParams.get('game')) ? searchParams.get('game') : 'flappy'
+  const pacmanMode = ['campaign', 'endless', 'legacy'].includes(searchParams.get('mode')) ? searchParams.get('mode') : 'campaign'
+  const pacmanDifficulty = validDifficulty(searchParams.get('difficulty')) ? searchParams.get('difficulty') : 'normal'
+  const activeBoardId = active === 'pacman'
+    ? (pacmanMode === 'legacy' ? PACMAN_LEGACY_BOARD_ID : pacmanLeaderboardId(pacmanMode, pacmanDifficulty))
+    : active
+  const gameName = active === 'pacman'
+    ? (pacmanMode === 'legacy' ? 'Pac-Man · Legacy / unclassified' : `Pac-Man · ${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`)
+    : (LEADERBOARD_GAMES.find((game) => game.id === active)?.name || 'Game')
+
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
   const [viewing, setViewing] = useState(null)
   const [profileLoading, setProfileLoading] = useState(false)
+  const profileModalOpen = !!viewing
   const [profileScores, setProfileScores] = useState([])
-  const { profile } = useAuth()
+  const [profileError, setProfileError] = useState(false)
+  const [selectedRank, setSelectedRank] = useState(null)
+  const [friendStatus, setFriendStatus] = useState({ type: 'loading' })
+  const [friendBusy, setFriendBusy] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const dialogRef = useRef(null)
+  const closeButtonRef = useRef(null)
+  const profileRequestRef = useRef(0)
 
-  const load = useCallback(async (gameId) => {
+  const load = useCallback(async (boardId) => {
     setLoading(true)
     try {
-      setEntries(await getLeaderboard(gameId, 100))
+      setEntries(await getLeaderboard(boardId, 100))
     } catch {
       setEntries([])
     } finally {
@@ -33,51 +80,231 @@ export default function Leaderboard() {
     }
   }, [])
 
-  useEffect(() => { load(active) }, [active, load])
+  useEffect(() => { load(activeBoardId) }, [activeBoardId, load, refreshKey])
+
+  const changeGame = useCallback((gameId) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('game', gameId)
+    if (gameId === 'pacman') {
+      if (!['campaign', 'endless', 'legacy'].includes(next.get('mode'))) next.set('mode', 'campaign')
+      if (!validDifficulty(next.get('difficulty'))) next.set('difficulty', 'normal')
+    } else {
+      next.delete('mode')
+      next.delete('difficulty')
+    }
+    setSearchParams(next)
+  }, [searchParams, setSearchParams])
+
+  const changePacmanMode = useCallback((mode) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('game', 'pacman')
+    next.set('mode', mode)
+    if (mode === 'legacy') next.delete('difficulty')
+    else if (!validDifficulty(next.get('difficulty'))) next.set('difficulty', 'normal')
+    setSearchParams(next)
+  }, [searchParams, setSearchParams])
+
+  const changePacmanDifficulty = useCallback((difficulty) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('game', 'pacman')
+    next.set('mode', pacmanMode === 'legacy' ? 'campaign' : pacmanMode)
+    next.set('difficulty', difficulty)
+    setSearchParams(next)
+  }, [pacmanMode, searchParams, setSearchParams])
+
+  const closeProfile = useCallback(() => {
+    profileRequestRef.current += 1
+    setViewing(null)
+    setProfileScores([])
+    setProfileError(false)
+    setSelectedRank(null)
+  }, [])
+
+  useEffect(() => {
+    if (!profileModalOpen) return undefined
+    const previousFocus = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeButtonRef.current?.focus()
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeProfile()
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return
+      const focusable = [...dialogRef.current.querySelectorAll('button:not(:disabled), a[href]')]
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+      previousFocus?.focus?.()
+    }
+  }, [profileModalOpen, closeProfile])
+
+  const openPlayer = useCallback(async (entry, rank) => {
+    if (!entry?.uid) return
+    const requestId = ++profileRequestRef.current
+    setViewing({ uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
+    setSelectedRank(rank)
+    setProfileLoading(true)
+    setProfileScores([])
+    setProfileError(false)
+    setFriendStatus({ type: 'loading' })
+    try {
+      const [person, stats, requests] = await Promise.all([
+        profile ? getProfile(entry.uid).catch(() => null) : Promise.resolve(null),
+        Promise.all(PROFILE_SCORE_BOARDS.map(async (board) => {
+          try {
+            const stat = await getPlayerGameStat(entry.uid, board.id)
+            return { ...board, score: stat?.best ?? null, plays: Number(stat?.plays) || 0, bestTs: stat?.bestTs || stat?.ts || null }
+          } catch {
+            return { ...board, score: null, plays: 0, failed: true }
+          }
+        })),
+        profile ? listFriendRequests().catch(() => ({ incoming: [], outgoing: [] })) : Promise.resolve(null),
+      ])
+      if (requestId !== profileRequestRef.current) return
+      const player = person || { uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor }
+      setViewing(player)
+      setProfileScores(stats)
+      setProfileError(stats.some((item) => item.failed))
+      if (!profile) setFriendStatus({ type: 'guest' })
+      else if (entry.uid === profile.uid) setFriendStatus({ type: 'self' })
+      else if ((profile.friendIds || []).includes(entry.uid) || (player.friendIds || []).includes(profile.uid)) setFriendStatus({ type: 'friend' })
+      else {
+        const incoming = requests?.incoming?.find((request) => request.from === entry.uid)
+        const outgoing = requests?.outgoing?.find((request) => request.to === entry.uid)
+        if (incoming) setFriendStatus({ type: 'incoming', requestId: incoming.id })
+        else if (outgoing) setFriendStatus({ type: 'outgoing' })
+        else setFriendStatus({ type: 'none' })
+      }
+    } catch {
+      if (requestId === profileRequestRef.current) {
+        setViewing((current) => current ? { ...current, _loadFailed: true } : current)
+        setProfileError(true)
+        setFriendStatus(profile ? { type: 'none' } : { type: 'guest' })
+      }
+    } finally {
+      if (requestId === profileRequestRef.current) setProfileLoading(false)
+    }
+  }, [profile])
+
+  const sendRequest = useCallback(async () => {
+    if (!viewing || friendBusy) return
+    setFriendBusy(true)
+    try {
+      await sendFriendRequest(viewing.username)
+      setFriendStatus({ type: 'outgoing' })
+      toast(`Friend request sent to @${viewing.username}.`, 'success')
+    } catch (error) {
+      toast(error?.userMessage || 'Could not send the friend request.', 'error')
+    } finally {
+      setFriendBusy(false)
+    }
+  }, [viewing, friendBusy, toast])
+
+  const acceptRequest = useCallback(async () => {
+    if (!friendStatus.requestId || friendBusy) return
+    setFriendBusy(true)
+    try {
+      await respondFriendRequest(friendStatus.requestId, true)
+      setFriendStatus({ type: 'friend' })
+      toast(`@${viewing?.username} added to your friends.`, 'success')
+    } catch (error) {
+      toast(error?.userMessage || 'Could not accept that friend request.', 'error')
+    } finally {
+      setFriendBusy(false)
+    }
+  }, [friendStatus, friendBusy, viewing, toast])
+
+  const profileTotals = useMemo(() => {
+    const scores = profileScores.filter((item) => item.score !== null)
+    const runs = profileScores.reduce((sum, item) => sum + item.plays, 0)
+    const best = scores.reduce((max, item) => Math.max(max, Number(item.score) || 0), 0)
+    return { boards: scores.length, runs: Math.max(runs, Number(viewing?.stats?.plays) || 0), best }
+  }, [profileScores, viewing])
 
   const podium = [entries[1], entries[0], entries[2]] // silver | gold | bronze layout
-  const gameName = LEADERBOARD_GAMES.find((g) => g.id === active)?.name || 'Game'
-  const openPlayer = useCallback(async (entry) => {
-    if (!entry?.uid) return
-    setViewing({ uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
-    setProfileLoading(true); setProfileScores([])
-    try {
-      const [person, boards] = await Promise.all([
-        getProfile(entry.uid),
-        Promise.all(LEADERBOARD_GAMES.map(async (g) => ({ game: g, entries: await getLeaderboard(g.id, 100) }))),
-      ])
-      setViewing(person || { uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
-      setProfileScores(boards.map(({ game, entries: rows }) => ({ ...game, score: rows.find((r) => r.uid === entry.uid)?.best ?? null })))
-    } catch {
-      setViewing((v) => v ? { ...v, _loadFailed: true } : v)
-    } finally { setProfileLoading(false) }
-  }, [])
+  const isLegacyPacman = active === 'pacman' && pacmanMode === 'legacy'
+  const pacmanCategoryLabel = active === 'pacman' && !isLegacyPacman
+    ? `${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`
+    : 'Legacy · mode unknown'
+  const playHref = active === 'pacman' ? '/game/pacman' : `/game/${active}`
 
   return (
     <div className="page container">
-      <SEO title={`${gameName} Leaderboard`} description="The fastest, flakiest, flappy-iest players on the planet — climb the Arcade Hub global leaderboard." path="leaderboard" />
+      <SEO title={`${gameName} Leaderboard`} description="Browse Arcade Hub scores by game and fair-play category." path="leaderboard" />
       <div className="page-head">
         <div>
           <span className="eyebrow">Hall of fame</span>
           <h1 className="page-title">Global <span className="hl">Leaderboard</span></h1>
-          <p className="page-sub">Only the four ranked cabinets feed this board. Your best run per game is what counts — grind, don&apos;t choke.</p>
+          <p className="page-sub">Personal bests, ranked only against runs with the same rules.</p>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={() => { sfx.click(); load(active) }}><RefreshCw size={15} /> Refresh</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => { setRefreshKey((key) => key + 1) }}><RefreshCw size={15} /> Refresh</button>
       </div>
 
-      {/* Tabs */}
       <div className="lb-tabs" role="tablist" aria-label="Choose game">
-        {LEADERBOARD_GAMES.map((g) => (
+        {LEADERBOARD_GAMES.map((game) => (
           <button
-            key={g.id}
+            key={game.id}
             role="tab"
-            aria-selected={active === g.id}
-            className={`lb-tab ${active === g.id ? 'active' : ''}`}
-            onClick={() => setSearchParams({ game: g.id })}
+            aria-selected={active === game.id}
+            className={`lb-tab ${active === game.id ? 'active' : ''}`}
+            onClick={() => changeGame(game.id)}
           >
-            <Trophy size={14} /> {g.name}
+            <Trophy size={14} /> {game.name}
           </button>
         ))}
+      </div>
+
+      {active === 'pacman' && (
+        <section className="panel lb-pacman-filters" aria-label="Pac-Man ranked board filters">
+          <div className="lb-pacman-filter-block">
+            <span className="lb-filter-label">MODE</span>
+            <div className="lb-filter-options" role="group" aria-label="Pac-Man mode">
+              {PACMAN_MODES.map((item) => (
+                <button key={item.id} type="button" aria-pressed={pacmanMode === item.id} className={`lb-filter-chip${pacmanMode === item.id ? ' selected' : ''}`} onClick={() => changePacmanMode(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+              <button type="button" aria-pressed={isLegacyPacman} className={`lb-filter-chip lb-filter-legacy${isLegacyPacman ? ' selected' : ''}`} onClick={() => changePacmanMode('legacy')}>
+                Legacy
+              </button>
+            </div>
+          </div>
+          {!isLegacyPacman ? (
+            <div className="lb-pacman-filter-block">
+              <span className="lb-filter-label">DIFFICULTY</span>
+              <div className="lb-filter-options" role="group" aria-label="Pac-Man difficulty">
+                {PACMAN_DIFFICULTIES.map((item) => (
+                  <button key={item.id} type="button" aria-pressed={pacmanDifficulty === item.id} className={`lb-filter-chip${pacmanDifficulty === item.id ? ' selected' : ''}`} onClick={() => changePacmanDifficulty(item.id)}>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="lb-legacy-note"><ShieldCheck size={15} /> Archived scores predate mode tracking; they are visible for history, but are not comparable to the new ranked boards.</p>
+          )}
+          {!isLegacyPacman && <p className="lb-pacman-rules"><Sparkles size={15} /> Ranked rules: start at Stage 1 · preset difficulty · no revive. Themes are cosmetic.</p>}
+        </section>
+      )}
+
+      <div className="lb-board-heading">
+        <div>
+          <span className="eyebrow">{active === 'pacman' ? 'Pac-Man ranked category' : 'Current board'}</span>
+          <h2>{gameName}</h2>
+        </div>
+        {active === 'pacman' && <span className={`pacman-run-badge${isLegacyPacman ? ' legacy' : ''}`}><Trophy size={14} /> {pacmanCategoryLabel}</span>}
       </div>
 
       {loading ? (
@@ -87,46 +314,45 @@ export default function Leaderboard() {
           <Trophy size={46} strokeWidth={1.4} />
           <h3>No legends yet</h3>
           <p>Be the first to put a score on this board. Glory is unclaimed — for now.</p>
-          <Link to={`/game/${active}`} className="btn btn-primary" style={{ marginTop: 14 }}>Play {gameName}</Link>
+          <Link to={playHref} className="btn btn-primary" style={{ marginTop: 14 }}>Play {active === 'pacman' ? 'Pac-Man' : LEADERBOARD_GAMES.find((game) => game.id === active)?.name}</Link>
         </div>
       ) : (
         <>
-          {/* Podium */}
           <div className="podium" aria-label="Top 3 players">
-            {podium.map((entry, i) => {
-              if (!entry) return <div key={i} className="podium-slot empty" />
-              const place = [2, 1, 3][i]
+            {podium.map((entry, index) => {
+              if (!entry) return <div key={index} className="podium-slot empty" />
+              const place = [2, 1, 3][index]
               const medalColor = MEDAL[place - 1]
               return (
-                <button type="button" key={entry.uid} className={`podium-slot profile-clickable ${place === 1 ? 'first' : ''}`} onClick={() => openPlayer(entry)} aria-label={`View @${entry.username} profile`}>
+                <button type="button" key={entry.uid} className={`podium-slot profile-clickable ${place === 1 ? 'first' : ''}`} onClick={() => openPlayer(entry, place)} aria-label={`View @${entry.username} profile, rank ${place}`}>
                   <div className="podium-medal">{place === 1 ? <Crown size={30} color={medalColor} strokeWidth={1.8} /> : <Medal size={26} color={medalColor} strokeWidth={1.8} />}</div>
                   <div className="podium-rank">#{place}</div>
                   <Avatar name={entry.username} color={entry.avatarColor} size={place === 1 ? 66 : 52} />
                   <div className="podium-name">@{entry.username}</div>
-                  <div className="podium-score">{entry.best}</div>
+                  {active === 'pacman' && <span className={`pacman-run-badge podium-run-badge${isLegacyPacman ? ' legacy' : ''}`}>{pacmanCategoryLabel}</span>}
+                  <div className="podium-score">{Number(entry.best).toLocaleString()}</div>
                 </button>
               )
             })}
           </div>
 
-          {/* Full table */}
           <div className="panel table-scroll">
             <table className="lb-table">
-              <thead>
-                <tr><th>#</th><th>Player</th><th style={{ textAlign: 'right' }}>Best</th></tr>
-              </thead>
+              <thead><tr><th>#</th><th>Player</th><th style={{ textAlign: 'right' }}>Best</th></tr></thead>
               <tbody>
-                {entries.slice(3).map((entry, i) => (
-                  <tr key={entry.uid} className={`${profile?.uid === entry.uid ? 'me ' : ''}profile-row-clickable`} onClick={() => openPlayer(entry)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openPlayer(entry) }} tabIndex={0} aria-label={`View @${entry.username} profile`}>
-                    <td className="lb-rank">#{i + 4}</td>
+                {entries.slice(3).map((entry, index) => (
+                  <tr key={entry.uid} className={`${profile?.uid === entry.uid ? 'me ' : ''}profile-row-clickable`} onClick={() => openPlayer(entry, index + 4)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openPlayer(entry, index + 4) } }} tabIndex={0} aria-label={`View @${entry.username} profile`}>
+                    <td className="lb-rank">#{index + 4}</td>
                     <td>
                       <span className="lb-user">
                         <Avatar name={entry.username} color={entry.avatarColor} size={28} />
-                        @{entry.username}
-                        {profile?.uid === entry.uid && <span className="you-pill">YOU</span>}
+                        <span className="lb-user-details">
+                          <span>@{entry.username}{profile?.uid === entry.uid && <span className="you-pill">YOU</span>}</span>
+                          {active === 'pacman' && <span className={`pacman-run-badge table-run-badge${isLegacyPacman ? ' legacy' : ''}`}>{pacmanCategoryLabel}</span>}
+                        </span>
                       </span>
                     </td>
-                    <td className="lb-score">{entry.best}</td>
+                    <td className="lb-score">{Number(entry.best).toLocaleString()}</td>
                   </tr>
                 ))}
               </tbody>
@@ -137,23 +363,97 @@ export default function Leaderboard() {
       )}
 
       {viewing && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewing(null) }}>
-          <section className="modal-card leaderboard-profile-modal" role="dialog" aria-modal="true" aria-labelledby="leaderboard-profile-title">
-            <button className="modal-close" onClick={() => setViewing(null)} aria-label="Close profile">×</button>
-            <div className="leaderboard-profile-head">
-              <Avatar name={viewing.username} color={viewing.avatarColor} size={64} />
-              <div><span className="eyebrow">Arcade Hub player</span><h2 id="leaderboard-profile-title">@{viewing.username}</h2>{viewing.role === 'operator' && <span className="chip chip-leaderboard">Operator</span>}</div>
-            </div>
-            {profileLoading ? <div className="page-loading" style={{ minHeight: 90 }}>Loading profile…</div> : <>
-              {viewing.bio && <p className="leaderboard-profile-bio">{viewing.bio}</p>}
-              <div className="leaderboard-profile-meta">
-                {viewing.favoriteGame && <span><b>Favorite game</b>{viewing.favoriteGame}</span>}
-                {viewing.createdAt && <span><b>Member since</b>{new Date(viewing.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</span>}
+        <div className="modal-backdrop player-profile-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeProfile() }}>
+          <section ref={dialogRef} className="modal-card leaderboard-profile-modal player-profile-modal" role="dialog" aria-modal="true" aria-labelledby="leaderboard-profile-title" aria-describedby="leaderboard-profile-bio">
+            <button ref={closeButtonRef} className="player-profile-close" onClick={closeProfile} aria-label="Close profile"><X size={19} /></button>
+            <div className="player-profile-hero">
+              <div className="player-profile-avatar-wrap">
+                <Avatar name={viewing.username} color={viewing.avatarColor} size={82} />
+                <span className={`player-profile-presence${viewing.online === true ? ' online' : ''}`} title={viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'} />
               </div>
-              <h3 className="side-title">Leaderboard bests</h3>
-              <div className="leaderboard-profile-scores">{profileScores.map((g) => <div key={g.id}><span>{g.name}</span><strong>{g.score ?? '—'}</strong></div>)}</div>
-              {viewing._loadFailed && <p className="field-hint">Some profile details could not be loaded.</p>}
-            </>}
+              <div className="player-profile-identity">
+                <span className="eyebrow">Arcade Hub player card</span>
+                <h2 id="leaderboard-profile-title">@{viewing.username}</h2>
+                <div className="player-profile-badges">
+                  <span className={`player-status-pill${viewing.online === true ? ' online' : ''}`}>{viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'}</span>
+                  {viewing.role === 'operator' && <span className="player-operator-pill"><ShieldCheck size={13} /> Operator</span>}
+                  {selectedRank && <span className="player-rank-pill"><Trophy size={13} /> #{selectedRank} · {gameName}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="player-profile-actions">
+              {friendStatus.type === 'guest' ? (
+                <Link className="btn btn-secondary btn-sm" to="/login"><LogIn size={15} /> Sign in to add</Link>
+              ) : friendStatus.type === 'self' ? (
+                <span className="player-action-state"><UserCheck size={15} /> Your profile</span>
+              ) : friendStatus.type === 'friend' ? (
+                <>
+                  <span className="player-action-state is-friend"><UserCheck size={15} /> Friends</span>
+                  <Link className="btn btn-primary btn-sm" to={`/messages/${encodeURIComponent(viewing.uid)}`}><MessageCircle size={15} /> Message</Link>
+                </>
+              ) : friendStatus.type === 'outgoing' ? (
+                <span className="player-action-state"><Clock3 size={15} /> Request sent</span>
+              ) : friendStatus.type === 'incoming' ? (
+                <button className="btn btn-primary btn-sm" onClick={acceptRequest} disabled={friendBusy}><UserCheck size={15} /> {friendBusy ? 'Adding…' : 'Accept friend request'}</button>
+              ) : friendStatus.type === 'loading' ? (
+                <span className="player-action-state"><Loader2 size={14} className="spin" /> Checking connection…</span>
+              ) : (
+                <button className="btn btn-secondary btn-sm" onClick={sendRequest} disabled={friendBusy}><UserPlus size={15} /> {friendBusy ? 'Sending…' : 'Add friend'}</button>
+              )}
+              {profile && <Link className="btn btn-ghost btn-sm" to="/friends"><Users size={15} /> Friends</Link>}
+            </div>
+
+            {profileLoading ? (
+              <div className="player-profile-loading"><Loader2 size={24} className="spin" /> Loading player card…</div>
+            ) : (
+              <>
+                <p id="leaderboard-profile-bio" className="player-profile-bio">
+                  {viewing.bio?.trim() || <em>This player hasn&apos;t added a bio yet.</em>}
+                </p>
+                <div className="player-profile-stats">
+                  <div><strong>{profileTotals.runs}</strong><span>ranked runs</span></div>
+                  <div><strong>{profileTotals.boards}</strong><span>boards entered</span></div>
+                  <div><strong>{Number(viewing.friendIds?.length || 0)}</strong><span>friends</span></div>
+                  <div><strong>{profileTotals.best.toLocaleString()}</strong><span>top personal best</span></div>
+                </div>
+
+                <div className="player-profile-details">
+                  {viewing.favoriteGame && <div><Gamepad2 size={15} /><span><small>Favorite cabinet</small><b>{viewing.favoriteGame}</b></span></div>}
+                  <div><CalendarDays size={15} /><span><small>Member since</small><b>{memberDate(viewing.createdAt)}</b></span></div>
+                  {!viewing.online && viewing.lastSeen && <div><Clock3 size={15} /><span><small>Last seen</small><b>{lastSeenLabel(viewing.lastSeen)}</b></span></div>}
+                </div>
+
+                <section className="player-scorecard">
+                  <div className="player-scorecard-head"><Trophy size={17} /><h3>Scorecard</h3><span>Personal bests</span></div>
+                  {profileError && <p className="player-profile-error">Some score details could not be loaded.</p>}
+                  <div className="player-game-scores">
+                    {profileScores.filter((item) => item.kind === 'game').map((item) => (
+                      <div className="player-game-score" key={item.id}>
+                        <span>{item.name}</span>
+                        <strong>{item.score === null ? '—' : Number(item.score).toLocaleString()}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="player-pacman-score-section">
+                    <div className="player-scorecard-subhead"><span>Pac-Man ranked runs</span><small>Mode × difficulty</small></div>
+                    <div className="player-pacman-scores">
+                      {profileScores.filter((item) => item.kind === 'pacman').map((item) => (
+                        <div className={`player-pacman-score${item.score !== null ? ' has-score' : ''}`} key={item.id}>
+                          <span>{item.mode[0].toUpperCase() + item.mode.slice(1)} <b>{item.difficulty[0].toUpperCase() + item.difficulty.slice(1)}</b></span>
+                          <strong>{item.score === null ? '—' : Number(item.score).toLocaleString()}</strong>
+                          {item.score !== null && <small>{item.plays} ranked run{item.plays === 1 ? '' : 's'}</small>}
+                        </div>
+                      ))}
+                    </div>
+                    {profileScores.find((item) => item.kind === 'legacy' && item.score !== null) && (
+                      <div className="player-legacy-score"><span>Legacy · mode unknown</span><strong>{Number(profileScores.find((item) => item.kind === 'legacy').score).toLocaleString()}</strong></div>
+                    )}
+                  </div>
+                </section>
+                {viewing._loadFailed && <p className="field-hint">Some profile details could not be loaded.</p>}
+              </>
+            )}
           </section>
         </div>
       )}
@@ -161,10 +461,7 @@ export default function Leaderboard() {
       {!profile && (
         <div className="signin-banner">
           <LogIn size={20} />
-          <div>
-            <strong>Want your name up there?</strong>
-            <span>Scoring is only saved for signed-in players.</span>
-          </div>
+          <div><strong>Want your name up there?</strong><span>Scoring is only saved for signed-in players.</span></div>
           <Link to="/signup" className="btn btn-primary btn-sm">Sign up free</Link>
         </div>
       )}

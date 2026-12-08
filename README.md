@@ -2,12 +2,15 @@
 
 A complete free online arcade — Flappy Bird, Pac-Man, Snake, Chrome Dino, Rock-Paper-Scissors,
 Minecraft 26.3 (Eaglercraft, embedded), online multiplayer Tic-Tac-Toe and RPS with private room
-codes, global leaderboards, profiles, friends and private game-invite notifications, a
-members-only **Fair Copies** PDF library (until April 2027), and an operator admin panel.
+codes, one-to-one private messaging between accepted friends, global leaderboards, profiles, friends
+and private game-invite notifications, a members-only **Fair Copies** PDF library
+(until April 2027), and an operator admin panel.
 
 **Stack:** React 19 · Vite 8 · HashRouter · Firebase (Auth + Firestore) with a Local Demo Mode ·
 Node.js + Socket.IO multiplayer backend (deploy to Render) · Google Apps Script (email codes) ·
 pdfjs6 customized PDF.js v6 viewer (Fair Copies).
+
+Pac-Man ranked boards are split by Campaign/Endless mode and preset Easy/Normal/Hard/Hardcore difficulty. Only Stage 1, non-revived preset runs qualify; custom, advanced-start and revived runs are practice. Historical entries remain visible on a read-only Legacy board. Category metadata is validated in app code and Firestore rules, but browser-reported scores are not independently verified gameplay.
 
 ---
 
@@ -37,9 +40,13 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
    Paste the web-app config into `src/config.js` (or `.env` as `VITE_FIREBASE_*`).
 2. **Firestore rules** — paste `firestore.rules` (included) into Firestore → Rules → Publish.
    It locks password hashes to server-only access, restricts private notifications to their
-   recipients (global broadcasts stay operator-only), and keeps the leaderboard publicly
-   readable with validated writes. The old global-chat `messages` collection is locked out;
-   delete any legacy documents in Firestore if you want them purged.
+   recipients (global broadcasts stay operator-only), and limits direct-chat reads to the two
+   conversation members. New messages require a mutually accepted friendship, match the sender's
+   profile, and enforce the text-length and ban checks; the retired public-chat collection is
+   denied by default. Pac-Man leaderboard writes must match one of eight mode/difficulty categories
+   and declare a Stage 1, non-revived ranked run. Historical Pac-Man entries remain visible on a
+   read-only Legacy board. Score metadata checks do not prove gameplay; browser-reported scores
+   are not cheat-proof.
 3. **Apps Script** — deploy `apps-script/Code.gs` as a Web App and set `VITE_APPS_SCRIPT_URL`.
 4. **Drive API** — restrict the Fair Copies API key to your origin; the root folder is preset.
 5. **Multiplayer** — deploy `server/` to Render and set `VITE_SOCKET_URL`. The same server
@@ -66,10 +73,10 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
 src/
   components/   GameArt, PdfViewer (pdfjs6 iframe wrapper), RequireAuth, SEO, Layout, …
   context/      AuthContext (session/presence/badges), UIContext (toast, confirm, prompt)
-  data/         games.js registry (GAME_CATEGORIES, GAMES)
+  data/         games.js registry, achievements, and Pac-Man ranked-board taxonomy
   games/        FlappyBird, Snake, Dino, PacMan, RPSSingle, TicTacToeOnline, RPSOnline
-  pages/        Home, Games, GamePlayer, Leaderboard, FairCopies, Friends, Notifications,
-                Profile, Admin, Login, Signup, CompleteProfile, Contact, About, Privacy, Terms, NotFound
+  pages/        Home, Games, GamePlayer, Leaderboard, FairCopies, Friends, DirectMessages,
+                Notifications, Profile, Admin, Login, Signup, CompleteProfile, Contact, About, Privacy, Terms, NotFound
   services/     db.js (dual-mode data layer), drive.js, emailCodes.js, socket.js, sfx.js, fcm.js
 public/
   games/minecraft/index.html   Embedded Minecraft 26.3 (Eaglercraft FE8F1237)
@@ -83,7 +90,9 @@ build/          production output (npm run build) — deploy to GitHub Pages
 
 ## Verification notes
 
-- `npm run build` → clean (~600 kB gz incl. Firebase; pdfjs is served as static files).
+- `npm run build` → clean (~394 kB gzipped JavaScript + ~19 kB CSS; pdfjs is served as static files).
+- Browser-smoke-tested in Local Demo Mode: friend-only direct messages exchange both ways between two accepted friends, non-friend DMs are blocked, legacy `/chat` redirects to Friends Chat, and retired local lobby cache is cleared. Pac-Man Start Game, category scoring, revive exclusion, leaderboard/profile actions, and custom/later-stage practice gates are also smoke-tested. Mobile checks at 390×844 confirm the 180×180 D-pad, a viewport-fitting profile modal, and a no-overflow direct-message layout.
+- Firestore Emulator-smoke-tested friend-only direct messaging and categorized Pac-Man boards: reciprocal-friend membership, participant-only reads, sender identity, ban and length checks, plus Pac-Man mode/difficulty mapping, Stage 1/no-revive metadata, and read-only Legacy compatibility.
 - Server protocol smoke-tested: TTT win/turn validation, RPS rounds/reveals/match winner,
   match-room abuse filter, invite relay, leave handling — see `server/smoke.cjs`.
 - Fair Copies viewer: streams bytes from Google Drive with a live progress bar + big

@@ -15,7 +15,7 @@ export default function About() {
 
         <h2>What you&apos;ll find</h2>
         <ul>
-          <li><strong>Ranked cabinets</strong> — Flappy Bird, Pac-Man, Snake and Dino Run, feeding one global leaderboard.</li>
+          <li><strong>Ranked cabinets</strong> — Flappy Bird, Pac-Man, Snake and Dino Run, with Pac-Man split into fair mode-and-difficulty boards.</li>
           <li><strong>Real competition</strong> — see friends rise past you in real time, and get notified when someone steals the crown.</li>
           <li><strong>Multiplayer rooms</strong> — Tic-Tac-Toe and Rock-Paper-Scissors with private room codes and rematches.</li>
           <li><strong>Minecraft 26.3</strong> — the full Eaglercraft voxel sandbox, loaded straight from this site.</li>

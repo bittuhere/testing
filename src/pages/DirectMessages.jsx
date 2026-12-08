@@ -1,0 +1,282 @@
+// Arcade Hub — one-to-one messages between accepted friends.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { ArrowLeft, MessageCircle, Search, Send, Users } from 'lucide-react'
+import { useAuth } from '../context/AuthContext.jsx'
+import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages } from '../services/db.js'
+import { useUI } from '../context/UIContext.jsx'
+import Avatar from '../components/Avatar.jsx'
+import SEO from '../components/SEO.jsx'
+
+const MAX_MESSAGE_LENGTH = 500
+
+function formatTime(value) {
+  const date = new Date(value)
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(date)
+    : ''
+}
+
+function formatListTime(value) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) return formatTime(value)
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+}
+
+export default function DirectMessages() {
+  const { friendUid } = useParams()
+  const { profile, mode } = useAuth()
+  const { toast } = useUI()
+  const [friends, setFriends] = useState([])
+  const [friendsLoading, setFriendsLoading] = useState(true)
+  const [friendError, setFriendError] = useState('')
+  const [chats, setChats] = useState([])
+  const [chatListError, setChatListError] = useState('')
+  const [selectedChat, setSelectedChat] = useState(null)
+  const [messages, setMessages] = useState([])
+  const [messagesLoading, setMessagesLoading] = useState(false)
+  const [chatError, setChatError] = useState('')
+  const [draft, setDraft] = useState('')
+  const [sendBusy, setSendBusy] = useState(false)
+  const [retryKey, setRetryKey] = useState(0)
+  const feedRef = useRef(null)
+  const inputRef = useRef(null)
+  const openingRequestRef = useRef(0)
+
+  useEffect(() => {
+    let alive = true
+    setFriendsLoading(true)
+    setFriendError('')
+    listFriends().then((items) => {
+      if (alive) setFriends(items)
+    }).catch(() => {
+      if (alive) setFriendError('Your friends could not be loaded. Please try again.')
+    }).finally(() => {
+      if (alive) setFriendsLoading(false)
+    })
+    return () => { alive = false }
+  }, [profile?.uid, retryKey])
+
+  useEffect(() => {
+    setChatListError('')
+    const unsubscribe = subscribeDirectChats(profile?.uid, (items) => {
+      setChats(items)
+      setChatListError('')
+    }, () => setChatListError('Your private conversations could not load. Check that the friend-messaging Firestore rules are deployed.'))
+    return unsubscribe
+  }, [profile?.uid, retryKey])
+
+  const selectedFriend = friends.find((friend) => friend.uid === friendUid) || null
+  const chatByFriend = useMemo(() => {
+    const map = new Map()
+    for (const chat of chats) {
+      const peerUid = chat.members.find((uid) => uid !== profile?.uid)
+      if (peerUid) map.set(peerUid, chat)
+    }
+    return map
+  }, [chats, profile?.uid])
+
+  const sortedFriends = useMemo(() => [...friends].sort((a, b) => {
+    const aTime = chatByFriend.get(a.uid)?.updatedAt || 0
+    const bTime = chatByFriend.get(b.uid)?.updatedAt || 0
+    return bTime - aTime || Number(!!b.online) - Number(!!a.online) || a.username.localeCompare(b.username)
+  }), [friends, chatByFriend])
+
+  useEffect(() => {
+    const requestId = ++openingRequestRef.current
+    setSelectedChat(null)
+    setMessages([])
+    setChatError('')
+    setDraft('')
+    if (!friendUid || friendsLoading) return undefined
+    if (!selectedFriend) {
+      setChatError('Direct messages are only available with accepted friends. Add this player from the Friends page first.')
+      return undefined
+    }
+    setMessagesLoading(true)
+    getOrCreateDirectChat(friendUid).then((chat) => {
+      if (requestId === openingRequestRef.current) setSelectedChat(chat)
+    }).catch((error) => {
+      if (requestId === openingRequestRef.current) setChatError(error?.userMessage || 'This conversation could not be opened.')
+    }).finally(() => {
+      if (requestId === openingRequestRef.current) setMessagesLoading(false)
+    })
+    return () => { openingRequestRef.current += 1 }
+  }, [friendUid, friendsLoading, selectedFriend])
+
+  useEffect(() => {
+    if (!selectedChat?.id) return undefined
+    setMessagesLoading(true)
+    const unsubscribe = subscribeDirectMessages(selectedChat.id, (items) => {
+      setMessages(items)
+      setMessagesLoading(false)
+      setChatError('')
+    }, () => {
+      setMessagesLoading(false)
+      setChatError('Messages could not load. Check that the friend-messaging Firestore rules are deployed.')
+    })
+    return unsubscribe
+  }, [selectedChat?.id, retryKey])
+
+  useEffect(() => {
+    const feed = feedRef.current
+    if (feed) feed.scrollTop = feed.scrollHeight
+  }, [messages, selectedChat?.id])
+
+  const send = useCallback(async (event) => {
+    event.preventDefault()
+    const text = draft.trim()
+    if (!friendUid || !text || sendBusy || profile?.banned || text.length > MAX_MESSAGE_LENGTH) return
+    setSendBusy(true)
+    setChatError('')
+    try {
+      await sendDirectMessage(friendUid, text)
+      setDraft('')
+      inputRef.current?.focus()
+    } catch (error) {
+      setChatError(error?.userMessage || 'Your message could not be sent. Please try again.')
+      toast(error?.userMessage || 'Your message could not be sent.', 'error')
+    } finally {
+      setSendBusy(false)
+    }
+  }, [draft, friendUid, profile?.banned, sendBusy, toast])
+
+  const canSend = !!selectedFriend && !!selectedChat && !!draft.trim() && draft.length <= MAX_MESSAGE_LENGTH && !sendBusy && !profile?.banned
+  const remaining = MAX_MESSAGE_LENGTH - draft.length
+  const title = selectedFriend ? `Chat with @${selectedFriend.username}` : 'Friends chat'
+
+  return (
+    <div className="page container direct-messages-page">
+      <SEO title="Friends Chat" description="Private one-to-one messages with your accepted Arcade Hub friends." path="messages" />
+      <header className="page-head direct-messages-heading">
+        <div>
+          <span className="eyebrow">Friends only · private conversation</span>
+          <h1 className="page-title">Friends <span className="hl">Chat</span></h1>
+          <p className="page-sub">One-to-one messages with people you have accepted as friends. No public lobby.</p>
+        </div>
+        <Link to="/friends" className="btn btn-ghost btn-sm"><Users size={16} /> Friends</Link>
+      </header>
+
+      {mode === 'local' && (
+        <div className="messages-local-notice" role="status">
+          Local demo mode: friend messages stay in this browser and are not shared with other devices.
+        </div>
+      )}
+
+      <div className={`direct-messages-shell${friendUid ? ' has-active-chat' : ''}`}>
+        <aside className="direct-messages-sidebar panel" aria-label="Your friend conversations">
+          <div className="direct-sidebar-head">
+            <div><strong>Your friends</strong><span>{friends.length} contact{friends.length === 1 ? '' : 's'}</span></div>
+            <Link to="/friends" className="icon-btn small" aria-label="Find friends" title="Find friends"><Search size={16} /></Link>
+          </div>
+          {friendError && <div className="direct-list-error" role="alert">{friendError}<button type="button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button></div>}
+          {chatListError && <div className="direct-list-error" role="alert">{chatListError}<button type="button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button></div>}
+          {friendsLoading && <div className="direct-list-loading"><span className="chat-spinner" /> Loading friends…</div>}
+          {!friendsLoading && !friendError && friends.length === 0 && (
+            <div className="direct-list-empty"><MessageCircle size={24} /><strong>No friends to message yet</strong><span>Add and accept a friend request to start a private chat.</span><Link to="/friends" className="btn btn-primary btn-sm">Find friends</Link></div>
+          )}
+          {!friendsLoading && sortedFriends.map((friend) => {
+            const chat = chatByFriend.get(friend.uid)
+            const isLastMine = chat?.lastSenderUid === profile?.uid
+            return (
+              <Link key={friend.uid} to={`/messages/${encodeURIComponent(friend.uid)}`} className={`direct-contact${friend.uid === friendUid ? ' active' : ''}`} aria-current={friend.uid === friendUid ? 'page' : undefined}>
+                <span className="direct-contact-avatar-wrap">
+                  <Avatar name={friend.username} color={friend.avatarColor} size={44} />
+                  <span className={`presence-dot${friend.online ? ' online' : ''}`} />
+                </span>
+                <span className="direct-contact-copy">
+                  <span className="direct-contact-top"><strong>@{friend.username}</strong><time>{chat?.updatedAt ? formatListTime(chat.updatedAt) : ''}</time></span>
+                  <span className="direct-contact-preview">{chat?.lastMessage ? `${isLastMine ? 'You: ' : ''}${chat.lastMessage}` : 'Start a conversation'}</span>
+                </span>
+              </Link>
+            )
+          })}
+        </aside>
+
+        <section className="direct-thread panel" aria-label={title}>
+          {!friendUid && (
+            <div className="direct-thread-empty">
+              <div className="direct-empty-icon"><MessageCircle size={30} /></div>
+              <h2>Choose a friend</h2>
+              <p>Pick someone from your friends list to start a private, one-to-one conversation.</p>
+              {!friendsLoading && friends.length === 0 && <Link to="/friends" className="btn btn-primary btn-sm">Add friends</Link>}
+            </div>
+          )}
+          {friendUid && (
+            <>
+              <header className="direct-thread-head">
+                <Link to="/messages" className="direct-back-btn" aria-label="Back to conversations"><ArrowLeft size={19} /></Link>
+                {selectedFriend && <Avatar name={selectedFriend.username} color={selectedFriend.avatarColor} size={42} />}
+                <div className="direct-thread-identity">
+                  <strong>{selectedFriend ? `@${selectedFriend.username}` : 'Friend conversation'}</strong>
+                  <span>{selectedFriend?.online ? 'Online now' : selectedFriend ? 'Private chat · friends only' : 'Checking friend status…'}</span>
+                </div>
+                {selectedFriend && <Link to="/friends" className="direct-thread-friends">Friends</Link>}
+              </header>
+
+              {chatError && !selectedChat && !friendsLoading && (
+                <div className="direct-thread-error" role="alert">
+                  <MessageCircle size={20} /><span>{chatError}</span>
+                  {!selectedFriend && <Link to="/friends" className="btn btn-secondary btn-sm">Open Friends</Link>}
+                  {selectedFriend && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetryKey((key) => key + 1)}>Try again</button>}
+                </div>
+              )}
+
+              {selectedFriend && selectedChat && (
+                <>
+                  <div className="direct-thread-notice"><span className="direct-private-lock" aria-hidden="true">●</span> Only you and @{selectedFriend.username} can see this conversation.</div>
+                  <div className="direct-thread-feed" ref={feedRef} aria-live="polite" aria-relevant="additions text">
+                    {messagesLoading && messages.length === 0 && <div className="direct-thread-state"><span className="chat-spinner" /> Loading messages…</div>}
+                    {!messagesLoading && !chatError && messages.length === 0 && (
+                      <div className="direct-thread-state direct-first-message"><div className="direct-empty-icon"><MessageCircle size={25} /></div><strong>Say hi to @{selectedFriend.username}</strong><span>This is a private chat between friends. Keep it kind.</span></div>
+                    )}
+                    {messages.map((message) => {
+                      const own = message.senderUid === profile?.uid
+                      return (
+                        <article key={message.id} className={`direct-message${own ? ' own' : ''}`}>
+                          {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} />}
+                          <div className="direct-message-body">
+                            <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
+                            <p className="direct-message-bubble">{message.text}</p>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                  {chatError && <div className="direct-form-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button></div>}
+                  {profile?.banned && <p className="direct-form-error" role="status">This account is restricted from sending messages.</p>}
+                  <form className="direct-composer" onSubmit={send}>
+                    <label className="sr-only" htmlFor="direct-message-input">Write a private message to @{selectedFriend.username}</label>
+                    <textarea
+                      ref={inputRef}
+                      id="direct-message-input"
+                      value={draft}
+                      maxLength={MAX_MESSAGE_LENGTH}
+                      rows={1}
+                      placeholder={`Message @${selectedFriend.username}…`}
+                      disabled={!!profile?.banned}
+                      onChange={(event) => { setDraft(event.target.value); setChatError('') }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault()
+                          if (canSend) send(event)
+                        }
+                      }}
+                    />
+                    <button type="submit" className="btn btn-primary direct-send" disabled={!canSend} aria-label="Send private message"><Send size={17} /><span>{sendBusy ? 'Sending…' : 'Send'}</span></button>
+                    <div className={`direct-composer-hint${remaining < 60 ? ' near-limit' : ''}`}><span>Enter to send · Shift+Enter for a new line</span><span>{remaining}</span></div>
+                  </form>
+                </>
+              )}
+              {selectedFriend && !selectedChat && !chatError && (
+                <div className="direct-thread-state"><span className="chat-spinner" /> Opening private conversation…</div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}

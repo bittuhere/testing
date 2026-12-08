@@ -7,6 +7,7 @@ import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { LEADERBOARD_GAMES, GAMES } from '../data/games.js'
 import { getLeaderboard, getMyGameStat, listFriends, updateMyProfile } from '../services/db.js'
+import { PACMAN_LEADERBOARDS, PACMAN_LEGACY_BOARD_ID } from '../data/pacmanLeaderboard.js'
 import {
   Pencil, Check, X as XIcon, Trophy, CalendarDays, ShieldCheck, Zap, Medal, Lock,
 } from 'lucide-react'
@@ -33,33 +34,65 @@ export default function Profile() {
     setAvatarColor(profile.avatarColor || '#FFB400')
   }, [profile])
 
-  // Load aggregate stats + best-per-game + leaderboard placing
+  // Load aggregate stats + per-category Pac-Man bests and placements.
   useEffect(() => {
     if (!profile) return
     let cancelled = false
+    const boardSpecs = [
+      ...LEADERBOARD_GAMES.filter((game) => game.id !== 'pacman').map((game) => ({ id: game.id, gameId: game.id })),
+      ...PACMAN_LEADERBOARDS.map((board) => ({ id: board.id, gameId: 'pacman', mode: board.mode, difficulty: board.difficulty, label: board.label })),
+      { id: PACMAN_LEGACY_BOARD_ID, gameId: 'pacman', label: 'Legacy / unclassified', legacy: true },
+    ]
     const run = async () => {
       try {
-        const [friends, ...gameStats] = await Promise.all([
+        const [friends, ...boardStats] = await Promise.all([
           listFriends(),
-          ...LEADERBOARD_GAMES.map((g) => getMyGameStat(g.id)),
+          ...boardSpecs.map((board) => getMyGameStat(board.id)),
         ])
         if (cancelled) return
         const bestMap = {}
-        let totalPlays = 0, totalScore = 0
-        LEADERBOARD_GAMES.forEach((g, i) => {
-          const s = gameStats[i]
-          if (s) { bestMap[g.id] = s; totalPlays += s.plays || 0; totalScore += (s.best || 0) }
+        let totalPlays = 0
+        let totalScore = 0
+        const pacmanRecords = []
+        boardSpecs.forEach((spec, index) => {
+          const stat = boardStats[index]
+          if (!stat) return
+          if (spec.gameId === 'pacman') {
+            pacmanRecords.push({ ...spec, ...stat })
+          } else {
+            bestMap[spec.gameId] = stat
+            totalPlays += Number(stat.plays) || 0
+            totalScore += Number(stat.best) || 0
+          }
         })
+        const pacmanBest = pacmanRecords.reduce((best, item) => !best || Number(item.best) > Number(best.best || 0) ? item : best, null)
+        const pacmanPlays = pacmanRecords.reduce((sum, item) => sum + (Number(item.plays) || 0), 0)
+        if (pacmanBest) {
+          bestMap.pacman = {
+            best: pacmanBest.best,
+            plays: pacmanPlays,
+            mode: pacmanBest.mode,
+            difficulty: pacmanBest.difficulty,
+            categoryLabel: pacmanBest.label || 'Legacy / unclassified',
+            boardId: pacmanBest.id,
+            legacy: !!pacmanBest.legacy,
+          }
+          totalScore += Number(pacmanBest.best) || 0
+        }
+        totalPlays += pacmanPlays
         setBests(bestMap)
         setStats({ totalPlays, totalScore, friendCount: friends.length })
-        // Where do we rank on each board?
+
         const ranks = {}
-        await Promise.all(LEADERBOARD_GAMES.map(async (g) => {
+        await Promise.all(boardSpecs.map(async (spec) => {
           try {
-            const board = await getLeaderboard(g.id, 100)
-            const idx = board.findIndex((e) => e.uid === profile.uid)
-            if (idx >= 0) ranks[g.id] = idx + 1
-          } catch { /* skip */ }
+            const board = await getLeaderboard(spec.id, 100)
+            const index = board.findIndex((entry) => entry.uid === profile.uid)
+            if (index >= 0) {
+              ranks[spec.id] = index + 1
+              if (spec.gameId === 'pacman' && spec.id === bestMap.pacman?.boardId) ranks.pacman = index + 1
+            }
+          } catch { /* skip a board that is temporarily unavailable */ }
         }))
         if (!cancelled) setTopRanks(ranks)
       } catch { /* keep defaults */ }
@@ -191,9 +224,12 @@ export default function Profile() {
             const rank = topRanks[g.id]
             return (
               <div key={g.id} className="best-row">
-                <span className="best-game">{g.name}</span>
-                <span className="best-score">{b ? b.best : '—'}</span>
-                <span className="best-rank">{rank ? <><Medal size={12} /> #{rank}</> : b ? `${b.plays} plays` : 'not played'}</span>
+                <span className="best-game">
+                  {g.name}
+                  {g.id === 'pacman' && b?.categoryLabel && <small className="profile-pacman-best-label">{b.categoryLabel}</small>}
+                </span>
+                <span className="best-score">{b ? Number(b.best).toLocaleString() : '—'}</span>
+                <span className="best-rank">{rank ? <><Medal size={12} /> #{rank}</> : b ? `${b.plays} runs` : 'not played'}</span>
                 <Link to={`/game/${g.id}`} className="tiny-btn">Play</Link>
               </div>
             )

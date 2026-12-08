@@ -10,7 +10,7 @@ export default function Terms() {
 
       <div className="prose">
         <h2>1. The service</h2>
-        <p>Arcade Hub offers free browser-based games, a global leaderboard, friend features and (until April 2027) a Fair Copies PDF viewer. The service is provided “as is” without warranties of any kind.</p>
+        <p>Arcade Hub offers free browser-based games, global leaderboards, private one-to-one messages between accepted friends, friend features and (until April 2027) a Fair Copies PDF viewer. There is no public chat lobby. The service is provided “as is” without warranties of any kind.</p>
 
         <h2>2. Accounts</h2>
         <ul>
@@ -21,10 +21,10 @@ export default function Terms() {
         </ul>
 
         <h2>3. Leaderboards &amp; fair play</h2>
-        <p>Score submissions are subject to automatic sanity checks. The operator may reset scores that are demonstrably impossible, and may void leaderboard results obtained by cheating, exploits or account sharing. Wins are yours to brag about; disputes go to the <a href="#/contact">contact page</a>.</p>
+        <p>Pac-Man leaderboards are separated by mode and preset difficulty. Ranked Pac-Man runs must start at Stage 1 and cannot use a revive; custom-difficulty, later-start and revived runs remain practice-only. Scores are reported by the browser, so category and range checks do not prove that a run was played legitimately. Do not cheat with bots, memory edits, macros or exploits. The operator may review, remove or reset suspicious scores and may void results obtained through cheating or account sharing. Disputes go to the <a href="#/contact">contact page</a>.</p>
 
         <h2>4. Community conduct</h2>
-        <p>Do not harass, threaten, sexualise minors, or use the service for illegal content. Operators may restrict or ban accounts that violate these terms.</p>
+        <p>Private messages are available only between accepted friends and are visible to the two conversation members. Do not harass, threaten, sexualise minors, share passwords or sensitive personal information, or use messages for illegal content. You can end contact by removing the friendship; that stops new messages in the app but does not erase existing history. The operator may restrict or ban accounts that violate these terms.</p>
 
         <h2>5. Fair Copies</h2>
         <p>Fair Copies is a temporary member-only convenience. Documents belong to their respective owners; Arcade Hub provides access, not ownership or redistribution rights. Do not bulk-download or re-host the archive. The feature terminates after April 2027.</p>

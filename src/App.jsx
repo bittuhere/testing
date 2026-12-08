@@ -1,5 +1,5 @@
 // Arcade Hub — route table
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout.jsx'
 import RequireAuth from './components/RequireAuth.jsx'
 import CONFIG from './config.js'
@@ -11,6 +11,7 @@ import Leaderboard from './pages/Leaderboard.jsx'
 import FairCopies from './pages/FairCopies.jsx'
 import Friends from './pages/Friends.jsx'
 import Notifications from './pages/Notifications.jsx'
+import DirectMessages from './pages/DirectMessages.jsx'
 import Profile from './pages/Profile.jsx'
 import Admin from './pages/Admin.jsx'
 import Contact from './pages/Contact.jsx'
@@ -36,6 +37,9 @@ export default function App() {
         <Route path="/fair-copies" element={<RequireAuth><FairCopies /></RequireAuth>} />
         <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
         <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
+        <Route path="/messages" element={<RequireAuth><DirectMessages /></RequireAuth>} />
+        <Route path="/messages/:friendUid" element={<RequireAuth><DirectMessages /></RequireAuth>} />
+        <Route path="/chat/*" element={<Navigate to="/messages" replace />} />
         <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
         <Route path="/admin" element={<RequireAuth operator><Admin /></RequireAuth>} />
         <Route path="/contact" element={<Contact />} />

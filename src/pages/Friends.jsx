@@ -12,7 +12,7 @@ import { normalizeUsername, validateUsername } from '../utils/validation.js'
 import { sfx } from '../services/sfx.js'
 import {
   UserPlus, UserCheck, UserX, Users, Search, Loader2, Swords, Trash2,
-  Gamepad2, Inbox, CheckCheck,
+  Gamepad2, Inbox, CheckCheck, MessageCircle,
 } from 'lucide-react'
 
 export default function Friends() {
@@ -178,6 +178,7 @@ export default function Friends() {
                 <b><span className={`presence-dot ${f.online ? 'online' : ''}`} /> @{f.username}</b>
                 <small>{f.online ? 'Online now' : 'Offline'}{f.favoriteGame ? ` · Loves ${f.favoriteGame}` : ''}</small>
               </div>
+              <Link to={`/messages/${encodeURIComponent(f.uid)}`} className="tiny-btn friend-chat-btn" title={`Message @${f.username}`} aria-label={`Message @${f.username}`}><MessageCircle size={15} /></Link>
               <Link to="/game/tictactoe" className="tiny-btn" title="Challenge to Tic-Tac-Toe"><Swords size={15} /></Link>
               <button className="tiny-btn danger" onClick={() => remove(f)} disabled={!!pendingId} title="Remove friend">{pendingId === f.uid ? '…' : <Trash2 size={15} />}</button>
             </div>

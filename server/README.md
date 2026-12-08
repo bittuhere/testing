@@ -1,7 +1,7 @@
 # Arcade Hub — Multiplayer Server (Render)
 
 Node.js + Socket.IO backend for **Tic-Tac-Toe Online** and **Rock Paper Scissors Online**.
-Handles private match rooms, turns, rounds, in-room chat with an abuse filter, and game invites. The frontend global chat is removed.
+Handles private match rooms, turns, rounds, in-room chat with an abuse filter, and game invites. Friend-to-friend direct messages use the authenticated Firestore data layer; there is no public community-chat lobby.
 
 ## Deploy on Render (5 minutes)
 

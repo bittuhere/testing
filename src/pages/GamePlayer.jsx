@@ -11,6 +11,7 @@ import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
+import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
 import { sfx } from '../services/sfx.js'
 
 import FlappyBird from '../games/FlappyBird.jsx'
@@ -44,7 +45,12 @@ export default function GamePlayer() {
   const [submitting, setSubmitting] = useState(false)
   const [sfxMuted, setSfxMuted] = useState(sfx.muted)
   const [resetKey, setResetKey] = useState(0)
+  const [startNonce, setStartNonce] = useState(0)
+  const [pacmanBoard, setPacmanBoard] = useState(pacmanLeaderboardId('campaign', 'normal'))
+  const [pacmanRun, setPacmanRun] = useState(null)
   const resetRef = useRef(null)
+  const pendingScoreRef = useRef(null)
+  const gameOverAttemptRef = useRef(0)
   const stagePanelRef = useRef(null)
   const registerReset = useCallback((fn) => { resetRef.current = fn }, [])
   const [reviveNonce, setReviveNonce] = useState(0)
@@ -54,62 +60,152 @@ export default function GamePlayer() {
   const [focus, setFocus] = useState(false)
   const isCanvas = !!CANVAS_GAMES[gameId]
   const isLeaderboard = LEADERBOARD_GAMES.some((g) => g.id === gameId)
+  const scoreBoardId = isPacMan ? pacmanBoard : gameId
 
   const loadSideData = useCallback(async () => {
     if (!isLeaderboard) return
     try {
       const [mine, top] = await Promise.all([
-        getMyGameStat(gameId),
-        getLeaderboard(gameId, 5),
+        getMyGameStat(scoreBoardId),
+        getLeaderboard(scoreBoardId, 5),
       ])
       setBest(mine?.best ?? null)
       setTopFive(top)
     } catch { /* non-fatal */ }
-  }, [gameId, isLeaderboard])
+  }, [scoreBoardId, isLeaderboard])
 
   useEffect(() => {
+    gameOverAttemptRef.current += 1
+    pendingScoreRef.current = null
+    setSubmitting(false)
     setPhase('idle'); setScore(0); setGameOverInfo(null); setBest(null); setTopFive([])
-    loadSideData()
-  }, [gameId, loadSideData])
+    setStartNonce(0); setReviveNonce(0); setReviveIndex(0); setReviveDismissed(false); setPacmanRun(null)
+    setPacmanBoard(pacmanLeaderboardId('campaign', 'normal'))
+  }, [gameId])
 
-  // Fired by canvas games after the crash animation completes
-  const handleGameOver = useCallback(async (finalScore) => {
-    const s = Math.floor(finalScore || 0)
-    setReviveDismissed(false)
-    if (!isLeaderboard) return
+  useEffect(() => { loadSideData() }, [loadSideData])
+
+  const saveRankedRun = useCallback(async (run) => {
     if (!profile) {
-      setGameOverInfo({ score: s, needsAuth: true })
+      setGameOverInfo({ score: run.score, needsAuth: true, result: run.outcome, categoryLabel: run.categoryLabel, categoryMode: run.metadata.mode, categoryDifficulty: run.metadata.difficulty })
       return
     }
     setSubmitting(true)
-    // Optimistic overlay — revive is available instantly while the leaderboard write finishes
-    setGameOverInfo({ score: s, submitting: true })
+    setGameOverInfo({ score: run.score, submitting: true, result: run.outcome, categoryLabel: run.categoryLabel, categoryMode: run.metadata.mode, categoryDifficulty: run.metadata.difficulty })
     try {
-      const result = await submitScore(gameId, s)
-      setGameOverInfo({ score: s, isNewBest: result.isNewBest, best: result.best })
+      const result = await submitScore(run.boardId, run.score, run.metadata)
+      if (gameOverAttemptRef.current !== run.attempt) return
+      setGameOverInfo({
+        score: run.score,
+        isNewBest: result.isNewBest,
+        best: result.best,
+        result: run.outcome,
+        categoryLabel: run.categoryLabel,
+        categoryMode: run.metadata.mode,
+        categoryDifficulty: run.metadata.difficulty,
+      })
       setBest(result.best)
-      if (result.isNewBest && s > 0) toast(`New personal best: ${s}!`, 'success')
-      else toast(`Score ${s} saved to the leaderboard.`, 'success')
+      if (result.isNewBest && run.score > 0) toast(`New personal best: ${run.score}!`, 'success')
+      else toast(`Score ${run.score} saved to ${run.categoryLabel || 'the leaderboard'}.`, 'success')
       loadSideData()
     } catch (e) {
-      setGameOverInfo({ score: s, submitError: e?.userMessage || 'Could not save your score.' })
+      if (gameOverAttemptRef.current !== run.attempt) return
+      setGameOverInfo({
+        score: run.score,
+        submitError: e?.userMessage || 'Could not save your score.',
+        result: run.outcome,
+        categoryLabel: run.categoryLabel,
+        categoryMode: run.metadata.mode,
+        categoryDifficulty: run.metadata.difficulty,
+      })
       toast(e?.userMessage || 'Could not save your score.', 'error')
     } finally {
-      setSubmitting(false)
+      if (gameOverAttemptRef.current === run.attempt) setSubmitting(false)
     }
-  }, [gameId, isLeaderboard, profile, toast, loadSideData])
+  }, [profile, toast, loadSideData])
+
+  // Fired by canvas games after the run has conclusively ended.
+  const handleGameOver = useCallback((finalScore, meta = {}) => {
+    const value = Math.floor(finalScore || 0)
+    const outcome = meta.result === 'victory' ? 'victory' : 'gameover'
+    const attempt = ++gameOverAttemptRef.current
+    setSubmitting(false)
+    setReviveDismissed(false)
+    pendingScoreRef.current = null
+    if (!isLeaderboard) return
+
+    const revived = meta.revived === true || reviveIndex > 0
+    const categoryId = isPacMan ? pacmanLeaderboardId(meta.mode, meta.difficulty) : gameId
+    const categoryLabel = isPacMan && categoryId
+      ? `${meta.mode === 'campaign' ? 'Campaign' : 'Endless'} · ${String(meta.difficulty).replace(/^./, (c) => c.toUpperCase())}`
+      : null
+    const ranked = meta.ranked !== false && !revived && (!isPacMan || !!categoryId)
+    if (!ranked) {
+      let reason = 'This run did not use a ranked ruleset.'
+      if (revived) reason = 'Revived runs are marked Assisted and do not count toward the ranked leaderboard.'
+      else if (meta.difficulty === 'custom') reason = 'Custom difficulty runs are practice-only.'
+      else if (Number(meta.startStage) > 1) reason = 'Ranked Endless runs must start at Stage 1.'
+      else if (isPacMan && !categoryId) reason = 'Choose one of the four preset difficulties for a ranked run.'
+      setGameOverInfo({ score: value, unranked: true, unrankedReason: reason, result: outcome })
+      return
+    }
+
+    const boardId = categoryId
+    const scoreMetadata = isPacMan ? {
+      mode: meta.mode,
+      difficulty: meta.difficulty,
+      startStage: 1,
+      revived: false,
+      ranked: true,
+      result: outcome,
+      levelReached: Number(meta.levelReached || meta.startStage || 1),
+    } : { result: outcome }
+    const run = { score: value, outcome, metadata: scoreMetadata, boardId, categoryLabel, attempt }
+
+    // Don't submit while the player can still buy a revive. A continued run is
+    // assisted, so only decline/expire of the offer makes this score official.
+    if (CONFIG.ads?.h5Ads && isCanvas && outcome === 'gameover') {
+      pendingScoreRef.current = run
+      setGameOverInfo({ score: value, pendingSubmission: true, result: outcome, categoryLabel })
+      return
+    }
+    saveRankedRun(run)
+  }, [gameId, isCanvas, isLeaderboard, isPacMan, profile, reviveIndex, saveRankedRun])
+
+  const handlePacManRunStart = useCallback((run) => {
+    setPacmanRun(run)
+    if (!run.revived) { setReviveIndex(0); setReviveNonce(0) }
+    const boardId = pacmanLeaderboardId(run.mode, run.difficulty)
+    if (boardId) setPacmanBoard(boardId)
+  }, [])
+
+  const handleReviveDecline = useCallback(() => {
+    setReviveDismissed(true)
+    const pending = pendingScoreRef.current
+    pendingScoreRef.current = null
+    if (pending) saveRankedRun(pending)
+  }, [saveRankedRun])
 
   const playAgain = useCallback(() => {
+    gameOverAttemptRef.current += 1
+    pendingScoreRef.current = null
+    setSubmitting(false)
     setGameOverInfo(null)
     setScore(0)
     setPhase('idle')
+    setStartNonce(0)
     setResetKey((k) => k + 1)
+    setReviveNonce(0)
     setReviveIndex(0)
     setReviveDismissed(false)
+    setPacmanRun(null)
   }, [])
 
-  // Revive: each canvas game resumes its run with a short invulnerability window
+  // Revive: each canvas game resumes its run with a short invulnerability window.
   const handleRevive = useCallback(() => {
+    gameOverAttemptRef.current += 1
+    pendingScoreRef.current = null
+    setSubmitting(false)
     setGameOverInfo(null)
     setScore((s) => s) // score continuity — the canvas game keeps its own state
     setPhase('playing')
@@ -120,11 +216,37 @@ export default function GamePlayer() {
   }, [])
 
   const toggleSfx = useCallback(() => setSfxMuted(sfx.toggle()), [])
+  const setEmbeddedSoundMuted = useCallback((muted) => {
+    const value = !!muted
+    if (sfx.muted !== value) sfx.toggle()
+    setSfxMuted(value)
+  }, [])
+  const startCanvasGame = useCallback(() => {
+    setReviveIndex(0)
+    setReviveNonce(0)
+    setReviveDismissed(false)
+    if (gameId === 'dino' || gameId === 'pacman') setStartNonce((n) => n + 1)
+    setPhase('playing')
+  }, [gameId])
+
+  useEffect(() => {
+    if (phase !== 'idle' || gameId !== 'dino') return undefined
+    const onStartKey = (e) => {
+      if (e.code !== 'Space' && e.code !== 'Enter') return
+      e.preventDefault()
+      startCanvasGame()
+    }
+    window.addEventListener('keydown', onStartKey, { passive: false })
+    return () => window.removeEventListener('keydown', onStartKey)
+  }, [gameId, phase, startCanvasGame])
 
   // Immersive focus mode: once a game starts, the stage takes over the viewport
   const exitFocus = useCallback(() => { setFocus(false) }, [])
   const toggleFocus = useCallback(() => setFocus((f) => !f), [])
-  useEffect(() => { if (phase === 'playing') setFocus(true) }, [phase])
+  useEffect(() => {
+    if (phase === 'playing') setFocus(true)
+    else if (gameId === 'pacman' && phase === 'idle') setFocus(false)
+  }, [gameId, phase])
 
   useEffect(() => {
     if (gameId !== 'dino' || !focus || phase !== 'playing' || !window.matchMedia('(max-width: 860px)').matches) return undefined
@@ -152,6 +274,12 @@ export default function GamePlayer() {
 
   const CanvasGame = CANVAS_GAMES[gameId]
   const InlineGame = INLINE_GAMES[gameId]
+  const selectedBoardParts = pacmanBoard?.split('-') || []
+  const selectedPacmanMode = gameOverInfo?.categoryMode || selectedBoardParts[1] || 'campaign'
+  const selectedPacmanDifficulty = gameOverInfo?.categoryDifficulty || selectedBoardParts[2] || 'normal'
+  const leaderboardHref = isPacMan
+    ? `/leaderboard?game=pacman&mode=${selectedPacmanMode}&difficulty=${selectedPacmanDifficulty}`
+    : `/leaderboard?game=${gameId}`
 
   return (
     <div className="page container">
@@ -167,6 +295,11 @@ export default function GamePlayer() {
               <span className={`chip chip-${game.category === 'leaderboard' ? 'leaderboard' : game.category === 'multiplayer' ? 'multiplayer' : 'single'}`}>
                 {game.category === 'leaderboard' ? 'Leaderboard' : game.category === 'multiplayer' ? 'Multiplayer' : 'Single player'}
               </span>
+              {isPacMan && pacmanRun && (
+                <span className={`pacman-run-badge header-run-badge${pacmanRun.ranked ? '' : ' practice'}`}>
+                  {pacmanRun.mode} · {pacmanRun.difficulty}{pacmanRun.ranked ? '' : ' · Practice'}
+                </span>
+              )}
             </div>
             <div className="game-stage-hud">
               {isCanvas && phase !== 'idle' && <span className="hud-chip">SCORE {score}</span>}
@@ -198,42 +331,52 @@ export default function GamePlayer() {
                 onGameOver={handleGameOver}
                 registerReset={registerReset}
                 reviveNonce={reviveNonce}
+                startNonce={startNonce}
+                sfxMuted={sfxMuted}
+                onSoundChange={setEmbeddedSoundMuted}
+                onRunStart={isPacMan ? handlePacManRunStart : undefined}
               />
 
               {/* Overlays */}
-              {phase === 'idle' && gameId !== 'dino' && (
-                <div className="game-overlay" onPointerDown={() => setPhase('playing')}>
+              {phase === 'idle' && (
+                <div className="game-overlay" onPointerDown={() => {
+                  if (gameId === 'dino' || gameId === 'pacman') startCanvasGame()
+                  else setPhase('playing')
+                }}>
                   <span className="overlay-kicker">{game.name}</span>
                   <h2>READY?</h2>
                   <p>{gameId === 'flappy' && 'Tap, click or press SPACE to flap through the pipes.'}
                      {gameId === 'snake' && 'Steer with arrow keys or swipe. Eat apples, don’t eat yourself.'}
-                     {gameId === 'dino' && 'SPACE / tap to jump. DOWN to duck under birds.'}
-                     {gameId === 'pacman' && 'Arrow keys or WASD to move. Eat every dot.'}</p>
-                  <button className="btn btn-primary btn-lg overlay-btn" onPointerDown={(e) => e.stopPropagation()} onClick={() => setPhase('playing')}>START GAME</button>
+                     {gameId === 'dino' && 'SPACE / tap to start. Jump the cacti and duck beneath the birds.'}
+                     {gameId === 'pacman' && 'Choose your mode, difficulty and theme. Ranked Endless runs start at Stage 1; custom, later-start and revived runs are practice-only.'}</p>
+                  <button className="btn btn-primary btn-lg overlay-btn" onPointerDown={(e) => e.stopPropagation()} onClick={startCanvasGame}>START GAME</button>
                 </div>
               )}
               {phase === 'over' && gameOverInfo && (
                 <div className="game-overlay">
-                  <span className="overlay-kicker">GAME OVER</span>
+                  <span className="overlay-kicker">{gameOverInfo.result === 'victory' ? 'MAZE CLEARED' : 'GAME OVER'}</span>
                   <div className="final-score">{gameOverInfo.score}<small>points</small></div>
                   {gameOverInfo.isNewBest && <div className="new-best-banner"><Sparkles size={17} /> NEW PERSONAL BEST!</div>}
+                  {gameOverInfo.categoryLabel && <div className="pacman-run-badge gameover-run-badge"><Trophy size={13} /> {gameOverInfo.categoryLabel}</div>}
+                  {gameOverInfo.pendingSubmission && <p className="overlay-note">Your score is held until you decline the revive. Continuing makes this an Assisted practice run.</p>}
                   {gameOverInfo.needsAuth && <p className="overlay-note">Sign in to save this score to the global leaderboard.</p>}
+                  {gameOverInfo.unranked && <p className="overlay-note">{gameOverInfo.unrankedReason || 'This score is practice-only and will not be added to the ranked leaderboard.'}</p>}
                   {gameOverInfo.submitError && <p className="overlay-note">{gameOverInfo.submitError}</p>}
-                  {isCanvas && !reviveDismissed && CONFIG.ads?.h5Ads && (
+                  {isCanvas && gameOverInfo.result !== 'victory' && !reviveDismissed && CONFIG.ads?.h5Ads && (
                     <ReviveAd
                       gameName={game.name}
                       reviveIndex={reviveIndex}
                       isPacMan={isPacMan}
                       onRevive={handleRevive}
-                      onDecline={() => setReviveDismissed(true)}
+                      onDecline={handleReviveDecline}
                     />
                   )}
-                  {(!isCanvas || reviveDismissed || !CONFIG.ads?.h5Ads) && (
+                  {(!isCanvas || gameOverInfo.result === 'victory' || reviveDismissed || !CONFIG.ads?.h5Ads) && (
                     <div className="overlay-actions">
                       <button className="btn btn-primary btn-lg" onClick={playAgain}><RotateCcw size={18} /> Play again</button>
                       {gameOverInfo.needsAuth
                         ? <Link className="btn btn-secondary btn-lg" to="/signup"><LogIn size={18} /> Sign up free</Link>
-                        : <Link className="btn btn-ghost btn-lg" to={`/leaderboard?game=${gameId}`}><ListOrdered size={18} /> Leaderboard</Link>}
+                        : <Link className="btn btn-ghost btn-lg" to={leaderboardHref}><ListOrdered size={18} /> Leaderboard</Link>}
                     </div>
                   )}
                   {submitting && <p className="overlay-note">Saving score…</p>}
@@ -267,10 +410,16 @@ export default function GamePlayer() {
                 </div>
               )}
 
+              {isPacMan && (
+                <div className="pacman-run-badge pacman-sidebar-badge">
+                  <Trophy size={13} /> Ranked board · {pacmanLeaderboardLabel(selectedPacmanMode, selectedPacmanDifficulty)}
+                </div>
+              )}
+
               <div className="mini-lb">
                 <div className="mini-lb-head">
                   <h4>Top 5 players</h4>
-                  <Link to={`/leaderboard?game=${gameId}`} className="section-link">All <ChevronRight size={14} /></Link>
+                  <Link to={leaderboardHref} className="section-link">All <ChevronRight size={14} /></Link>
                 </div>
                 {topFive.length === 0 && <p className="field-hint">No scores yet — the first legend gets remembered forever.</p>}
                 {topFive.map((entry, i) => (

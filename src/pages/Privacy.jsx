@@ -12,9 +12,9 @@ export default function Privacy() {
         <h2>1. What we collect</h2>
         <ul>
           <li><strong>Account data</strong> — username (lowercase, zero-or-one underscore), email address, and a salted password hash. New accounts use SHA-256; legacy accounts imported from the old database were stored with SHA-1 and are transparently upgraded to SHA-256 on first login. We never store or see plain-text passwords.</li>
-          <li><strong>Profile data</strong> — avatar color, bio, favorite game, friends list, online status and last-seen time.</li>
-          <li><strong>Gameplay data</strong> — best scores, play counts per game, and leaderboard entries (your username is publicly visible on leaderboards).</li>
-          <li><strong>Community data</strong> — friend requests, notifications and game invitations.</li>
+          <li><strong>Profile data</strong> — avatar color, bio, favorite game, friends list, online status and last-seen time. Signed-in players can view your public player card, including your username, avatar, bio, favorite game, presence, friend count and public scorecard. Your email address is not shown on that card.</li>
+          <li><strong>Gameplay data</strong> — best scores, play counts per ranked category, and leaderboard entries (your username and score are publicly visible). Pac-Man leaderboard entries display the mode and preset difficulty; custom, later-stage-start and revived runs are treated as practice rather than ranked entries.</li>
+          <li><strong>Community data</strong> — friend requests, notifications, game invitations and private one-to-one messages with accepted friends. A direct message includes its text, sender, avatar color and timestamp and is readable only by the two members of that conversation. Removing a friend prevents new messages in the app but does not erase the existing conversation history; contact us to request data deletion.</li>
           <li><strong>Contact form data</strong> — name, email and message when you write to us (delivered by FormSubmit and copied to the admin inbox).</li>
           <li><strong>Technical data</strong> — standard logs (IP address, browser, device) inherent to serving the site; Google Analytics may collect anonymised statistics if configured.</li>
         </ul>
@@ -22,7 +22,7 @@ export default function Privacy() {
         <h2>2. How we use it</h2>
         <ul>
           <li>To run your account, authenticate you, and keep your session secure.</li>
-          <li>To maintain leaderboards, friendships, notifications and Fair Copies access.</li>
+          <li>To maintain leaderboards, friendships, private friend messages, notifications and Fair Copies access.</li>
           <li>To protect the service and enforce account bans when necessary.</li>
           <li>To reply to contact messages.</li>
           <li>To keep the lights on with non-intrusive advertising (Google AdSense — see §6).</li>

@@ -1,6 +1,7 @@
 rules_version = '2';
-// Arcade Hub - Firestore security rules (v3, emulator-verified)
+// Arcade Hub - Firestore security rules (v6; friend-only direct messages + categorized Pac-Man boards)
 // Deploy: Firebase Console -> Firestore Database -> Rules -> paste -> Publish.
+// Run the Firebase Emulator rule tests before publishing any security-rule changes.
 //
 // Design notes:
 //  - Passwords/hashes (the `secrets` collection) and the email->uid index are
@@ -13,6 +14,8 @@ rules_version = '2';
 //  - The operator (usernames `anurag` / `bittuhere`) is resolved via the usernames
 //    collection - no custom claims required. exists() guards are used so a MISSING
 //    operator doc never breaks rule evaluation for everyone else.
+//  - Direct-chat threads are readable by their two members; message creation requires
+//    a reciprocal friendship and profile-matched sender metadata.
 //  - Notifications may be read by their recipients; only readBy receipts can be updated.
 
 service cloud.firestore {
@@ -21,6 +24,35 @@ service cloud.firestore {
     // ?? Helpers ??????????????????????????????????????????????????????????
     function signedIn() { return request.auth != null; }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+
+    function isPacmanLeaderboardId(gameId) {
+      return gameId in [
+        'pacman-campaign-easy', 'pacman-campaign-normal', 'pacman-campaign-hard', 'pacman-campaign-hardcore',
+        'pacman-endless-easy', 'pacman-endless-normal', 'pacman-endless-hard', 'pacman-endless-hardcore'
+      ];
+    }
+
+    // A ranked Pac-Man document must truthfully match its category and the
+    // published start-stage/no-revive rules. This validates metadata, not gameplay.
+    function validPacmanLeaderboardEntry(gameId) {
+      let data = request.resource.data;
+      return !isPacmanLeaderboardId(gameId) || (
+        data.keys().hasAll(['mode', 'difficulty', 'startStage', 'revived', 'ranked'])
+        && data.startStage == 1
+        && data.revived == false
+        && data.ranked == true
+        && (
+          (gameId == 'pacman-campaign-easy' && data.mode == 'campaign' && data.difficulty == 'easy')
+          || (gameId == 'pacman-campaign-normal' && data.mode == 'campaign' && data.difficulty == 'normal')
+          || (gameId == 'pacman-campaign-hard' && data.mode == 'campaign' && data.difficulty == 'hard')
+          || (gameId == 'pacman-campaign-hardcore' && data.mode == 'campaign' && data.difficulty == 'hardcore')
+          || (gameId == 'pacman-endless-easy' && data.mode == 'endless' && data.difficulty == 'easy')
+          || (gameId == 'pacman-endless-normal' && data.mode == 'endless' && data.difficulty == 'normal')
+          || (gameId == 'pacman-endless-hard' && data.mode == 'endless' && data.difficulty == 'hard')
+          || (gameId == 'pacman-endless-hardcore' && data.mode == 'endless' && data.difficulty == 'hardcore')
+        )
+      );
+    }
 
     // Operator check with exists() guards - a missing usernames/anurag or
     // usernames/bittuhere doc must NOT error-out unrelated rule evaluation.
@@ -88,7 +120,9 @@ service cloud.firestore {
     // ?? Leaderboards ?? (denormalised entries; public read)
     match /leaderboards/{gameId}/entries/{uid} {
       allow read: if true;
-      allow create, update: if isOwner(uid)
+      // Preserve historical Pac-Man entries as a read-only, unclassified archive.
+      allow create, update: if gameId != 'pacman'
+        && isOwner(uid)
         && request.resource.data.best is number
         && request.resource.data.best >= 0
         && request.resource.data.best <= 10000000
@@ -97,7 +131,8 @@ service cloud.firestore {
         && request.resource.data.username is string
         && request.resource.data.username.size() <= 20
         && request.resource.data.avatarColor is string
-        && request.resource.data.avatarColor.size() <= 16;
+        && request.resource.data.avatarColor.size() <= 16
+        && validPacmanLeaderboardEntry(gameId);
       allow delete: if isOperator();
     }
 
@@ -114,6 +149,77 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt']));
       allow delete: if isOperator()
         || (signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid));
+    }
+
+    // ?? Friend-only direct messaging ??
+    function mutualFriends(uidA, uidB) {
+      return signedIn()
+        && uidA is string && uidB is string && uidA != uidB
+        && exists(/databases/$(database)/documents/users/$(uidA))
+        && exists(/databases/$(database)/documents/users/$(uidB))
+        && uidB in get(/databases/$(database)/documents/users/$(uidA)).data.get('friendIds', [])
+        && uidA in get(/databases/$(database)/documents/users/$(uidB)).data.get('friendIds', []);
+    }
+
+    function validDirectPair(members) {
+      return members is list
+        && members.size() == 2
+        && members[0] is string
+        && members[1] is string
+        && members[0] != members[1]
+        && request.auth.uid in members
+        && mutualFriends(members[0], members[1]);
+    }
+
+    function isDirectChatMember(chatId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/directChats/$(chatId))
+        && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.get('members', []);
+    }
+
+    match /directChats/{chatId} {
+      allow read: if isDirectChatMember(chatId);
+      allow create: if signedIn()
+        && validDirectPair(request.resource.data.members)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) == false
+        && request.resource.data.keys().hasOnly(['members', 'createdAt', 'updatedAt', 'lastMessageAt', 'lastMessage', 'lastSenderUid'])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.lastMessage == ''
+        && request.resource.data.lastSenderUid == '';
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.get('members', [])
+        && validDirectPair(resource.data.members)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) == false
+        && request.resource.data.members == resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt', 'lastMessageAt', 'lastMessage', 'lastSenderUid'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.lastSenderUid == request.auth.uid
+        && request.resource.data.lastMessage is string
+        && request.resource.data.lastMessage.size() > 0
+        && request.resource.data.lastMessage.size() <= 180;
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isDirectChatMember(chatId);
+        allow create: if signedIn()
+          && isDirectChatMember(chatId)
+          && validDirectPair(get(/databases/$(database)/documents/directChats/$(chatId)).data.members)
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) == false
+          && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'avatarColor', 'text', 'createdAt'])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.senderName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username
+          && request.resource.data.avatarColor == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.avatarColor
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isDirectChatMember(chatId)
+          && (resource.data.senderUid == request.auth.uid || isOperator());
+      }
     }
 
     // ?? Notifications ??

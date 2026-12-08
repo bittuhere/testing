@@ -573,7 +573,7 @@
 
                 if (!collision) {
                     this.distanceRan += this.currentSpeed * deltaTime / this.msPerFrame;
-                    if (window.parent !== window) window.parent.postMessage({ type: 'ah-dino-score', score: Math.ceil(this.distanceRan) }, '*');
+                    if (window.parent !== window) window.parent.postMessage({ type: 'ah-dino-score', score: this.getCurrentScore() }, '*');
 
                     if (this.currentSpeed < this.config.MAX_SPEED) {
                         this.currentSpeed += this.config.ACCELERATION;
@@ -785,10 +785,19 @@
         },
 
         /**
+         * Return the same scaled score shown by the original distance meter.
+         * distanceRan is a raw pixel-distance accumulator; the HUD converts it
+         * to score units with DistanceMeter.config.COEFFICIENT (0.025).
+         */
+        getCurrentScore: function () {
+            return this.distanceMeter ? this.distanceMeter.getActualDistance(Math.ceil(this.distanceRan)) : 0;
+        },
+
+        /**
          * Game over state.
          */
         gameOver: function () {
-            if (window.parent !== window) window.parent.postMessage({ type: 'ah-dino-over', score: Math.ceil(this.distanceRan) }, '*');
+            if (window.parent !== window) window.parent.postMessage({ type: 'ah-dino-over', score: this.getCurrentScore() }, '*');
             this.playSound(this.soundFx.HIT);
             vibrate(200);
 
@@ -858,22 +867,48 @@
         // restart the runner, then grant a brief collision shield.
         revive: function () {
             if (!this.crashed) return;
-            var score = Math.ceil(this.distanceRan);
+            var rawDistance = this.distanceRan;
             this.restart();
-            this.distanceRan = score;
-            this.distanceMeter.update(0, score);
+            this.distanceRan = rawDistance;
+            this.distanceMeter.update(0, rawDistance);
             this.invulnerableUntil = getTimeStamp() + 2000;
             if (window.parent !== window) {
                 window.parent.postMessage({ type: 'ah-dino-start' }, '*');
-                window.parent.postMessage({ type: 'ah-dino-score', score: score }, '*');
+                window.parent.postMessage({ type: 'ah-dino-score', score: this.getCurrentScore() }, '*');
             }
         },
 
-        // Parent commands are accepted only from the embedding window.
+        // Start from the website's READY overlay using the same input path as
+        // Space, then accept restart/revive commands from the embedding window.
+        startFromParent: function () {
+            if (this.crashed) return;
+            this.onKeyDown({
+                type: Runner.events.KEYDOWN,
+                target: document.body,
+                keyCode: 32,
+                preventDefault: function () {},
+            });
+        },
         handleParentMessage: function (event) {
-            if (event.source !== window.parent) return;
+            if (event.source !== window.parent || event.origin !== window.location.origin) return;
+            if (event.data?.type === 'ah-dino-start') this.startFromParent();
             if (event.data?.type === 'ah-dino-restart') this.restart();
             if (event.data?.type === 'ah-dino-revive') this.revive();
+            if (event.data?.type === 'ah-dino-keydown' || event.data?.type === 'ah-dino-keyup') {
+                var keyCodes = { Space: 32, ArrowUp: 38, ArrowDown: 40 };
+                var keyCode = keyCodes[event.data.code];
+                if (!keyCode) return;
+                var isDown = event.data.type === 'ah-dino-keydown';
+                var keyEvent = {
+                    type: isDown ? Runner.events.KEYDOWN : Runner.events.KEYUP,
+                    target: document.body,
+                    keyCode: keyCode,
+                    code: event.data.code,
+                    preventDefault: function () {}
+                };
+                if (isDown) this.onKeyDown(keyEvent);
+                else this.onKeyUp(keyEvent);
+            }
         },
         
         /**
@@ -893,16 +928,13 @@
             const scaleWidth = window.innerWidth / this.dimensions.WIDTH;
             const scale = Math.max(1, Math.min(scaleHeight, scaleWidth));
             const scaledCanvasHeight = this.dimensions.HEIGHT * scale;
-            // Positions the game container at 10% of the available vertical window
-            // height minus the game container height.
-            const translateY = Math.ceil(Math.max(0, (windowHeight - scaledCanvasHeight -
-                                                      Runner.config.ARCADE_MODE_INITIAL_TOP_POSITION) *
-                                                  Runner.config.ARCADE_MODE_TOP_POSITION_PERCENT)) *
-                  window.devicePixelRatio;
+            // Center the 150px runner playfield in the full-height iframe rather
+            // than leaving the stage's black letterbox visible around it.
+            const translateY = Math.max(0, (windowHeight - scaledCanvasHeight) / (2 * scale));
 
-            const cssScale = scale;
+            this.containerEl.style.top = '0px';
             this.containerEl.style.transform =
-                'scale(' + cssScale + ') translateY(' + translateY + 'px)';
+                'scale(' + scale + ') translateY(' + translateY + 'px)';
         },
         
         /**

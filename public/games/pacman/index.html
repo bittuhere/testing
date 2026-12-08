@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en" data-dpad="on" data-theme="classic" data-arcade-hub="on">
+<head>
+  <meta charset="UTF-8">
+  <!-- GitHub Pages cannot send HTTP headers, so the CSP also lives here (same policy as server.js;
+       frame-ancestors only works as a header and is set there). Keep it before any resource loads. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types pacman">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060811">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Play the expanded Pac-Man Arcade cabinet in Arcade Hub: campaign stages, endless mode, four themes, multiple difficulties and mobile controls.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pac-Man">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Pac-Man Arcade · Arcade Hub">
+  <meta property="og:description" content="Campaign stages, endless mode, four themes and mobile controls inside Arcade Hub.">
+  <meta property="og:image" content="assets/icons/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Pac-Man chased by two ghosts along a row of pellets">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Pac-Man Arcade · Arcade Hub</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/press-start-2p-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="src/boot.js"></script>
+</head>
+<body>
+  <!-- Icon sprite: line icons used across the interface (no emoji, so they look the same everywhere) -->
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.7V17c0 .6-.5 1-1 1.2C7.9 18.8 7 20.2 7 22M14 14.7V17c0 .6.5 1 1 1.2 1.1.6 2 2 2 3.8M18 2H6v7a6 6 0 0 0 12 0V2z"/></symbol>
+    <symbol id="i-ghost" viewBox="0 0 24 24"><path d="M5 21V11a7 7 0 0 1 14 0v10l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z"/><circle cx="9.5" cy="11" r="1.3"/><circle cx="14.5" cy="11" r="1.3"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="M2.5 7l3.5 11h12l3.5-11-6 5-3.5-7-3.5 7-6-5zM6 21h12"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h8l-1 8 9-12h-8l1-8z"/></symbol>
+    <symbol id="i-tunnel" viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></symbol>
+    <symbol id="i-tunnels" viewBox="0 0 24 24"><path d="M3 7h18M3 17h18M6 4 3 7l3 3M18 14l3 3-3 3"/></symbol>
+    <symbol id="i-portal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></symbol>
+    <symbol id="i-fortress" viewBox="0 0 24 24"><path d="M4 21V9h3V5h3v4h4V5h3v4h3v12zM10 21v-4a2 2 0 0 1 4 0v4"/></symbol>
+    <symbol id="i-reverse" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-infinity" viewBox="0 0 24 24"><path d="M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4zm0 0c2 2.6 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.4-5.5 4z"/></symbol>
+  </svg>
+  <a class="skip-link" href="#btnGameMode" data-i18n="a11y.skip">Skip to menu</a>
+
+  <div id="app" class="app">
+
+    <!-- ============================ MAIN MENU ============================ -->
+    <main id="menu" class="menu" aria-labelledby="menuTitle">
+      <canvas id="menuBg" class="menu-bg" aria-hidden="true"></canvas>
+
+      <div class="menu-card">
+       <div class="menu-hero">
+        <div class="hub-edition-badge"><span aria-hidden="true"></span> ARCADE HUB · PAC-MAN EDITION</div>
+        <h1 id="menuTitle" class="logo" aria-label="Pac-Man">
+          <span class="logo-pac" aria-hidden="true">PAC</span><span class="logo-man" aria-hidden="true">-MAN</span>
+        </h1>
+        <p class="tagline" data-i18n="menu.tagline">5 stages · 4 themes · endless glory</p>
+
+        <canvas id="menuLane" class="lane" width="360" height="56" aria-hidden="true"></canvas>
+        <div class="hub-feature-strip" role="group" aria-label="Arcade Hub cabinet features">
+          <span><b>05</b> WORLDS</span>
+          <span><b>∞</b> ENDLESS</span>
+          <span><b>LIVE</b> HUB SCORE</span>
+        </div>
+       </div>
+
+       <!-- Home: only the main entry points -->
+       <div id="menuHome" class="menu-options">
+        <button id="btnGameMode" type="button" class="btn-primary">
+          <span data-i18n="menu.gameMode">GAME MODE</span>
+        </button>
+
+        <button type="button" id="btnQuickPlay" class="btn-ghost block quick-play" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>
+          <span class="qp-text"><span data-i18n="menu.quickPlay">Play again</span><small id="quickPlayText"></small></span>
+        </button>
+
+        <div class="menu-links">
+          <button type="button" id="btnHowTo" class="btn-ghost">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg>
+            <span data-i18n="menu.howto">How to play</span>
+          </button>
+          <button type="button" id="btnScores" class="btn-ghost">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7"/></svg>
+            <span data-i18n="menu.scores">High scores</span>
+          </button>
+          <button type="button" id="btnSettings" class="btn-ghost">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span data-i18n="menu.settings">Settings</span>
+          </button>
+        </div>
+
+        <button type="button" id="btnInstall" class="btn-ghost block install-btn" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>
+          <span data-i18n="menu.install">Install app</span>
+        </button>
+       </div>
+
+       <!-- Game mode: mode, difficulty and theme, then PLAY -->
+       <div id="menuSetup" class="menu-options menu-setup" role="region" aria-labelledby="setupTitle" hidden>
+        <div class="setup-head">
+          <button type="button" id="btnSetupBack" class="icon-btn" data-i18n-aria="howto.back" data-i18n-title="howto.back">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <h2 id="setupTitle" class="setup-title" data-i18n="menu.gameMode">GAME MODE</h2>
+        </div>
+
+        <div class="setup-cols">
+         <div class="setup-col">
+          <div class="field">
+            <span id="lblMode" class="field-label" data-i18n="menu.mode">MODE</span>
+            <div id="modePicker" class="mode-cards" role="radiogroup" aria-labelledby="lblMode">
+              <button type="button" role="radio" aria-checked="true" data-mode="campaign" class="mode-card">
+                <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>
+                <span class="mode-name" data-i18n="mode.campaign">Campaign</span>
+                <span class="mode-desc" data-i18n="mode.campaign.card">5 stages and a grand finale</span>
+                <span class="mode-best" data-best="campaign"></span>
+              </button>
+              <button type="button" role="radio" aria-checked="false" data-mode="endless" class="mode-card">
+                <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4zm0 0c2 2.6 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.4-5.5 4z"/></svg>
+                <span class="mode-name" data-i18n="mode.endless">Endless</span>
+                <span class="mode-desc" data-i18n="mode.endless.card">Never ends, gets faster every lap</span>
+                <span class="mode-best" data-best="endless"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <span id="lblDiff" class="field-label" data-i18n="menu.difficulty">DIFFICULTY</span>
+            <div id="diffPicker" class="segmented diff-grid" role="radiogroup" aria-labelledby="lblDiff">
+              <button type="button" role="radio" aria-checked="false" data-diff="easy"><span data-i18n="diff.easy">Easy</span><span class="diff-meta"></span></button>
+              <button type="button" role="radio" aria-checked="true" data-diff="normal"><span data-i18n="diff.normal">Normal</span><span class="diff-meta"></span></button>
+              <button type="button" role="radio" aria-checked="false" data-diff="hard"><span data-i18n="diff.hard">Hard</span><span class="diff-meta"></span></button>
+              <button type="button" role="radio" aria-checked="false" data-diff="hardcore"><span data-i18n="diff.hardcore">Hardcore</span><span class="diff-meta"></span></button>
+              <button type="button" role="radio" aria-checked="false" data-diff="custom" class="diff-custom">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+                <span data-i18n="diff.custom">Custom</span>
+              </button>
+            </div>
+            <div id="customPanel" class="custom-panel" hidden>
+              <label class="custom-row volume">
+                <span class="custom-label" data-i18n="custom.lives">Lives</span>
+                <input type="range" id="customLives" min="1" max="5" step="1">
+                <output id="customLivesVal" class="vol-val" for="customLives"></output>
+              </label>
+              <label class="custom-row volume">
+                <span class="custom-label" data-i18n="custom.speed">Ghost speed</span>
+                <input type="range" id="customSpeed" min="70" max="140" step="5">
+                <output id="customSpeedVal" class="vol-val" for="customSpeed"></output>
+              </label>
+            </div>
+            <p id="diffHint" class="field-hint"></p>
+          </div>
+
+          <div id="stageField" class="field" hidden>
+            <span id="lblStage" class="field-label" data-i18n="menu.startStage">START STAGE</span>
+            <div id="stagePicker" class="segmented stages" role="radiogroup" aria-labelledby="lblStage">
+              <button type="button" role="radio" aria-checked="true" data-stage="1"><i class="stage-dot" aria-hidden="true"></i><span>1</span></button>
+              <button type="button" role="radio" aria-checked="false" data-stage="2"><i class="stage-dot" aria-hidden="true"></i><span>2</span></button>
+              <button type="button" role="radio" aria-checked="false" data-stage="3"><i class="stage-dot" aria-hidden="true"></i><span>3</span></button>
+              <button type="button" role="radio" aria-checked="false" data-stage="4"><i class="stage-dot" aria-hidden="true"></i><span>4</span></button>
+              <button type="button" role="radio" aria-checked="false" data-stage="5"><i class="stage-dot" aria-hidden="true"></i><span>5</span></button>
+            </div>
+            <p id="stageHint" class="field-hint"></p>
+          </div>
+         </div>
+
+         <div class="setup-col">
+          <div class="field">
+            <span id="lblTheme" class="field-label" data-i18n="menu.theme">THEME</span>
+            <canvas id="themePreview" class="theme-preview" width="360" height="88" role="img"></canvas>
+            <div id="themePicker" class="segmented themes" role="radiogroup" aria-labelledby="lblTheme">
+              <button type="button" role="radio" aria-checked="true" data-theme-id="classic"><span class="swatch" data-sw="classic" aria-hidden="true"></span><span data-i18n="theme.classic">Classic</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="retro"><span class="swatch" data-sw="retro" aria-hidden="true"></span><span data-i18n="theme.retro">Retro</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="pastel"><span class="swatch" data-sw="pastel" aria-hidden="true"></span><span data-i18n="theme.pastel">Pastel</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="minimal"><span class="swatch" data-sw="minimal" aria-hidden="true"></span><span data-i18n="theme.minimal">Minimal</span></button>
+            </div>
+            <p id="themeHint" class="field-hint"></p>
+          </div>
+         </div>
+        </div>
+
+        <div class="setup-foot">
+          <p id="bestLine" class="best-line"></p>
+          <p id="setupSummary" class="setup-summary" aria-live="polite"></p>
+
+        <button id="btnPlay" type="button" class="btn-primary">
+          <span data-i18n="menu.play">PLAY</span>
+        </button>
+        </div>
+       </div>
+      </div>
+
+      <p class="menu-foot" data-i18n="menu.keys">Arrow keys / Tab to navigate · Enter to select</p>
+    </main>
+
+    <!-- ============================== GAME ============================== -->
+    <div id="game" class="game" hidden>
+
+      <header class="hud">
+        <div class="stat stat-score">
+          <span class="stat-label" data-i18n="hud.score">SCORE</span>
+          <span id="score" class="stat-val">0</span>
+        </div>
+        <div class="stage-badge" id="stageBadge">
+          <span id="stageNum" class="stage-num"></span>
+          <span id="stageName" class="stage-name"></span>
+        </div>
+        <div class="stat stat-best">
+          <span class="stat-label" data-i18n="hud.best">BEST</span>
+          <span id="highScore" class="stat-val">0</span>
+        </div>
+      </header>
+
+      <section class="board-wrap">
+        <div class="board" id="canvasContainer">
+          <canvas id="gameCanvas" width="380" height="420" role="img" aria-label="Game board"></canvas>
+          <div class="power-bar" id="powerBar" hidden><i id="powerFill"></i></div>
+          <div class="coach" id="coach" role="status" aria-live="polite" hidden><span id="coachText"></span></div>
+
+          <!-- Overlay used for pause, stage briefing, game over and victory -->
+          <div id="gameOverlay" class="overlay" hidden>
+            <div id="pauseModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" hidden>
+              <h2 id="pauseTitle" data-i18n="pause.title">PAUSED</h2>
+              <p id="pauseStatus" class="pause-status"></p>
+              <div class="pause-audio">
+                <button type="button" id="btnPauseMusic" class="btn-ghost toggle" aria-pressed="true" data-i18n="settings.music">Music</button>
+                <button type="button" id="btnPauseSfx" class="btn-ghost toggle" aria-pressed="true" data-i18n="settings.sfx">Sound effects</button>
+              </div>
+              <div class="modal-actions">
+                <button type="button" id="btnContinue" class="btn-primary small" data-i18n="pause.resume">Resume</button>
+                <button type="button" id="btnRestartPause" class="btn-ghost block" data-i18n="pause.restart">Restart</button>
+                <button type="button" id="btnSettingsPause" class="btn-ghost block" data-i18n="menu.settings">Settings</button>
+                <button type="button" id="btnQuit" class="btn-ghost block danger" data-i18n="pause.quit">Quit to menu</button>
+              </div>
+            </div>
+
+            <div id="briefingModal" class="modal briefing" role="dialog" aria-modal="true" aria-labelledby="briefingTitle" hidden>
+              <p id="briefingLevel" class="briefing-badge"></p>
+              <h2 id="briefingTitle"></h2>
+              <ul class="features">
+                <li><span class="feat-icon" aria-hidden="true"><svg class="ico"><use id="briefingFeatureIcon" href="#i-tunnel"/></svg></span><span class="feat-info"><small data-i18n="briefing.new">NEW</small><b id="briefingFeatureText"></b></span></li>
+                <li><span class="feat-icon" aria-hidden="true"><canvas id="briefingFruitIcon" class="fruit-cv"></canvas></span><span class="feat-info"><small data-i18n="briefing.fruit">BONUS FRUIT</small><b id="briefingFruitText"></b></span></li>
+                <li><span class="feat-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg></span><span class="feat-info"><small data-i18n="briefing.speed">GHOST SPEED</small><b id="briefingSpeedText"></b></span></li>
+              </ul>
+              <p class="bonus-line"><span data-i18n="briefing.bonus">Cutscene bonus</span> <b id="briefingBonusPts">+0</b></p>
+              <button type="button" id="btnStartPhase" class="btn-primary small"></button>
+            </div>
+
+            <div id="standardModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="overlayTitle" hidden>
+              <div class="modal-icon" aria-hidden="true"><svg class="ico"><use id="overlayIcon" href="#i-trophy"/></svg></div>
+              <h2 id="overlayTitle"></h2>
+              <p id="overlaySubtitle" class="modal-text"></p>
+              <p id="newBest" class="new-best" hidden data-i18n="result.newBest">NEW PERSONAL BEST</p>
+              <p id="resultRank" class="rank-line" hidden></p>
+              <div class="modal-actions">
+                <button type="button" id="btnPrimary" class="btn-primary small"></button>
+                <button type="button" id="btnSecondary" class="btn-ghost block"></button>
+              </div>
+            </div>
+
+            <div id="initialsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="initialsTitle" hidden>
+              <div class="modal-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-trophy"/></svg></div>
+              <h2 id="initialsTitle" data-i18n="initials.title">NEW HIGH SCORE!</h2>
+              <p id="initialsRank" class="modal-text"></p>
+              <label class="initials-field">
+                <span class="field-label" data-i18n="initials.prompt">Enter your name</span>
+                <input id="initialsInput" type="text" maxlength="12" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done">
+              </label>
+              <div class="modal-actions">
+                <button type="button" id="btnInitialsSave" class="btn-primary small" data-i18n="initials.save">SAVE</button>
+                <button type="button" id="btnInitialsSkip" class="btn-ghost block" data-i18n="initials.skip">Skip</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <div class="lives" role="group" aria-labelledby="livesLabel">
+          <span id="livesLabel" class="stat-label" data-i18n="hud.lives">LIVES</span>
+          <div id="livesIcons" class="lives-icons"></div>
+        </div>
+        <canvas id="fruitChip" class="fruit-chip" role="img"></canvas>
+        <div class="tool-buttons">
+          <button type="button" id="btnPause" class="icon-btn" data-i18n-aria="btn.pause" data-i18n-title="btn.pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-pause" d="M8 5v14M16 5v14"/><path class="i-play" d="M7 5l12 7-12 7z"/></svg>
+          </button>
+          <button type="button" id="btnSound" class="icon-btn" data-i18n-aria="btn.sound" data-i18n-title="btn.sound" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="mute" d="M16 9l5 6M21 9l-5 6"/></svg>
+          </button>
+          <button type="button" id="btnFullscreen" class="icon-btn" data-i18n-aria="btn.fullscreen" data-i18n-title="btn.fullscreen">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="dpad" class="dpad" role="group" data-i18n-aria="dpad.label">
+        <button type="button" class="dpad-btn up" data-dir="UP" data-i18n-aria="dir.up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l7 10H5z"/></svg></button>
+        <button type="button" class="dpad-btn left" data-dir="LEFT" data-i18n-aria="dir.left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l10-7v14z"/></svg></button>
+        <button type="button" class="dpad-btn right" data-dir="RIGHT" data-i18n-aria="dir.right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 12L8 5v14z"/></svg></button>
+        <button type="button" class="dpad-btn down" data-dir="DOWN" data-i18n-aria="dir.down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18L5 8h14z"/></svg></button>
+      </div>
+
+      <footer class="key-hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd data-i18n="keys.letters">WASD</kbd> <span data-i18n="keys.move">Move</span></span>
+        <span><kbd data-i18n="keys.space">Space</kbd> / <kbd>P</kbd> / <kbd>Esc</kbd> <span data-i18n="keys.pause">Pause</span></span>
+        <span id="keyHintFullscreen"><kbd>F</kbd> <span data-i18n="keys.fullscreen">Fullscreen</span></span>
+        <span><kbd>M</kbd> <span data-i18n="keys.mute">Mute</span></span>
+      </footer>
+    </div>
+
+    <!-- ============================ DIALOGS ============================ -->
+
+    <dialog id="howtoDialog" class="dialog" aria-labelledby="howtoTitle">
+      <div class="dialog-head">
+        <h2 id="howtoTitle" data-i18n="howto.title">HOW TO PLAY</h2>
+        <button type="button" class="icon-btn" data-close data-i18n-aria="btn.close" data-i18n-title="btn.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="steps" id="howtoSteps">
+        <section class="step" data-step="1">
+          <h3 data-i18n="howto.s1.title">1 · Move</h3>
+          <p data-i18n="howto.s1.text">Steer Pac-Man through the maze. He keeps going until you pick a new direction, and the turn happens at the next opening.</p>
+          <div class="control-cards">
+            <div class="control-card">
+              <div class="keycaps" aria-hidden="true"><kbd>↑</kbd><br><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></div>
+              <b data-i18n="howto.ctrl.keyboard">Keyboard</b>
+              <small data-i18n="howto.ctrl.keyboard.text">Arrow keys or WASD</small>
+            </div>
+            <div class="control-card">
+              <svg class="swipe-demo" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 40h38M42 32l8 8-8 8"/><circle class="finger" cx="14" cy="40" r="6"/></svg>
+              <b data-i18n="howto.ctrl.touch">Touch</b>
+              <small data-i18n="howto.ctrl.touch.text">Swipe on the board or use the D-pad</small>
+            </div>
+            <div class="control-card">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="22" width="48" height="26" rx="13"/><path d="M20 30v10M15 35h10M44 32h.01M49 38h.01"/></svg>
+              <b data-i18n="howto.ctrl.gamepad">Gamepad</b>
+              <small data-i18n="howto.ctrl.gamepad.text">D-pad or left stick, Start to pause</small>
+            </div>
+          </div>
+        </section>
+
+        <section class="step" data-step="2" hidden>
+          <h3 data-i18n="howto.s2.title">2 · Clear the maze</h3>
+          <p data-i18n="howto.s2.text">Eat every pellet to finish the stage. Avoid the ghosts: one touch costs a life.</p>
+          <div class="sprite-row">
+            <div class="sprite-card"><canvas class="sprite" data-sprite="pellet" width="56" height="56" aria-hidden="true"></canvas><b data-i18n="howto.pellet">Pellet</b><small>+10</small></div>
+            <div class="sprite-card"><canvas class="sprite" data-sprite="power" width="56" height="56" aria-hidden="true"></canvas><b data-i18n="howto.power">Power pellet</b><small>+50</small></div>
+            <div class="sprite-card"><canvas class="sprite" data-sprite="fruit" width="56" height="56" aria-hidden="true"></canvas><b data-i18n="howto.fruit">Bonus fruit</b><small data-i18n="howto.fruit.points">100 to 1000</small></div>
+          </div>
+        </section>
+
+        <section class="step" data-step="3" hidden>
+          <h3 data-i18n="howto.s3.title">3 · Turn the tables</h3>
+          <p data-i18n="howto.s3.text">A power pellet turns the ghosts blue for a few seconds. Chase them: each one eaten in a row is worth double.</p>
+          <div class="sprite-row">
+            <div class="sprite-card"><canvas class="sprite" data-sprite="scared" width="56" height="56" aria-hidden="true"></canvas><b>200</b></div>
+            <div class="sprite-card"><canvas class="sprite" data-sprite="scared" width="56" height="56" aria-hidden="true"></canvas><b>400</b></div>
+            <div class="sprite-card"><canvas class="sprite" data-sprite="scared" width="56" height="56" aria-hidden="true"></canvas><b>800</b></div>
+            <div class="sprite-card"><canvas class="sprite" data-sprite="scared" width="56" height="56" aria-hidden="true"></canvas><b>1600</b></div>
+          </div>
+          <p class="note" data-i18n="howto.s3.note">When they start flashing white, the effect is about to end!</p>
+        </section>
+
+        <section class="step" data-step="4" hidden>
+          <h3 data-i18n="howto.s4.title">4 · Know your enemies</h3>
+          <ul class="ghost-list">
+            <li><canvas class="sprite" data-sprite="Blinky" width="48" height="48" aria-hidden="true"></canvas><span><b class="g-blinky">Blinky</b><small data-i18n="ghost.blinky">Chases you head-on.</small></span></li>
+            <li><canvas class="sprite" data-sprite="Pinky" width="48" height="48" aria-hidden="true"></canvas><span><b class="g-pinky">Pinky</b><small data-i18n="ghost.pinky">Ambusher: aims 4 tiles ahead of you.</small></span></li>
+            <li><canvas class="sprite" data-sprite="Inky" width="48" height="48" aria-hidden="true"></canvas><span><b class="g-inky">Inky</b><small data-i18n="ghost.inky">Flanker: aims 2 tiles ahead of you.</small></span></li>
+            <li><canvas class="sprite" data-sprite="Clyde" width="48" height="48" aria-hidden="true"></canvas><span><b class="g-clyde">Clyde</b><small data-i18n="ghost.clyde">Shy: chases from afar, flees to his corner when close.</small></span></li>
+          </ul>
+        </section>
+
+        <section class="step" data-step="5" hidden>
+          <h3 data-i18n="howto.s5.title">5 · Tunnels, portals and tips</h3>
+          <ul class="tips">
+            <li><span class="tip-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-tunnel"/></svg></span><span data-i18n="howto.tip.tunnel">Side tunnels wrap you to the other edge. Ghosts slow down inside them.</span></li>
+            <li><span class="tip-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-portal"/></svg></span><span data-i18n="howto.tip.portal">From stage 3, corner portals teleport you diagonally across the maze.</span></li>
+            <li><span class="tip-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-reverse"/></svg></span><span data-i18n="howto.tip.reverse">You can reverse instantly in any corridor. Use it to dodge.</span></li>
+            <li><span class="tip-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-infinity"/></svg></span><span data-i18n="howto.tip.endless">Endless mode repeats the stages, each lap a little faster.</span></li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="dialog-foot">
+        <button type="button" id="howtoPrev" class="btn-ghost" data-i18n="howto.back">Back</button>
+        <div class="dots" id="howtoDots" aria-hidden="true"></div>
+        <button type="button" id="howtoNext" class="btn-primary small" data-i18n="howto.next">Next</button>
+      </div>
+    </dialog>
+
+    <dialog id="settingsDialog" class="dialog" aria-labelledby="settingsTitle">
+      <div class="dialog-head">
+        <h2 id="settingsTitle" data-i18n="menu.settings">SETTINGS</h2>
+        <button type="button" class="icon-btn" data-close data-i18n-aria="btn.close" data-i18n-title="btn.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="settings-list">
+        <!-- Collapsible: closed by default, the arrow next to the title shows or hides the list -->
+        <details id="langGroup" class="setting-group">
+          <summary>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <b id="lblLang" data-i18n="settings.language">Languages</b>
+            <span id="langCurrent" class="group-value"></span>
+          </summary>
+          <div id="langPicker" class="lang-list" role="radiogroup" aria-labelledby="lblLang" data-vertical="true">
+            <button type="button" role="radio" aria-checked="true" data-lang="en" lang="en">English</button>
+            <button type="button" role="radio" aria-checked="false" data-lang="pt" lang="pt-BR">Português</button>
+            <button type="button" role="radio" aria-checked="false" data-lang="fr" lang="fr">Français</button>
+            <button type="button" role="radio" aria-checked="false" data-lang="es" lang="es">Español</button>
+            <button type="button" role="radio" aria-checked="false" data-lang="ja" lang="ja">日本語</button>
+          </div>
+        </details>
+
+        <details class="setting-group">
+          <summary>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <b data-i18n="settings.group.display">Display</b>
+          </summary>
+          <div class="group-body">
+          <div class="setting stacked">
+            <span class="setting-text"><b id="lblThemeSettings" data-i18n="settings.theme">Theme</b></span>
+            <div id="themePickerSettings" class="segmented themes" role="radiogroup" aria-labelledby="lblThemeSettings">
+              <button type="button" role="radio" aria-checked="true" data-theme-id="classic"><span class="swatch" data-sw="classic" aria-hidden="true"></span><span data-i18n="theme.classic">Classic</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="retro"><span class="swatch" data-sw="retro" aria-hidden="true"></span><span data-i18n="theme.retro">Retro</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="pastel"><span class="swatch" data-sw="pastel" aria-hidden="true"></span><span data-i18n="theme.pastel">Pastel</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-id="minimal"><span class="swatch" data-sw="minimal" aria-hidden="true"></span><span data-i18n="theme.minimal">Minimal</span></button>
+            </div>
+          </div>
+
+          <div class="setting stacked">
+            <span class="setting-text"><b id="lblChar" data-i18n="settings.character">Character</b><small data-i18n="settings.character.hint">Only changes the look, never the rules</small></span>
+            <div id="charPicker" class="segmented chars" role="radiogroup" aria-labelledby="lblChar">
+              <button type="button" role="radio" aria-checked="true" data-char="pac"><canvas class="char-cv" width="34" height="34" aria-hidden="true"></canvas><span data-i18n="char.pac">Pac-Man</span></button>
+              <button type="button" role="radio" aria-checked="false" data-char="ms"><canvas class="char-cv" width="34" height="34" aria-hidden="true"></canvas><span data-i18n="char.ms">Ms. Pac</span></button>
+              <button type="button" role="radio" aria-checked="false" data-char="cherry"><canvas class="char-cv" width="34" height="34" aria-hidden="true"></canvas><span data-i18n="char.cherry">Cherry</span></button>
+              <button type="button" role="radio" aria-checked="false" data-char="mint"><canvas class="char-cv" width="34" height="34" aria-hidden="true"></canvas><span data-i18n="char.mint">Mint</span></button>
+            </div>
+          </div>
+
+          <label class="setting">
+            <span class="setting-text"><b data-i18n="settings.motion">Reduce motion</b><small data-i18n="settings.motion.hint">Fewer flashes, calmer menu, no screen effects</small></span>
+            <input type="checkbox" role="switch" data-setting="reduceMotion">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          </div>
+        </details>
+
+        <details class="setting-group">
+          <summary>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <b data-i18n="settings.group.audio">Audio</b>
+          </summary>
+          <div class="group-body">
+          <label class="setting">
+            <span class="setting-text"><b data-i18n="settings.music">Music</b><small data-i18n="settings.music.hint">A soundtrack for the menu and every stage</small></span>
+            <input type="checkbox" role="switch" data-setting="music">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <div class="setting volume">
+            <input type="range" min="0" max="100" step="5" data-volume="musicVolume" data-i18n-aria="settings.musicVolume">
+            <output class="vol-val" data-for="musicVolume"></output>
+          </div>
+
+          <label class="setting">
+            <span class="setting-text"><b data-i18n="settings.sfx">Sound effects</b></span>
+            <input type="checkbox" role="switch" data-setting="sfx">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <div class="setting volume">
+            <input type="range" min="0" max="100" step="5" data-volume="sfxVolume" data-i18n-aria="settings.sfxVolume">
+            <output class="vol-val" data-for="sfxVolume"></output>
+          </div>
+          </div>
+        </details>
+
+        <details class="setting-group">
+          <summary>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <b data-i18n="settings.group.controls">Controls</b>
+          </summary>
+          <div class="group-body">
+          <div class="setting">
+            <span class="setting-text"><b data-i18n="settings.dpad">On-screen D-pad</b><small data-i18n="settings.dpad.hint">Arrows for touch play</small></span>
+            <div id="dpadPicker" class="segmented" role="radiogroup" data-i18n-aria="settings.dpad">
+              <button type="button" role="radio" aria-checked="true" data-dpad="on" data-i18n="settings.on">On</button>
+              <button type="button" role="radio" aria-checked="false" data-dpad="off" data-i18n="settings.off">Off</button>
+            </div>
+          </div>
+          </div>
+        </details>
+
+        <details class="setting-group">
+          <summary>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            <b data-i18n="settings.group.about">About</b>
+          </summary>
+          <div class="group-body">
+          <div class="setting credits-row">
+            <span class="setting-text"><b data-i18n="settings.credits">Credits</b><small data-i18n="settings.credits.hint">About the game and who made it</small></span>
+            <button type="button" id="btnCredits" class="btn-ghost" data-i18n="settings.credits.btn">View</button>
+          </div>
+          </div>
+        </details>
+
+        <div class="setting danger-zone">
+          <span class="setting-text"><b data-i18n="settings.reset">Reset progress</b><small data-i18n="settings.reset.hint">Erases scores and tutorial progress</small></span>
+          <button type="button" id="btnReset" class="btn-ghost danger" data-i18n="settings.reset.btn">Reset</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="creditsDialog" class="dialog" aria-labelledby="creditsTitle">
+      <div class="dialog-head">
+        <h2 id="creditsTitle" data-i18n="credits.title">CREDITS</h2>
+        <button type="button" class="icon-btn" data-close data-i18n-aria="btn.close" data-i18n-title="btn.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="credits">
+        <div class="credits-hero">
+          <canvas id="creditsSprite" width="56" height="56" aria-hidden="true"></canvas>
+          <div>
+            <p class="credits-by" data-i18n="credits.by">Designed and developed by</p>
+            <p class="credits-name">Nicolas de Moura</p>
+          </div>
+        </div>
+        <section class="credits-block">
+          <h3 data-i18n="credits.project.title">THE PROJECT</h3>
+          <p data-i18n="credits.project.text">Pac-Man Arcade was conceived and built as an academic study project, to practise making a complete web game from scratch.</p>
+          <p data-i18n="credits.project.text2">It covers game design, ghost AI, synthesized music, a responsive layout for phones and desktops, accessibility, automated tests, security and publishing as an installable app.</p>
+        </section>
+        <section class="credits-block">
+          <h3 data-i18n="credits.ai.title">MADE WITH AI</h3>
+          <p data-i18n="credits.ai.text">Artificial intelligence (Claude, by Anthropic) was used throughout as a programming assistant. Learning to work well with AI was one of the goals of the project.</p>
+          <p data-i18n="credits.ai.text2">The idea, the creative direction, every design decision, the playtesting and the review of each change are Nicolas's work.</p>
+        </section>
+        <section class="credits-block">
+          <h3 data-i18n="credits.tech.title">TECHNOLOGY</h3>
+          <p data-i18n="credits.tech.text">HTML5 Canvas and plain JavaScript, with no libraries. Music and sound effects are generated live with the Web Audio API. Fonts: Press Start 2P, Rajdhani, Silkscreen, VT323, Fredoka, Nunito, Space Mono and Space Grotesk (SIL Open Font License).</p>
+        </section>
+        <div class="credits-links">
+          <a href="https://github.com/nicolas-user15" target="_blank" rel="noopener noreferrer" data-i18n="credits.github">Nicolas on GitHub</a>
+          <a href="https://github.com/nicolas-user15/arcade-game" target="_blank" rel="noopener noreferrer" data-i18n="credits.source">Source code</a>
+        </div>
+        <p class="credits-foot" data-i18n="credits.legal">© 2026 Nicolas de Moura · MIT License. Pac-Man and its characters are trademarks of their respective owners; this is a non-commercial tribute made for study.</p>
+        <p id="creditsVersion" class="credits-foot"></p>
+      </div>
+    </dialog>
+
+    <dialog id="scoresDialog" class="dialog" aria-labelledby="scoresTitle">
+      <div class="dialog-head">
+        <h2 id="scoresTitle" data-i18n="menu.scores">HIGH SCORES</h2>
+        <button type="button" class="icon-btn" data-close data-i18n-aria="btn.close" data-i18n-title="btn.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="scores-filters">
+        <div id="scoresMode" class="segmented" role="radiogroup" data-i18n-aria="menu.mode">
+          <button type="button" role="radio" aria-checked="true" data-mode="campaign" data-i18n="mode.campaign">Campaign</button>
+          <button type="button" role="radio" aria-checked="false" data-mode="endless" data-i18n="mode.endless">Endless</button>
+        </div>
+        <div id="scoresDiff" class="segmented four" role="radiogroup" data-i18n-aria="menu.difficulty">
+          <button type="button" role="radio" aria-checked="false" data-diff="easy" data-i18n="diff.easy">Easy</button>
+          <button type="button" role="radio" aria-checked="true" data-diff="normal" data-i18n="diff.normal">Normal</button>
+          <button type="button" role="radio" aria-checked="false" data-diff="hard" data-i18n="diff.hard">Hard</button>
+          <button type="button" role="radio" aria-checked="false" data-diff="hardcore" data-i18n="diff.hardcore">Hardcore</button>
+        </div>
+      </div>
+      <div id="scoresBody" class="scores-body"></div>
+    </dialog>
+
+    <dialog id="installDialog" class="dialog" aria-labelledby="installTitle">
+      <div class="dialog-head">
+        <h2 id="installTitle" data-i18n="install.title">ADD TO HOME SCREEN</h2>
+        <button type="button" class="icon-btn" data-close data-i18n-aria="btn.close" data-i18n-title="btn.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <ol class="install-steps">
+        <li data-i18n="install.step1">Tap the Share button in your browser (the square with an arrow).</li>
+        <li data-i18n="install.step2">Choose “Add to Home Screen”.</li>
+        <li data-i18n="install.step3">Tap “Add”. The game opens like a normal app and even works offline.</li>
+      </ol>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-hidden="true"></div>
+    <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
+  </div>
+
+  <noscript><p class="noscript" lang="en">This game needs JavaScript to run.</p><p class="noscript" lang="pt-BR">Este jogo precisa de JavaScript para funcionar.</p></noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -17,11 +17,12 @@ import {
 } from 'firebase/auth'
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc,
-  query, where, limit as qLimit, arrayUnion, runTransaction, increment, writeBatch,
-  onSnapshot, Timestamp,
+  query, where, orderBy, limit as qLimit, arrayUnion, runTransaction, increment, writeBatch,
+  onSnapshot, serverTimestamp, Timestamp,
 } from 'firebase/firestore'
 
 import CONFIG, { isFirebaseConfigured } from '../config.js'
+import { isPacmanLeaderboardId, PACMAN_LEGACY_BOARD_ID } from '../data/pacmanLeaderboard.js'
 import { auth, db, googleProvider } from '../firebase.js'
 import {
   normalizeUsername, sha256, verifyPasswordHash,
@@ -51,6 +52,8 @@ const LS = {
   scores: 'ah.local.scores',
   friendReqs: 'ah.local.friendReqs',
   notifications: 'ah.local.notifications',
+  directChats: 'ah.local.directChats',
+  directMessages: 'ah.local.directMessages',
   contact: 'ah.local.contact',
   settings: 'ah.local.settings',
 }
@@ -61,6 +64,8 @@ const lsRead = (key, fallback) => {
   } catch { return fallback }
 }
 const lsWrite = (key, value) => localStorage.setItem(key, JSON.stringify(value))
+// Clear the retired public-lobby cache from browsers when this version loads.
+try { localStorage.removeItem('ah.local.globalChat') } catch { /* storage can be unavailable */ }
 const lsUsers = () => lsRead(LS.users, {})
 const lsSecrets = () => lsRead(LS.secrets, {})
 const lsUsernames = () => lsRead(LS.usernames, {})
@@ -426,9 +431,36 @@ export async function setPresence(online) {
 // ════════════════════════════════════════════════════════════════════════════
 // LEADERBOARDS
 // ════════════════════════════════════════════════════════════════════════════
-export async function submitScore(gameId, score) {
+function cleanScoreMetadata(metadata = {}) {
+  const clean = {}
+  if (['campaign', 'endless'].includes(metadata.mode)) clean.mode = metadata.mode
+  if (['easy', 'normal', 'hard', 'hardcore'].includes(metadata.difficulty)) clean.difficulty = metadata.difficulty
+  if (Number.isFinite(Number(metadata.startStage))) clean.startStage = Math.max(1, Math.min(5, Math.floor(Number(metadata.startStage))))
+  if (typeof metadata.revived === 'boolean') clean.revived = metadata.revived
+  if (typeof metadata.ranked === 'boolean') clean.ranked = metadata.ranked
+  if (['victory', 'gameover'].includes(metadata.result)) clean.result = metadata.result
+  if (Number.isFinite(Number(metadata.levelReached))) clean.levelReached = Math.max(1, Math.min(999, Math.floor(Number(metadata.levelReached))))
+  return clean
+}
+
+function validPacmanScoreMetadata(gameId, metadata) {
+  if (!isPacmanLeaderboardId(gameId)) return true
+  const [, modeId, difficultyId] = gameId.split('-')
+  return metadata.mode === modeId
+    && metadata.difficulty === difficultyId
+    && metadata.startStage === 1
+    && metadata.revived === false
+    && metadata.ranked === true
+}
+
+export async function submitScore(gameId, score, metadata = {}) {
+  if (gameId === PACMAN_LEGACY_BOARD_ID) throw err('The legacy Pac-Man board is archived and read-only.')
   const value = Math.floor(Number(score) || 0)
   if (value < 0 || value > 10_000_000) throw err('That score does not look valid.')
+  const scoreMeta = cleanScoreMetadata(metadata)
+  if (!validPacmanScoreMetadata(gameId, scoreMeta)) {
+    throw err('Only Stage 1, non-revived Pac-Man runs on a preset difficulty can enter ranked boards.')
+  }
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to save your score to the leaderboard.')
   if (cur.banned) throw err('Your account is banned, so scores cannot be saved.')
@@ -438,10 +470,19 @@ export async function submitScore(gameId, score) {
     const entry = scores.find((s) => s.gameId === gameId && s.uid === cur.uid)
     const prevBest = entry?.best || 0
     const isNewBest = value > prevBest
-    if (entry) { entry.best = Math.max(prevBest, value); entry.plays += 1; entry.ts = now(); entry.username = cur.username; entry.avatarColor = cur.avatarColor }
-    else scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, best: value, plays: 1, ts: now() })
+    const stamp = now()
+    if (entry) {
+      entry.best = Math.max(prevBest, value)
+      entry.plays = (entry.plays || 0) + 1
+      entry.ts = stamp
+      entry.username = cur.username
+      entry.avatarColor = cur.avatarColor
+      if (isNewBest) Object.assign(entry, scoreMeta, { bestTs: stamp })
+    } else {
+      scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta })
+    }
     lsWrite(LS.scores, scores)
-    return { best: Math.max(prevBest, value), isNewBest, plays: entry?.plays || 1 }
+    return { best: Math.max(prevBest, value), isNewBest, plays: entry ? entry.plays : 1 }
   }
 
   const ref = doc(db, 'leaderboards', gameId, 'entries', cur.uid)
@@ -450,13 +491,16 @@ export async function submitScore(gameId, score) {
     const prev = snap.exists() ? snap.data() : null
     const prevBest = prev?.best || 0
     const isNewBest = value > prevBest
-    tx.set(ref, {
+    const stamp = now()
+    const next = {
       username: cur.username,
       avatarColor: cur.avatarColor || avatarColorFor(cur.username),
       best: Math.max(prevBest, value),
       plays: increment(1),
-      ts: now(),
-    }, { merge: true })
+      ts: stamp,
+    }
+    if (!prev || isNewBest) Object.assign(next, scoreMeta, { bestTs: stamp })
+    tx.set(ref, next, { merge: true })
     return { best: Math.max(prevBest, value), isNewBest }
   })
   await updateDoc(doc(db, 'users', cur.uid), {
@@ -467,29 +511,37 @@ export async function submitScore(gameId, score) {
 }
 
 export async function getLeaderboard(gameId, max = 100) {
+  const byBestThenFirstRecord = (a, b) =>
+    (Number(b.best) || 0) - (Number(a.best) || 0)
+    || (Number(a.bestTs || a.ts) || 0) - (Number(b.bestTs || b.ts) || 0)
   if (!isFirebaseConfigured) {
     return lsRead(LS.scores, [])
       .filter((s) => s.gameId === gameId)
-      .sort((a, b) => b.best - a.best || a.ts - b.ts)
+      .sort(byBestThenFirstRecord)
       .slice(0, max)
   }
   const col = collection(db, 'leaderboards', gameId, 'entries')
-  const snap = await getDocs(query(col, qLimit(200)))
+  const snap = await getDocs(query(col, orderBy('best', 'desc'), qLimit(200)))
   return snap.docs
     .map((d) => ({ uid: d.id, ...d.data() }))
-    .sort((a, b) => b.best - a.best || a.ts - b.ts)
+    .sort(byBestThenFirstRecord)
     .slice(0, max)
+}
+
+/** Read one player's entry from any public leaderboard category. */
+export async function getPlayerGameStat(uid_, gameId) {
+  if (!uid_ || !gameId) return null
+  if (!isFirebaseConfigured) {
+    const entry = lsRead(LS.scores, []).find((s) => s.gameId === gameId && s.uid === uid_)
+    return entry ? { ...entry } : null
+  }
+  const snap = await getDoc(doc(db, 'leaderboards', gameId, 'entries', uid_))
+  return snap.exists() ? { uid: uid_, ...snap.data() } : null
 }
 
 export async function getMyGameStat(gameId) {
   const cur = await thisGetCurrent()
-  if (!cur) return null
-  if (!isFirebaseConfigured) {
-    const entry = lsRead(LS.scores, []).find((s) => s.gameId === gameId && s.uid === cur.uid)
-    return entry ? { best: entry.best, plays: entry.plays } : null
-  }
-  const snap = await getDoc(doc(db, 'leaderboards', gameId, 'entries', cur.uid))
-  return snap.exists() ? { best: snap.data().best, plays: snap.data().plays } : null
+  return cur ? getPlayerGameStat(cur.uid, gameId) : null
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -614,6 +666,188 @@ export async function removeFriend(friendUid) {
   const [me, them] = await Promise.all([getDoc(meRef), getDoc(themRef)])
   if (me.exists()) await updateDoc(meRef, { friendIds: (me.data().friendIds || []).filter((x) => x !== friendUid) })
   if (them.exists()) await updateDoc(themRef, { friendIds: (them.data().friendIds || []).filter((x) => x !== cur.uid) })
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// FRIEND-ONLY DIRECT MESSAGES
+// ════════════════════════════════════════════════════════════════════════════
+const DIRECT_MESSAGE_MAX = 500
+const DIRECT_MESSAGE_WINDOW = 200
+const directChatId = (a, b) => [String(a), String(b)].sort().map((part) => `${part.length}_${part}`).join('__')
+const toMillis = (value) => typeof value === 'number' ? value : value?.toMillis?.()
+
+function normalizeDirectChat(id, data) {
+  return {
+    id,
+    members: Array.isArray(data.members) ? data.members.map(String) : [],
+    lastMessage: String(data.lastMessage || '').slice(0, 180),
+    lastSenderUid: String(data.lastSenderUid || ''),
+    createdAt: toMillis(data.createdAt) || now(),
+    updatedAt: toMillis(data.updatedAt) || toMillis(data.createdAt) || now(),
+  }
+}
+
+function normalizeDirectMessage(id, data) {
+  const color = String(data.avatarColor || '')
+  return {
+    id,
+    senderUid: String(data.senderUid || ''),
+    senderName: String(data.senderName || 'player').slice(0, 20),
+    avatarColor: /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#3BD6FF',
+    text: String(data.text || '').slice(0, DIRECT_MESSAGE_MAX),
+    createdAt: toMillis(data.createdAt) || now(),
+  }
+}
+
+function localDirectChats() {
+  const stored = lsRead(LS.directChats, [])
+  return (Array.isArray(stored) ? stored : [])
+    .filter((chat) => chat && typeof chat === 'object' && Array.isArray(chat.members))
+    .map((chat) => normalizeDirectChat(chat.id, chat))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+async function assertMutualFriends(uidA, uidB) {
+  if (!uidA || !uidB || uidA === uidB) throw err('Choose one of your friends to message.')
+  if (!isFirebaseConfigured) {
+    const users = lsUsers()
+    const a = users[uidA]
+    const b = users[uidB]
+    if (!(a?.friendIds || []).includes(uidB) || !(b?.friendIds || []).includes(uidA)) {
+      throw err('Direct messages are only available between accepted friends.')
+    }
+    if (a.banned) throw err('This account cannot send messages.')
+    return { a, b }
+  }
+  const [a, b] = await Promise.all([getProfile(uidA), getProfile(uidB)])
+  if (!(a?.friendIds || []).includes(uidB) || !(b?.friendIds || []).includes(uidA)) {
+    throw err('Direct messages are only available between accepted friends.')
+  }
+  if (a.banned) throw err('This account cannot send messages.')
+  return { a, b }
+}
+
+/** Find or create the single direct conversation shared by two accepted friends. */
+export async function getOrCreateDirectChat(friendUid) {
+  const cur = await thisGetCurrent()
+  if (!cur) throw err('Sign in to message your friends.')
+  if (cur.banned) throw err('This account cannot send messages.')
+  const { a, b } = await assertMutualFriends(cur.uid, friendUid)
+  const id = directChatId(cur.uid, friendUid)
+  const members = [String(cur.uid), String(friendUid)].sort()
+
+  if (!isFirebaseConfigured) {
+    const chats = localDirectChats()
+    const found = chats.find((chat) => chat.id === id)
+    if (found) return found
+    const stamp = now()
+    const created = { id, members, createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
+    lsWrite(LS.directChats, [...chats, created])
+    window.dispatchEvent(new Event('ah:direct-chat'))
+    return normalizeDirectChat(id, created)
+  }
+
+  const ref = doc(db, 'directChats', id)
+  const snap = await getDoc(ref)
+  if (snap.exists()) return normalizeDirectChat(snap.id, snap.data())
+  const stamp = serverTimestamp()
+  const chat = { members, createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
+  await setDoc(ref, chat)
+  return normalizeDirectChat(id, { ...chat, createdAt: now(), updatedAt: now() })
+}
+
+/** Live conversation list for one signed-in player. */
+export function subscribeDirectChats(uid_, onChats, onError = () => {}) {
+  if (!uid_) {
+    onChats([])
+    return () => {}
+  }
+  if (!isFirebaseConfigured) {
+    const notify = () => onChats(localDirectChats().filter((chat) => chat.members.includes(uid_)))
+    notify()
+    window.addEventListener('ah:direct-chat', notify)
+    window.addEventListener('storage', notify)
+    return () => {
+      window.removeEventListener('ah:direct-chat', notify)
+      window.removeEventListener('storage', notify)
+    }
+  }
+  const chatsQuery = query(collection(db, 'directChats'), where('members', 'array-contains', uid_))
+  return onSnapshot(chatsQuery, (snap) => {
+    const chats = snap.docs.map((item) => normalizeDirectChat(item.id, item.data())).sort((a, b) => b.updatedAt - a.updatedAt)
+    onChats(chats)
+  }, onError)
+}
+
+/** Live newest messages in one member-only friend conversation. */
+export function subscribeDirectMessages(chatId, onMessages, onError = () => {}) {
+  if (!chatId) {
+    onMessages([])
+    return () => {}
+  }
+  if (!isFirebaseConfigured) {
+    const notify = () => {
+      const all = lsRead(LS.directMessages, {})
+      const messages = Array.isArray(all?.[chatId]) ? all[chatId] : []
+      onMessages(messages.slice(-DIRECT_MESSAGE_WINDOW).map((item) => normalizeDirectMessage(item.id, item)))
+    }
+    notify()
+    window.addEventListener('ah:direct-chat', notify)
+    window.addEventListener('storage', notify)
+    return () => {
+      window.removeEventListener('ah:direct-chat', notify)
+      window.removeEventListener('storage', notify)
+    }
+  }
+  const messagesQuery = query(collection(db, 'directChats', chatId, 'messages'), orderBy('createdAt', 'desc'), qLimit(DIRECT_MESSAGE_WINDOW))
+  return onSnapshot(messagesQuery, (snap) => {
+    onMessages(snap.docs.map((item) => normalizeDirectMessage(item.id, item.data())).reverse())
+  }, onError)
+}
+
+export async function sendDirectMessage(friendUid, rawText) {
+  const cur = await thisGetCurrent()
+  if (!cur) throw err('Sign in to message your friends.')
+  if (cur.banned) throw err('This account cannot send messages.')
+  const text = String(rawText || '').trim().replace(/\r\n?/g, '\n')
+  if (!text) throw err('Write a message before sending.')
+  if (text.length > DIRECT_MESSAGE_MAX) throw err(`Messages are limited to ${DIRECT_MESSAGE_MAX} characters.`)
+  const chat = await getOrCreateDirectChat(friendUid)
+  const message = {
+    senderUid: cur.uid,
+    senderName: String(cur.username || 'player').slice(0, 20),
+    avatarColor: String(cur.avatarColor || avatarColorFor(cur.username || 'player')).slice(0, 16),
+    text,
+  }
+  const preview = text.slice(0, 180)
+
+  if (!isFirebaseConfigured) {
+    const all = lsRead(LS.directMessages, {})
+    const existing = Array.isArray(all?.[chat.id]) ? all[chat.id] : []
+    const stamp = now()
+    const stored = [...existing, { id: uid(), ...message, createdAt: stamp }].slice(-DIRECT_MESSAGE_WINDOW)
+    all[chat.id] = stored
+    lsWrite(LS.directMessages, all)
+    const chats = localDirectChats().map((item) => item.id === chat.id
+      ? { ...item, updatedAt: stamp, lastMessageAt: stamp, lastMessage: preview, lastSenderUid: cur.uid }
+      : item)
+    lsWrite(LS.directChats, chats)
+    window.dispatchEvent(new Event('ah:direct-chat'))
+    return normalizeDirectMessage(stored.at(-1).id, stored.at(-1))
+  }
+
+  const chatRef = doc(db, 'directChats', chat.id)
+  const messageRef = doc(collection(db, 'directChats', chat.id, 'messages'))
+  const batch = writeBatch(db)
+  batch.set(messageRef, { ...message, createdAt: serverTimestamp() })
+  batch.update(chatRef, {
+    lastMessage: preview,
+    lastMessageAt: serverTimestamp(),
+    lastSenderUid: cur.uid,
+    updatedAt: serverTimestamp(),
+  })
+  await batch.commit()
+  return { id: messageRef.id, ...message, createdAt: now() }
 }
 
 // ════════════════════════════════════════════════════════════════════════════
