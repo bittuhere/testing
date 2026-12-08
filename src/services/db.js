@@ -748,12 +748,22 @@ export async function getOrCreateDirectChat(friendUid) {
   }
 
   const ref = doc(db, 'directChats', id)
-  const snap = await getDoc(ref)
-  if (snap.exists()) return normalizeDirectChat(snap.id, snap.data())
   const stamp = serverTimestamp()
   const chat = { members, createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
-  await setDoc(ref, chat)
-  return normalizeDirectChat(id, { ...chat, createdAt: now(), updatedAt: now() })
+  // A member-only ruleset correctly denies GET on a non-existent document. Try
+  // the allowed create directly; if it already exists, the update is denied by
+  // rules and the member can then read the existing thread.
+  try {
+    await setDoc(ref, chat)
+    const createdAt = now()
+    return normalizeDirectChat(id, { ...chat, createdAt, updatedAt: createdAt, lastMessageAt: createdAt })
+  } catch (createError) {
+    try {
+      const existing = await getDoc(ref)
+      if (existing.exists()) return normalizeDirectChat(existing.id, existing.data())
+    } catch { /* preserve the create error if no member-readable thread exists */ }
+    throw createError
+  }
 }
 
 /** Live conversation list for one signed-in player. */

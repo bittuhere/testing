@@ -41,9 +41,10 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
 2. **Firestore rules** — paste `firestore.rules` (included) into Firestore → Rules → Publish.
    It locks password hashes to server-only access, restricts private notifications to their
    recipients (global broadcasts stay operator-only), and limits direct-chat reads to the two
-   conversation members. New messages require a mutually accepted friendship, match the sender's
-   profile, and enforce the text-length and ban checks; the retired public-chat collection is
-   denied by default. Pac-Man leaderboard writes must match one of eight mode/difficulty categories
+   conversation members. Inbox queries authorize against each document's `members` array (so
+   Firestore can prove the `array-contains` query is safe). New messages require a mutually accepted
+   friendship, match the sender's profile, and enforce text-length and ban checks; the retired
+   public-chat collection is denied by default. Pac-Man leaderboard writes must match one of eight mode/difficulty categories
    and declare a Stage 1, non-revived ranked run. Historical Pac-Man entries remain visible on a
    read-only Legacy board. Score metadata checks do not prove gameplay; browser-reported scores
    are not cheat-proof.
@@ -90,9 +91,9 @@ build/          production output (npm run build) — deploy to GitHub Pages
 
 ## Verification notes
 
-- `npm run build` → clean (~394 kB gzipped JavaScript + ~19 kB CSS; pdfjs is served as static files).
+- The last Vite production build predates the friend-message query fix; no production output is generated in the source-only workspace.
 - Browser-smoke-tested in Local Demo Mode: friend-only direct messages exchange both ways between two accepted friends, non-friend DMs are blocked, legacy `/chat` redirects to Friends Chat, and retired local lobby cache is cleared. Pac-Man Start Game, category scoring, revive exclusion, leaderboard/profile actions, and custom/later-stage practice gates are also smoke-tested. Mobile checks at 390×844 confirm the 180×180 D-pad, a viewport-fitting profile modal, and a no-overflow direct-message layout.
-- Firestore Emulator-smoke-tested friend-only direct messaging and categorized Pac-Man boards: reciprocal-friend membership, participant-only reads, sender identity, ban and length checks, plus Pac-Man mode/difficulty mapping, Stage 1/no-revive metadata, and read-only Legacy compatibility.
+- Firestore Emulator-smoke-tested the direct-message list and thread-open flow: the `members array-contains uid` inbox query succeeds for a member; the exact length-prefixed create-first flow opens a new thread and reopens it from the other member; stranger/unfiltered reads, spoofed senders, banned senders, overlength messages and post-unfriend writes are denied. Pac-Man mode/difficulty mapping, Stage 1/no-revive metadata, and read-only Legacy compatibility also pass.
 - Server protocol smoke-tested: TTT win/turn validation, RPS rounds/reveals/match winner,
   match-room abuse filter, invite relay, leave handling — see `server/smoke.cjs`.
 - Fair Copies viewer: streams bytes from Google Drive with a live progress bar + big

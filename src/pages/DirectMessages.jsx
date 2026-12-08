@@ -64,7 +64,13 @@ export default function DirectMessages() {
     const unsubscribe = subscribeDirectChats(profile?.uid, (items) => {
       setChats(items)
       setChatListError('')
-    }, () => setChatListError('Your private conversations could not load. Check that the friend-messaging Firestore rules are deployed.'))
+    }, (error) => {
+      console.error('[messages] direct-chat list subscription failed:', error)
+      const code = error?.code || 'unknown error'
+      setChatListError(code === 'permission-denied'
+        ? 'Firestore denied the conversations query. The published rules must allow members to list directChats where their UID is in the members array.'
+        : `Your private conversations could not load (${code}). Check your connection and Firebase setup.`)
+    })
     return unsubscribe
   }, [profile?.uid, retryKey])
 
@@ -99,7 +105,11 @@ export default function DirectMessages() {
     getOrCreateDirectChat(friendUid).then((chat) => {
       if (requestId === openingRequestRef.current) setSelectedChat(chat)
     }).catch((error) => {
-      if (requestId === openingRequestRef.current) setChatError(error?.userMessage || 'This conversation could not be opened.')
+      console.error('[messages] could not open direct conversation:', error)
+      const message = error?.userMessage || (error?.code === 'permission-denied'
+        ? 'Firestore denied this conversation. Confirm the latest messaging app code and rules are deployed, and that both users have each other in friendIds.'
+        : `This conversation could not be opened (${error?.code || 'unknown error'}). Check your connection and try again.`)
+      if (requestId === openingRequestRef.current) setChatError(message)
     }).finally(() => {
       if (requestId === openingRequestRef.current) setMessagesLoading(false)
     })
@@ -113,9 +123,13 @@ export default function DirectMessages() {
       setMessages(items)
       setMessagesLoading(false)
       setChatError('')
-    }, () => {
+    }, (error) => {
+      console.error('[messages] direct-message subscription failed:', error)
       setMessagesLoading(false)
-      setChatError('Messages could not load. Check that the friend-messaging Firestore rules are deployed.')
+      const code = error?.code || 'unknown error'
+      setChatError(code === 'permission-denied'
+        ? 'Firestore denied access to this message thread. Confirm that you are listed in the conversation members and are still mutual friends.'
+        : `Messages could not load (${code}). Check your connection and Firebase setup.`)
     })
     return unsubscribe
   }, [selectedChat?.id, retryKey])

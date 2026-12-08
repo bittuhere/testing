@@ -178,7 +178,11 @@ service cloud.firestore {
     }
 
     match /directChats/{chatId} {
-      allow read: if isDirectChatMember(chatId);
+      // Keep get and list checks tied to the document being queried. Using a
+      // get() of this same document prevents Firestore from proving that the
+      // members array-contains query is safe.
+      allow get: if signedIn() && request.auth.uid in resource.data.get('members', []);
+      allow list: if signedIn() && request.auth.uid in resource.data.get('members', []);
       allow create: if signedIn()
         && validDirectPair(request.resource.data.members)
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) == false
