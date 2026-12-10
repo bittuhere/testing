@@ -38,16 +38,18 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
 
 1. **Firebase** — create a project, enable Email/Password + Google sign-in, and create Firestore.
    Paste the web-app config into `src/config.js` (or `.env` as `VITE_FIREBASE_*`).
-2. **Firestore rules** — paste `firestore.rules` (included) into Firestore → Rules → Publish.
-   Password hashes and private push records are server-only; browser clients cannot read or write
-   `directChats` or its `messages` subcollections. Render verifies Firebase ID tokens and checks
-   mutual friendship, membership and bans before chat history, writes, typing or presence. The
-   service writes message expiries for 15-day TTL; the Admin cleanup sweep is a second path.
-   Private notifications remain recipient-only (global broadcasts are operator-only), and the
-   retired public-chat collection and unclassified Pac-Man board are unavailable. Profile creation
-   and updates cannot forge role, ban, verification or online-presence fields. Pac-Man leaderboard
-   writes must match one of eight mode/difficulty categories and declare a Stage 1, non-revived
-   ranked run. Score metadata checks do not prove gameplay; browser-reported scores are not cheat-proof.
+2. **Firestore rules + indexes** — publish `firestore.rules` in Firestore → Rules, and deploy the
+   collection-group index in `firestore.indexes.json` with
+   `firebase deploy --only firestore:indexes --project=PROJECT_ID`. Password hashes and private push
+   records are server-only; browser clients cannot read or write `directChats` or its `messages`
+   subcollections. Render verifies Firebase ID tokens and checks mutual friendship, membership and
+   bans before chat history, writes, typing or presence. The server writes 15-day message expiries;
+   the Admin cleanup sweep deletes expired records on Spark. Private notifications remain
+   recipient-only (global broadcasts are operator-only), and the retired public-chat collection and
+   unclassified Pac-Man board are unavailable. Profile creation and updates cannot forge role, ban,
+   verification or online-presence fields. Pac-Man leaderboard writes must match one of eight
+   mode/difficulty categories and declare a Stage 1, non-revived ranked run. Score metadata checks
+   do not prove gameplay; browser-reported scores are not cheat-proof.
 3. **Apps Script** — deploy `apps-script/Code.gs` as a Web App and set `VITE_APPS_SCRIPT_URL`.
 4. **Drive API** — restrict the Fair Copies API key to your origin; the root folder is preset.
 5. **Multiplayer, friend chat + push dispatcher** — deploy `server/` to Render and set
@@ -73,13 +75,14 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
      the economy. Rewards are server-capped (+5 coins, 30s cooldown, 40/day).
 7. **FCM + 15-day message retention** — add the Web Push VAPID key as `VITE_FIREBASE_VAPID_KEY`
    and keep the Firebase client config in `public/firebase-messaging-sw.js`. Players opt in from
-   Notifications; push is used for friend DMs, operator/global broadcasts and game invites.
-   Enable Firestore TTL for the `messages.expiresAt` field (in addition to the hourly Admin SDK
-   sweeper and in-memory cache expiry):
-   `gcloud firestore fields ttls update expiresAt --collection-group=messages --enable-ttl --project=PROJECT_ID`
-   Socket history, pending writes and the bounded hot cache exclude/prune expired contents; the Admin
-   sweep also removes pre-TTL records and clears old thread previews. Firestore TTL is asynchronous
-   and covers cleanup while Render is sleeping. TTL enablement must be confirmed in the target project.
+   Notifications; push is used for friend DMs, operator/global broadcasts and game invites. The
+   Render Admin sweep is the persisted-data cleanup path on Spark: defaults cap a run at 100 message
+   deletes and 50 preview updates (about 3,750 document reads, 2,500 deletes and 1,250 writes per day
+   for one continuously running instance). These are per-server estimates; other app activity and
+   restarts also consume the project's shared quotas. Do **not** enable Firestore TTL on Spark:
+   TTL deletes require billing and are not included in the free quota. If billing is enabled later,
+   TTL on `messages.expiresAt` is an optional asynchronous backup while Render is asleep. Socket
+   history, pending writes and the bounded hot cache mask/prune expired contents either way.
 8. **Canonical domain** — if your repo/site URL differs from `https://bittuhere.github.io/arcade-hub`,
    update `siteUrl` in `src/config.js` and the canonical/OG URLs in `index.html` + `sitemap.xml`.
 9. **Remove after April 2027** — the Fair Copies page (`#/fair-copies`), `public/pdfjs6/`, and the

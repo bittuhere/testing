@@ -139,6 +139,7 @@ export default function Layout({ children }) {
             {navLink('/', 'Home')}
             {navLink('/games', 'Games')}
             {navLink('/leaderboard', 'Leaderboard')}
+            {profile && navLink('/messages', 'Messages')}
             {navLink('/fair-copies', 'Fair Copies')}
           </nav>
 

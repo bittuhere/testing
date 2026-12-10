@@ -156,8 +156,8 @@ service cloud.firestore {
 
     // Direct-chat documents and message history are server-only. Render verifies
     // Firebase ID tokens, reciprocal friendship, membership and bans before reads,
-    // writes, typing, presence, and bounded write-behind persistence. Firestore TTL
-    // and the Admin SDK cleanup sweep remove expired messages.
+    // writes, typing, presence, and bounded write-behind persistence. The Admin SDK
+    // cleanup sweep removes expired messages; Firestore TTL is optional and requires billing.
     match /directChats/{chatId} {
       allow read, write: if false;
       match /messages/{messageId} {

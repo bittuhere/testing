@@ -13,9 +13,11 @@ with bounded backoff, rejects new sends at the cap, and attempts a 20-second flu
 Clients show “Saving…” until Firestore confirms a queued message; forced termination or an extended
 Firestore outage can still lose queued RAM-only messages. See the operations notes below.
 
-Message content expires after 15 days: server history/cache paths filter it, Firestore TTL removes
-persisted docs asynchronously, and the Admin sweep deletes expired/pre-upgrade messages and clears
-old previews hourly after startup warmup. No public community-chat data is stored.
+Message content expires after 15 days: server history/cache paths filter it, and the Admin sweep
+removes expired/pre-upgrade messages and clears old previews hourly after startup warmup. The
+Spark-conscious defaults cap each sweep at 100 message deletes and 50 preview updates. Firestore TTL
+is an optional extra only for projects with billing enabled; TTL deletes are not included in Spark's
+free quota. No public community-chat data is stored.
 
 ## Deploy on Render (5 minutes)
 
@@ -43,7 +45,8 @@ old previews hourly after startup warmup. No public community-chat data is store
 ```bash
 cd server
 npm install
-npm run test:dm-queue # isolated queue caps, batch chunking and shutdown-flush regression test
+npm run test:dm-queue # queue caps, batch chunking and shutdown-flush regression test
+npm run test:dm-retention # 15-day cutoff, quota caps and detailed Firestore error diagnostics
 PORT=3001 npm start
 # then set VITE_SOCKET_URL=http://localhost:3001 in the frontend .env
 ```
@@ -85,7 +88,17 @@ Friend DM Socket.IO contract (every read/write request is authenticated and ackn
 
 Push tokens and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled.
 
-Direct-message records carry a server-rule-validated `expiresAt` no more than 15 days out. Client reads and Firestore rules exclude expired contents; the server sweeps expired and pre-upgrade records hourly and clears old thread previews. Also enable Firestore TTL for the `messages` collection group’s `expiresAt` field so expired records are removed even when this server is sleeping:
+Direct-message records carry a server-generated `expiresAt` no more than 15 days out. Socket history/cache paths mask expired content; the server sweeps persisted messages by `createdAt` (which covers both current and legacy records) and clears old thread previews. The single message query avoids reading the same messages twice through overlapping `expiresAt` and `createdAt` queries.
+
+For Firebase Spark, the sweep defaults are `DM_RETENTION_MESSAGE_LIMIT=100` and `DM_RETENTION_PREVIEW_LIMIT=50` per run. With one always-running server (one startup sweep plus 24 hourly runs), the worst-case daily budget is about 3,750 document reads, 2,500 deletes and 1,250 writes; this is a planning cap, not a project-wide guarantee, because app traffic, restarts and other server instances share the same quotas. Each returned document consumes a read, each empty query has a one-read minimum, each deleted message consumes one delete, and each updated preview consumes one write. The Render logs now report these per-run estimates. Increase either environment setting only after checking the project's remaining daily quota.
+
+`firestore.indexes.json` includes the collection-group `messages.createdAt` single-field index needed by the sweep. Deploy it from the repository root to the correct project:
+
+```bash
+firebase deploy --only firestore:indexes --project=PROJECT_ID
+```
+
+Firestore TTL for `messages.expiresAt` is **not free on Spark**: TTL deletes are excluded from the free quota and require billing. Leave TTL disabled on Spark. If the project later enables billing and you choose to use TTL as a backup while Render is asleep, the optional command is:
 
 ```bash
 gcloud firestore fields ttls update expiresAt --collection-group=messages --enable-ttl --project=PROJECT_ID

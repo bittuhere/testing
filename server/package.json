@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test:dm-queue": "node tests/dm-queue-smoke.cjs"
+    "test:dm-queue": "node tests/dm-queue-smoke.cjs",
+    "test:dm-retention": "node tests/dm-retention-smoke.cjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

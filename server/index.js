@@ -50,6 +50,7 @@ const { Server } = require('socket.io')
 const { RateLimiterMemory } = require('rate-limiter-flexible')
 const { filterChatText } = require('./chat-filter')
 const { createDirectMessageService } = require('./direct-messages')
+const { createDirectMessageRetentionSweep } = require('./direct-message-retention')
 const crypto = require('crypto')
 
 const PORT = process.env.PORT || 3001
@@ -925,56 +926,7 @@ app.post('/push/global-notification', async (req, res) => {
   }
 })
 
-async function sweepExpiredDirectMessages() {
-  if (!admin) return { messages: 0, previews: 0 }
-  const store = admin.firestore()
-  const now = Date.now()
-  const nowStamp = admin.firestore.Timestamp.fromMillis(now)
-  const cutoff = admin.firestore.Timestamp.fromMillis(now - DIRECT_MESSAGE_RETENTION_MS)
-  let deletedMessages = 0
-  let clearedPreviews = 0
-
-  try {
-    // Delete both new TTL-tagged messages and pre-upgrade messages that only
-    // have createdAt. Each batch stays below Firestore's 500-write ceiling.
-    for (let round = 0; round < 20; round += 1) {
-      const [byExpiry, oldMessages] = await Promise.all([
-        store.collectionGroup('messages').where('expiresAt', '<=', nowStamp).limit(400).get(),
-        store.collectionGroup('messages').where('createdAt', '<=', cutoff).limit(400).get(),
-      ])
-      const unique = new Map()
-      for (const item of [...byExpiry.docs, ...oldMessages.docs]) {
-        const parts = item.ref.path.split('/')
-        if (parts.length === 4 && parts[0] === 'directChats' && parts[2] === 'messages') {
-          unique.set(item.ref.path, item)
-        }
-      }
-      if (!unique.size) break
-      const batch = store.batch()
-      const page = [...unique.values()].slice(0, 500)
-      for (const item of page) batch.delete(item.ref)
-      await batch.commit()
-      deletedMessages += page.length
-    }
-
-    for (let round = 0; round < 20; round += 1) {
-      const snap = await store.collection('directChats').where('lastMessageAt', '<=', cutoff).limit(450).get()
-      const stale = snap.docs.filter((item) => String(item.data()?.lastMessage || '').length > 0)
-      if (!stale.length) break
-      const batch = store.batch()
-      for (const item of stale) batch.update(item.ref, { lastMessage: '', lastSenderUid: '' })
-      await batch.commit()
-      clearedPreviews += stale.length
-      if (snap.size < 450) break
-    }
-    if (deletedMessages || clearedPreviews) {
-      console.log(`[retention] deleted ${deletedMessages} expired direct messages and cleared ${clearedPreviews} expired previews`)
-    }
-  } catch (error) {
-    console.error('[retention] direct-message sweep failed:', error.code || error.message)
-  }
-  return { messages: deletedMessages, previews: clearedPreviews }
-}
+const sweepExpiredDirectMessages = createDirectMessageRetentionSweep({ admin, logger: console })
 
 const ARC_WINDOW_MS = 30 * 60_000
 
@@ -1343,8 +1295,8 @@ const roomSweepTimer = setInterval(() => {
 }, 10 * 60 * 1000)
 roomSweepTimer.unref()
 
-// Best-effort server-side retention sweeps supplement Firestore TTL, and run
-// after cold starts as well as hourly while this service is alive.
+// The bounded Admin retention sweep runs after cold starts and hourly while
+// this service is alive. Firestore TTL is a separate, optional billing-only path.
 let retentionWarmup = null
 let retentionTimer = null
 if (admin) {
