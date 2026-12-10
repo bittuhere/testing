@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { LEADERBOARD_GAMES } from '../data/games.js'
 import { getLeaderboard, getPlayerGameStat, getProfile, listFriendRequests, respondFriendRequest, sendFriendRequest } from '../services/db.js'
-import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_LEGACY_BOARD_ID, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
+import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
@@ -22,7 +22,6 @@ const PROFILE_SCORE_BOARDS = [
   ...PACMAN_LEADERBOARDS.map((board) => ({
     id: board.id, name: `Pac-Man · ${board.label}`, kind: 'pacman', mode: board.mode, difficulty: board.difficulty,
   })),
-  { id: PACMAN_LEGACY_BOARD_ID, name: 'Pac-Man · Legacy / unclassified', kind: 'legacy' },
 ]
 
 const validMode = (value) => PACMAN_MODES.some((item) => item.id === value)
@@ -45,13 +44,11 @@ export default function Leaderboard() {
   const { profile } = useAuth()
   const { toast } = useUI()
   const active = LEADERBOARD_GAMES.some((game) => game.id === searchParams.get('game')) ? searchParams.get('game') : 'flappy'
-  const pacmanMode = ['campaign', 'endless', 'legacy'].includes(searchParams.get('mode')) ? searchParams.get('mode') : 'campaign'
+  const pacmanMode = PACMAN_MODES.some((item) => item.id === searchParams.get('mode')) ? searchParams.get('mode') : 'campaign'
   const pacmanDifficulty = validDifficulty(searchParams.get('difficulty')) ? searchParams.get('difficulty') : 'normal'
-  const activeBoardId = active === 'pacman'
-    ? (pacmanMode === 'legacy' ? PACMAN_LEGACY_BOARD_ID : pacmanLeaderboardId(pacmanMode, pacmanDifficulty))
-    : active
+  const activeBoardId = active === 'pacman' ? pacmanLeaderboardId(pacmanMode, pacmanDifficulty) : active
   const gameName = active === 'pacman'
-    ? (pacmanMode === 'legacy' ? 'Pac-Man · Legacy / unclassified' : `Pac-Man · ${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`)
+    ? `Pac-Man · ${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`
     : (LEADERBOARD_GAMES.find((game) => game.id === active)?.name || 'Game')
 
   const [entries, setEntries] = useState([])
@@ -86,7 +83,7 @@ export default function Leaderboard() {
     const next = new URLSearchParams(searchParams)
     next.set('game', gameId)
     if (gameId === 'pacman') {
-      if (!['campaign', 'endless', 'legacy'].includes(next.get('mode'))) next.set('mode', 'campaign')
+      if (!PACMAN_MODES.some((item) => item.id === next.get('mode'))) next.set('mode', 'campaign')
       if (!validDifficulty(next.get('difficulty'))) next.set('difficulty', 'normal')
     } else {
       next.delete('mode')
@@ -99,15 +96,14 @@ export default function Leaderboard() {
     const next = new URLSearchParams(searchParams)
     next.set('game', 'pacman')
     next.set('mode', mode)
-    if (mode === 'legacy') next.delete('difficulty')
-    else if (!validDifficulty(next.get('difficulty'))) next.set('difficulty', 'normal')
+    if (!validDifficulty(next.get('difficulty'))) next.set('difficulty', 'normal')
     setSearchParams(next)
   }, [searchParams, setSearchParams])
 
   const changePacmanDifficulty = useCallback((difficulty) => {
     const next = new URLSearchParams(searchParams)
     next.set('game', 'pacman')
-    next.set('mode', pacmanMode === 'legacy' ? 'campaign' : pacmanMode)
+    next.set('mode', pacmanMode)
     next.set('difficulty', difficulty)
     setSearchParams(next)
   }, [pacmanMode, searchParams, setSearchParams])
@@ -234,10 +230,7 @@ export default function Leaderboard() {
   }, [profileScores, viewing])
 
   const podium = [entries[1], entries[0], entries[2]] // silver | gold | bronze layout
-  const isLegacyPacman = active === 'pacman' && pacmanMode === 'legacy'
-  const pacmanCategoryLabel = active === 'pacman' && !isLegacyPacman
-    ? `${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`
-    : 'Legacy · mode unknown'
+  const pacmanCategoryLabel = `${titleCase(pacmanMode)} · ${titleCase(pacmanDifficulty)}`
   const playHref = active === 'pacman' ? '/game/pacman' : `/game/${active}`
 
   return (
@@ -276,26 +269,19 @@ export default function Leaderboard() {
                   {item.label}
                 </button>
               ))}
-              <button type="button" aria-pressed={isLegacyPacman} className={`lb-filter-chip lb-filter-legacy${isLegacyPacman ? ' selected' : ''}`} onClick={() => changePacmanMode('legacy')}>
-                Legacy
-              </button>
             </div>
           </div>
-          {!isLegacyPacman ? (
-            <div className="lb-pacman-filter-block">
-              <span className="lb-filter-label">DIFFICULTY</span>
-              <div className="lb-filter-options" role="group" aria-label="Pac-Man difficulty">
-                {PACMAN_DIFFICULTIES.map((item) => (
-                  <button key={item.id} type="button" aria-pressed={pacmanDifficulty === item.id} className={`lb-filter-chip${pacmanDifficulty === item.id ? ' selected' : ''}`} onClick={() => changePacmanDifficulty(item.id)}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+          <div className="lb-pacman-filter-block">
+            <span className="lb-filter-label">DIFFICULTY</span>
+            <div className="lb-filter-options" role="group" aria-label="Pac-Man difficulty">
+              {PACMAN_DIFFICULTIES.map((item) => (
+                <button key={item.id} type="button" aria-pressed={pacmanDifficulty === item.id} className={`lb-filter-chip${pacmanDifficulty === item.id ? ' selected' : ''}`} onClick={() => changePacmanDifficulty(item.id)}>
+                  {item.label}
+                </button>
+              ))}
             </div>
-          ) : (
-            <p className="lb-legacy-note"><ShieldCheck size={15} /> Archived scores predate mode tracking; they are visible for history, but are not comparable to the new ranked boards.</p>
-          )}
-          {!isLegacyPacman && <p className="lb-pacman-rules"><Sparkles size={15} /> Ranked rules: start at Stage 1 · preset difficulty · no revive. Themes are cosmetic.</p>}
+          </div>
+          <p className="lb-pacman-rules"><Sparkles size={15} /> Ranked rules: start at Stage 1 · preset difficulty · no revive. Themes are cosmetic.</p>
         </section>
       )}
 
@@ -304,7 +290,7 @@ export default function Leaderboard() {
           <span className="eyebrow">{active === 'pacman' ? 'Pac-Man ranked category' : 'Current board'}</span>
           <h2>{gameName}</h2>
         </div>
-        {active === 'pacman' && <span className={`pacman-run-badge${isLegacyPacman ? ' legacy' : ''}`}><Trophy size={14} /> {pacmanCategoryLabel}</span>}
+        {active === 'pacman' && <span className="pacman-run-badge"><Trophy size={14} /> {pacmanCategoryLabel}</span>}
       </div>
 
       {loading ? (
@@ -329,7 +315,7 @@ export default function Leaderboard() {
                   <div className="podium-rank">#{place}</div>
                   <Avatar name={entry.username} color={entry.avatarColor} size={place === 1 ? 66 : 52} />
                   <div className="podium-name">@{entry.username}</div>
-                  {active === 'pacman' && <span className={`pacman-run-badge podium-run-badge${isLegacyPacman ? ' legacy' : ''}`}>{pacmanCategoryLabel}</span>}
+                  {active === 'pacman' && <span className="pacman-run-badge podium-run-badge">{pacmanCategoryLabel}</span>}
                   <div className="podium-score">{Number(entry.best).toLocaleString()}</div>
                 </button>
               )
@@ -348,7 +334,7 @@ export default function Leaderboard() {
                         <Avatar name={entry.username} color={entry.avatarColor} size={28} />
                         <span className="lb-user-details">
                           <span>@{entry.username}{profile?.uid === entry.uid && <span className="you-pill">YOU</span>}</span>
-                          {active === 'pacman' && <span className={`pacman-run-badge table-run-badge${isLegacyPacman ? ' legacy' : ''}`}>{pacmanCategoryLabel}</span>}
+                          {active === 'pacman' && <span className="pacman-run-badge table-run-badge">{pacmanCategoryLabel}</span>}
                         </span>
                       </span>
                     </td>
@@ -446,9 +432,6 @@ export default function Leaderboard() {
                         </div>
                       ))}
                     </div>
-                    {profileScores.find((item) => item.kind === 'legacy' && item.score !== null) && (
-                      <div className="player-legacy-score"><span>Legacy · mode unknown</span><strong>{Number(profileScores.find((item) => item.kind === 'legacy').score).toLocaleString()}</strong></div>
-                    )}
                   </div>
                 </section>
                 {viewing._loadFailed && <p className="field-hint">Some profile details could not be loaded.</p>}

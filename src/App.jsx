@@ -13,6 +13,7 @@ import Friends from './pages/Friends.jsx'
 import Notifications from './pages/Notifications.jsx'
 import DirectMessages from './pages/DirectMessages.jsx'
 import Profile from './pages/Profile.jsx'
+import PlayerProfile from './pages/PlayerProfile.jsx'
 import Admin from './pages/Admin.jsx'
 import Contact from './pages/Contact.jsx'
 import About from './pages/About.jsx'
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/messages/:friendUid" element={<RequireAuth><DirectMessages /></RequireAuth>} />
         <Route path="/chat/*" element={<Navigate to="/messages" replace />} />
         <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+        <Route path="/player/:uid" element={<RequireAuth><PlayerProfile /></RequireAuth>} />
         <Route path="/admin" element={<RequireAuth operator><Admin /></RequireAuth>} />
         <Route path="/contact" element={<Contact />} />
         <Route path="/about" element={<About />} />

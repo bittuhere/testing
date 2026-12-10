@@ -6,6 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { LEADERBOARD_GAMES } from '../data/games.js'
+import { PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
 import { getLeaderboard, getProfileByUsername } from '../services/db.js'
 import * as admin from '../services/db.js'
 import {
@@ -22,6 +23,10 @@ const SECTIONS = [
   { id: 'notifications', label: 'Notifications', icon: Megaphone },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'settings', label: 'Settings', icon: Settings },
+]
+const ADMIN_SCORE_BOARDS = [
+  ...LEADERBOARD_GAMES.filter((game) => game.id !== 'pacman').map((game) => ({ id: game.id, name: game.name })),
+  ...PACMAN_LEADERBOARDS.map((board) => ({ id: board.id, name: `Pac-Man · ${board.label}` })),
 ]
 
 export default function Admin() {
@@ -101,9 +106,9 @@ function Overview({ stats, lbSnapshot, onRefresh }) {
           <table className="data-table">
             <thead><tr><th>Game</th><th>Entries</th><th>Total plays</th><th>Top score</th></tr></thead>
             <tbody>
-              {LEADERBOARD_GAMES.map((g) => {
-                const s = lbSnapshot?.[g.id]
-                return <tr key={g.id}><td>{g.name}</td><td>{s?.entries ?? 0}</td><td>{s?.plays ?? 0}</td><td>{s?.top ?? 0}</td></tr>
+              {ADMIN_SCORE_BOARDS.map((board) => {
+                const s = lbSnapshot?.[board.id]
+                return <tr key={board.id}><td>{board.name}</td><td>{s?.entries ?? 0}</td><td>{s?.plays ?? 0}</td><td>{s?.top ?? 0}</td></tr>
               })}
             </tbody>
           </table>
@@ -214,8 +219,8 @@ function LeaderboardsSection() {
   return (
     <div className="panel">
       <div className="lb-tabs" style={{ marginBottom: 14 }}>
-        {LEADERBOARD_GAMES.map((g) => (
-          <button key={g.id} className={`lb-tab ${game === g.id ? 'active' : ''}`} onClick={() => setGame(g.id)}>{g.name}</button>
+        {ADMIN_SCORE_BOARDS.map((board) => (
+          <button key={board.id} className={`lb-tab ${game === board.id ? 'active' : ''}`} onClick={() => setGame(board.id)}>{board.name}</button>
         ))}
         <button className="btn btn-danger btn-sm" style={{ marginLeft: 'auto' }} onClick={async () => {
           const yes = await confirm({ title: 'Nuke this board?', message: 'Every entry for this game is deleted permanently. This cannot be undone.', confirmText: 'Clear leaderboard', tone: 'danger' })
@@ -260,8 +265,15 @@ function NotificationsSection() {
     if (!title.trim() || !body.trim()) return toast('Title and message are both required.', 'error')
     setBusy(true)
     try {
-      await admin.sendGlobalNotification({ title: title.trim(), body: body.trim() })
-      toast('Global broadcast sent to every player.', 'success')
+      const result = await admin.sendGlobalNotification({ title: title.trim(), body: body.trim() })
+      const push = result?.push
+      if (push?.ok && push.sent > 0) {
+        toast(`Broadcast posted to every player's feed; web push reached ${push.sent} opted-in device${push.sent === 1 ? '' : 's'}.`, 'success')
+      } else if (push?.ok) {
+        toast('Broadcast posted to every player’s feed. Push was skipped by opt-in or anti-spam limits.', 'info')
+      } else {
+        toast('Broadcast posted to every player’s in-app feed. Web push was unavailable; check server FCM setup.', 'info')
+      }
       setTitle(''); setBody('')
     } catch (err) { toast(err?.userMessage || 'Broadcast failed.', 'error') } finally { setBusy(false) }
   }

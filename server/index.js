@@ -18,8 +18,10 @@
  *
  * Push notifications (optional)
  * -----------------------------
- * With the same service account, invites to OFFLINE players are sent as FCM push
- * messages to tokens stored in Firestore at users/{uid}.fcmTokens.
+ * With the same service account, opted-in devices receive authenticated FCM
+ * pushes for friend messages, operator/global broadcasts and game invites.
+ * Private tokens live in pushTokens/{sha256(token)}; persistent dynamic limits
+ * live in pushRateLimits/{target_uid} and pushRateLimits/global.
  *
  * Wire protocol (JSON over Socket.IO)
  * -----------------------------------
@@ -45,6 +47,9 @@ const express = require('express')
 const http = require('http')
 const cors = require('cors')
 const { Server } = require('socket.io')
+const { RateLimiterMemory } = require('rate-limiter-flexible')
+const { filterChatText } = require('./chat-filter')
+const { createDirectMessageService } = require('./direct-messages')
 const crypto = require('crypto')
 
 const PORT = process.env.PORT || 3001
@@ -101,23 +106,9 @@ try {
   admin = null
 }
 
-// ── Abuse filter (mirrors the client-side filter) ──────────────────────────
-const BANNED_WORDS = [
-  'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'dick', 'piss',
-  'nigger', 'nigga', 'faggot', 'fag', 'retard', 'whore', 'slut', 'rape',
-]
-function filterChat(raw) {
-  let text = String(raw || '').slice(0, 500).trim()
-  if (!text) return { text: '', flagged: false, hits: 0 }
-  let flagged = false
-  let hits = 0
-  for (const word of BANNED_WORDS) {
-    const re = new RegExp(word.split('').join('[\\s._-]*'), 'gi')
-    text = text.replace(re, (m) => { flagged = true; hits += 1; return '*'.repeat(m.length) })
-  }
-  text = text.replace(/(.)\1{9,}/g, '$1$1$1$1$1$1$1$1') // collapse absurd repeats
-  return { text, flagged, hits }
-}
+// Server-side filter/sanitizer is authoritative. The browser applies the same
+// package before emit for immediate feedback, but every socket input is checked again.
+const filterChat = filterChatText
 
 // ── Usernames ──────────────────────────────────────────────────────────────
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9]|_(?=[a-z0-9])){1,18}[a-z0-9]$|^[a-z0-9]{3,20}$/
@@ -301,34 +292,25 @@ function removeSocketFromRoom(io, socket, room) {
   }
 }
 
-// ── Push-notification throttling (dynamic) ─────────────────────────────
-// Goal: browsers/OSes must never see us as a spam source. Per-target cooldown,
-// rolling hourly budget per target, rolling daily global budget.
-const PUSH_COOLDOWN_MS = 20_000     // min gap between pushes to the SAME player
-const PUSH_TARGET_PER_HOUR = 8      // max pushes one player can receive per hour
-const PUSH_GLOBAL_PER_DAY = 300     // safety valve for the whole instance per day
-const pushState = new Map()         // uid -> { count, resetAt, lastAt }
-const pushDay = { day: '', count: 0 }
-function pushGateAllows(targetUid) {
-  if (!targetUid) return false
-  const now = Date.now()
-  const today = new Date(now).toISOString().slice(0, 10)
-  if (pushDay.day !== today) { pushDay.day = today; pushDay.count = 0 }
-  if (pushDay.count >= PUSH_GLOBAL_PER_DAY) { console.warn('[push] daily global budget exhausted'); return false }
-  let st = pushState.get(targetUid)
-  if (!st || now > st.resetAt) { st = { count: 0, resetAt: now + 3_600_000, lastAt: 0 }; pushState.set(targetUid, st) }
-  if (now - st.lastAt < PUSH_COOLDOWN_MS) return false
-  if (st.count >= PUSH_TARGET_PER_HOUR) return false
-  st.count += 1
-  st.lastAt = now
-  pushDay.count += 1
-  return true
-}
-
 // ── HTTP + Socket.IO ───────────────────────────────────────────────────────
 const app = express()
+app.set('trust proxy', 1) // Render terminates TLS at one trusted proxy hop.
 app.use(cors({ origin: ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS }))
 app.use(express.json({ limit: '16kb' }))
+
+// Coarse API ceiling protects lightweight routes; auth and push endpoints keep
+// their own stricter checks. /ping and health probes stay cheap and unthrottled.
+const apiLimiter = new RateLimiterMemory({ points: 240, duration: 60, blockDuration: 10, keyPrefix: 'http-api' })
+app.use((req, res, next) => {
+  if (['/ping', '/health', '/'].includes(req.path)) return next()
+  const key = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 100)
+  apiLimiter.consume(key).then(() => next(), (result) => {
+    const retry = Math.max(1, Math.ceil(Number(result?.msBeforeNext || 1000) / 1000))
+    res.set('Retry-After', String(retry)).status(429).json({ ok: false, error: 'Too many requests. Please wait a moment and try again.' })
+  })
+})
+
+let directMessageService = null
 
 // ── Password gate (legacy SHA-1 → SHA-256 transparent migration) ───────────
 const sha1Hex = (s) => crypto.createHash('sha1').update(String(s), 'utf8').digest('hex')
@@ -669,6 +651,331 @@ async function requireUser(req) {
   if (!m) return null
   try { return await admin.auth().verifyIdToken(m[1]) } catch { return null }
 }
+
+// ── Authenticated FCM delivery ───────────────────────────────────────────
+// Limits are persisted in Firestore, so restarts/parallel server instances do
+// not reset them. Cooldown grows with recent activity; hard rolling-hour,
+// daily-per-player and daily-global caps remain safety ceilings.
+const PUSH_WINDOW_MS = 60 * 60_000
+const PUSH_BASE_COOLDOWN_MS = 20_000
+const PUSH_MAX_COOLDOWN_MS = 5 * 60_000
+const PUSH_TARGET_PER_HOUR = 8
+const PUSH_TARGET_PER_DAY = 24
+const PUSH_GLOBAL_BASE_PER_DAY = 300
+const PUSH_GLOBAL_MAX_PER_DAY = 5_000
+const DIRECT_MESSAGE_RETENTION_MS = 15 * 24 * 60 * 60_000
+const PUSH_OPERATOR_USERNAMES = new Set(['anurag', 'bittuhere'])
+
+async function reservePush(targetUid, eventId, requestedGlobalLimit = PUSH_GLOBAL_BASE_PER_DAY) {
+  const store = admin.firestore()
+  const targetRef = store.doc(`pushRateLimits/target_${targetUid}`)
+  const globalRef = store.doc('pushRateLimits/global')
+  const now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const safeGlobalLimit = Math.min(PUSH_GLOBAL_MAX_PER_DAY, Math.max(PUSH_GLOBAL_BASE_PER_DAY, Number(requestedGlobalLimit) || 0))
+
+  return store.runTransaction(async (tx) => {
+    const [targetSnap, globalSnap] = await Promise.all([tx.get(targetRef), tx.get(globalRef)])
+    const target = targetSnap.exists ? targetSnap.data() : {}
+    const global = globalSnap.exists ? globalSnap.data() : {}
+    const recent = (Array.isArray(target.hourEvents) ? target.hourEvents : [])
+      .map(Number)
+      .filter((time) => Number.isFinite(time) && now - time < PUSH_WINDOW_MS)
+    const eventIds = Array.isArray(target.eventIds) ? target.eventIds.map(String) : []
+    if (eventIds.includes(eventId)) return { allowed: false, reason: 'duplicate' }
+
+    const dynamicCooldown = Math.min(PUSH_MAX_COOLDOWN_MS, PUSH_BASE_COOLDOWN_MS * (2 ** Math.min(recent.length, 4)))
+    const lastAt = Number(target.lastAt || 0)
+    if (recent.length >= PUSH_TARGET_PER_HOUR) return { allowed: false, reason: 'hourly-cap' }
+    if (now - lastAt < dynamicCooldown) return { allowed: false, reason: 'cooldown', retryAfterMs: dynamicCooldown - (now - lastAt) }
+    const targetDayCount = target.day === day ? Number(target.dayCount || 0) : 0
+    if (targetDayCount >= PUSH_TARGET_PER_DAY) return { allowed: false, reason: 'player-daily-cap' }
+
+    const globalCount = global.day === day ? Number(global.count || 0) : 0
+    const globalLimit = Math.min(PUSH_GLOBAL_MAX_PER_DAY, Math.max(safeGlobalLimit, global.day === day ? Number(global.limit || 0) : 0))
+    if (globalCount >= globalLimit) return { allowed: false, reason: 'global-daily-cap' }
+
+    tx.set(targetRef, {
+      lastAt: now,
+      hourEvents: [...recent, now].slice(-PUSH_TARGET_PER_HOUR),
+      day,
+      dayCount: targetDayCount + 1,
+      eventIds: [...eventIds, eventId].slice(-50),
+      updatedAt: now,
+    }, { merge: true })
+    tx.set(globalRef, { day, count: globalCount + 1, limit: globalLimit, updatedAt: now }, { merge: true })
+    return { allowed: true, cooldownMs: dynamicCooldown }
+  })
+}
+
+async function sendPushToUser(targetUid, eventId, notification, data, globalDailyLimit = PUSH_GLOBAL_BASE_PER_DAY) {
+  if (!admin || !targetUid) return { sent: 0, reason: 'push-unavailable' }
+  const store = admin.firestore()
+  const userRef = store.doc(`users/${targetUid}`)
+  const [userSnap, tokenSnap] = await Promise.all([
+    userRef.get(),
+    store.collection('pushTokens').where('uid', '==', targetUid).get(),
+  ])
+  if (!userSnap.exists || userSnap.data()?.banned) return { sent: 0, reason: 'no-active-user' }
+  const tokenDocs = tokenSnap.docs.filter((item) => typeof item.data()?.token === 'string' && item.data().token.trim())
+  const tokens = [...new Set(tokenDocs.map((item) => item.data().token))]
+  if (!tokens.length) return { sent: 0, reason: 'not-opted-in' }
+
+  const permit = await reservePush(targetUid, eventId, globalDailyLimit)
+  if (!permit.allowed) return { sent: 0, reason: permit.reason }
+
+  const cleanData = Object.fromEntries(Object.entries(data || {}).map(([key, value]) => [key, String(value ?? '')]))
+  const tag = cleanData.type === 'direct-message'
+    ? `friend-message-${cleanData.fromUid}`
+    : cleanData.type === 'admin-global'
+      ? `global-${cleanData.notificationId}`
+      : `invite-${cleanData.code || cleanData.game || 'arcade'}`
+  const dataPayload = {
+    ...cleanData,
+    title: String(notification?.title || 'Arcade Hub').slice(0, 120),
+    body: String(notification?.body || 'You have a new Arcade Hub update.').slice(0, 500),
+    icon: './icon-192.png',
+    badge: './favicon-96.png',
+    tag,
+  }
+  let sent = 0
+  const dead = new Set()
+  try {
+    for (let offset = 0; offset < tokens.length; offset += 500) {
+      const chunk = tokens.slice(offset, offset + 500)
+      const response = await admin.messaging().sendEachForMulticast({
+        tokens: chunk,
+        // Data-only is intentional: firebase-messaging-sw.js displays it once
+        // in both foreground and background without FCM auto-display duplicates.
+        data: dataPayload,
+        webpush: { headers: { TTL: '86400', Urgency: 'high' } },
+      })
+      sent += response.successCount || 0
+      response.responses.forEach((result, index) => {
+        if (!result.success && /not-found|invalid-argument|unregistered|registration-token-not-registered/i.test(String(result.error?.code || ''))) dead.add(chunk[index])
+      })
+    }
+  } catch (error) {
+    console.error('[push] FCM delivery failed:', error.code || error.message)
+    return { sent, reason: 'fcm-error' }
+  }
+  if (dead.size) {
+    const cleanup = store.batch()
+    for (const item of tokenDocs) {
+      if (dead.has(item.data().token)) cleanup.delete(item.ref)
+    }
+    await cleanup.commit().catch(() => {})
+  }
+  return { sent, reason: sent ? 'sent' : 'delivery-failed' }
+}
+
+function validFirestoreId(value, max = 300) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('/')
+}
+
+app.post('/push/register', async (req, res) => {
+  if (!admin) return res.status(503).json({ ok: false, error: 'Push delivery is not configured on the server.' })
+  const user = await requireUser(req)
+  if (!user) return res.status(401).json({ ok: false, error: 'Sign in to register this device.' })
+  const token = req.body?.token
+  if (typeof token !== 'string' || token.trim().length < 16 || token.length > 4096) {
+    return res.status(400).json({ ok: false, error: 'Invalid browser push token.' })
+  }
+
+  try {
+    const store = admin.firestore()
+    const userRef = store.doc(`users/${user.uid}`)
+    const userSnap = await userRef.get()
+    if (!userSnap.exists) return res.status(404).json({ ok: false, error: 'Player profile not found.' })
+    if (userSnap.data()?.banned) return res.status(403).json({ ok: false, error: 'This account cannot register push notifications.' })
+
+    // Hash the token for a stable document ID. Re-registering the same browser
+    // under another account moves ownership instead of leaking pushes to both.
+    const legacyTokens = Array.isArray(userSnap.data()?.fcmTokens)
+      ? userSnap.data().fcmTokens.filter((item) => typeof item === 'string' && item.trim().length >= 16 && item.length <= 4096)
+      : []
+    const tokens = [...new Set([token.trim(), ...legacyTokens])]
+    const batch = store.batch()
+    const tokenRefs = new Map(tokens.map((item) => [
+      item,
+      store.doc(`pushTokens/${crypto.createHash('sha256').update(item).digest('hex')}`),
+    ]))
+    for (const [item, ref] of tokenRefs) {
+      batch.set(ref, { uid: user.uid, token: item, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    }
+    if (Array.isArray(userSnap.data()?.fcmTokens)) {
+      batch.update(userRef, { fcmTokens: admin.firestore.FieldValue.delete() })
+    }
+    await batch.commit()
+    return res.json({ ok: true, registered: 1 })
+  } catch (error) {
+    console.error('[push/register]', error.code || error.message)
+    return res.status(500).json({ ok: false, error: 'Could not register browser push on this account.' })
+  }
+})
+
+app.post('/push/direct-message', async (req, res) => {
+  if (!admin) return res.status(503).json({ ok: false, error: 'Push delivery is not configured on the server.' })
+  const sender = await requireUser(req)
+  if (!sender) return res.status(401).json({ ok: false, error: 'Sign in to send a push notification.' })
+  const chatId = req.body?.chatId
+  const messageId = req.body?.messageId
+  if (!validFirestoreId(chatId) || !validFirestoreId(messageId, 160)) {
+    return res.status(400).json({ ok: false, error: 'Invalid message reference.' })
+  }
+
+  try {
+    const store = admin.firestore()
+    const chatRef = store.doc(`directChats/${chatId}`)
+    const messageRef = store.doc(`directChats/${chatId}/messages/${messageId}`)
+    const [chatSnap, messageSnap] = await Promise.all([chatRef.get(), messageRef.get()])
+    if (!chatSnap.exists || !messageSnap.exists) return res.status(404).json({ ok: false, error: 'Message not found.' })
+    const members = chatSnap.data()?.members
+    if (!Array.isArray(members) || members.length !== 2 || !members.includes(sender.uid)) {
+      return res.status(403).json({ ok: false, error: 'You are not a member of this conversation.' })
+    }
+    const targetUid = members.find((uid) => uid !== sender.uid)
+    const message = messageSnap.data()
+    if (!targetUid || message.senderUid !== sender.uid) return res.status(403).json({ ok: false, error: 'Only the message sender can request its notification.' })
+    const expiresAt = message.expiresAt?.toMillis?.() || 0
+    const createdAt = message.createdAt?.toMillis?.() || 0
+    const now = Date.now()
+    if (!expiresAt || expiresAt <= now || !createdAt || now - createdAt > DIRECT_MESSAGE_RETENTION_MS) {
+      return res.status(410).json({ ok: false, error: 'This message has expired.' })
+    }
+
+    const [senderSnap, targetSnap] = await Promise.all([
+      store.doc(`users/${sender.uid}`).get(),
+      store.doc(`users/${targetUid}`).get(),
+    ])
+    if (!senderSnap.exists || !targetSnap.exists) return res.status(404).json({ ok: false, error: 'Conversation member not found.' })
+    const senderProfile = senderSnap.data()
+    const targetProfile = targetSnap.data()
+    if (senderProfile.banned) return res.status(403).json({ ok: false, error: 'This account cannot send notifications.' })
+    if (!(senderProfile.friendIds || []).includes(targetUid) || !(targetProfile.friendIds || []).includes(sender.uid)) {
+      return res.status(403).json({ ok: false, error: 'Direct messages require an accepted friendship.' })
+    }
+
+    const result = await sendPushToUser(
+      targetUid,
+      `dm:${chatId}:${messageId}`,
+      { title: `New message from @${String(senderProfile.username || 'friend').slice(0, 20)}`, body: 'Open Arcade Hub to read it.' },
+      { type: 'direct-message', fromUid: sender.uid, chatId, messageId, url: `./index.html#/messages/${encodeURIComponent(sender.uid)}` },
+    )
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    console.error('[push/direct-message]', error.code || error.message)
+    return res.status(500).json({ ok: false, error: 'Could not deliver the message notification.' })
+  }
+})
+
+app.post('/push/global-notification', async (req, res) => {
+  if (!admin) return res.status(503).json({ ok: false, error: 'Push delivery is not configured on the server.' })
+  const operator = await requireUser(req)
+  if (!operator) return res.status(401).json({ ok: false, error: 'Sign in to send this broadcast.' })
+  const notificationId = req.body?.notificationId
+  if (!validFirestoreId(notificationId, 160)) return res.status(400).json({ ok: false, error: 'Invalid broadcast reference.' })
+
+  try {
+    const store = admin.firestore()
+    const [noteSnap, operatorSnap] = await Promise.all([
+      store.doc(`notifications/${notificationId}`).get(),
+      store.doc(`users/${operator.uid}`).get(),
+    ])
+    if (!noteSnap.exists || !operatorSnap.exists) return res.status(404).json({ ok: false, error: 'Broadcast not found.' })
+    const note = noteSnap.data()
+    const operatorProfile = operatorSnap.data()
+    const username = String(operatorProfile.username || '').toLowerCase()
+    // Never trust a mutable Firestore profile.role value for operator push auth.
+    const isOperator = PUSH_OPERATOR_USERNAMES.has(username)
+    if (!isOperator || note.scope !== 'global' || String(note.createdBy || '').toLowerCase() !== username) {
+      return res.status(403).json({ ok: false, error: 'Only the operator who created a global notification can push it.' })
+    }
+    const age = Date.now() - Number(note.ts || 0)
+    if (age < -60_000 || age > 30 * 60_000) return res.status(410).json({ ok: false, error: 'This broadcast is outside the push-delivery window.' })
+
+    const tokensSnap = await store.collection('pushTokens').get()
+    const targets = [...new Set(tokensSnap.docs
+      .map((item) => String(item.data()?.uid || ''))
+      .filter(Boolean))]
+    const dynamicDailyLimit = Math.max(PUSH_GLOBAL_BASE_PER_DAY, Math.min(PUSH_GLOBAL_MAX_PER_DAY, targets.length * 2))
+    let sent = 0
+    let throttled = 0
+    let attempted = 0
+    for (let offset = 0; offset < targets.length; offset += 20) {
+      const results = await Promise.all(targets.slice(offset, offset + 20).map(async (targetUid) => {
+        attempted += 1
+        return sendPushToUser(
+          targetUid,
+          `global:${notificationId}`,
+          { title: String(note.title || 'Arcade Hub update').slice(0, 120), body: String(note.body || '').slice(0, 500) },
+          { type: 'admin-global', notificationId, url: './index.html#/notifications' },
+          dynamicDailyLimit,
+        )
+      }))
+      for (const result of results) {
+        sent += result.sent || 0
+        if (result.reason !== 'sent' && result.reason !== 'not-opted-in') throttled += 1
+      }
+    }
+    return res.json({ ok: true, optedIn: targets.length, attempted, sent, throttled, dailyLimit: dynamicDailyLimit })
+  } catch (error) {
+    console.error('[push/global-notification]', error.code || error.message)
+    return res.status(500).json({ ok: false, error: 'Could not deliver the global push notification.' })
+  }
+})
+
+async function sweepExpiredDirectMessages() {
+  if (!admin) return { messages: 0, previews: 0 }
+  const store = admin.firestore()
+  const now = Date.now()
+  const nowStamp = admin.firestore.Timestamp.fromMillis(now)
+  const cutoff = admin.firestore.Timestamp.fromMillis(now - DIRECT_MESSAGE_RETENTION_MS)
+  let deletedMessages = 0
+  let clearedPreviews = 0
+
+  try {
+    // Delete both new TTL-tagged messages and pre-upgrade messages that only
+    // have createdAt. Each batch stays below Firestore's 500-write ceiling.
+    for (let round = 0; round < 20; round += 1) {
+      const [byExpiry, oldMessages] = await Promise.all([
+        store.collectionGroup('messages').where('expiresAt', '<=', nowStamp).limit(400).get(),
+        store.collectionGroup('messages').where('createdAt', '<=', cutoff).limit(400).get(),
+      ])
+      const unique = new Map()
+      for (const item of [...byExpiry.docs, ...oldMessages.docs]) {
+        const parts = item.ref.path.split('/')
+        if (parts.length === 4 && parts[0] === 'directChats' && parts[2] === 'messages') {
+          unique.set(item.ref.path, item)
+        }
+      }
+      if (!unique.size) break
+      const batch = store.batch()
+      const page = [...unique.values()].slice(0, 500)
+      for (const item of page) batch.delete(item.ref)
+      await batch.commit()
+      deletedMessages += page.length
+    }
+
+    for (let round = 0; round < 20; round += 1) {
+      const snap = await store.collection('directChats').where('lastMessageAt', '<=', cutoff).limit(450).get()
+      const stale = snap.docs.filter((item) => String(item.data()?.lastMessage || '').length > 0)
+      if (!stale.length) break
+      const batch = store.batch()
+      for (const item of stale) batch.update(item.ref, { lastMessage: '', lastSenderUid: '' })
+      await batch.commit()
+      clearedPreviews += stale.length
+      if (snap.size < 450) break
+    }
+    if (deletedMessages || clearedPreviews) {
+      console.log(`[retention] deleted ${deletedMessages} expired direct messages and cleared ${clearedPreviews} expired previews`)
+    }
+  } catch (error) {
+    console.error('[retention] direct-message sweep failed:', error.code || error.message)
+  }
+  return { messages: deletedMessages, previews: clearedPreviews }
+}
+
 const ARC_WINDOW_MS = 30 * 60_000
 
 // Firestore-backed wallet at arcWallet/{uid} (server-only; default-deny rules cover it)
@@ -769,14 +1076,49 @@ app.get('/room/:code', (req, res) => {
 })
 app.all('/ping', (_req, res) => res.status(405).json({ ok: false, error: 'Method not allowed' })) // anything else
 
-app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, uptime: process.uptime() }))
+app.get('/health', (_req, res) => res.json({
+  ok: true,
+  rooms: rooms.size,
+  uptime: process.uptime(),
+  memory: { rssBytes: process.memoryUsage().rss, heapUsedBytes: process.memoryUsage().heapUsed },
+  directMessages: directMessageService?.stats() || { enabled: false },
+}))
 app.head('/health', (_req, res) => res.status(200).end())
 app.get('/', (_req, res) => res.json({ service: 'arcade-hub-server', status: 'online', games: [...GAMES] }))
 
 const server = http.createServer(app)
 const io = new Server(server, {
   cors: { origin: ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS, methods: ['GET', 'POST'] },
-  maxHttpBufferSize: 1e5,
+  maxHttpBufferSize: 64 * 1024,
+  perMessageDeflate: false,
+})
+
+const roomChatLimiter = new RateLimiterMemory({ points: 8, duration: 10, blockDuration: 10, keyPrefix: 'room-chat' })
+directMessageService = createDirectMessageService({
+  admin,
+  io,
+  onMessageSaved: async (message) => {
+    if (!admin || !Array.isArray(message.members)) return
+    const targetUid = message.members.find((member) => member !== message.senderUid)
+    if (!targetUid) return
+    const store = admin.firestore()
+    const [senderSnap, targetSnap] = await Promise.all([
+      store.doc(`users/${message.senderUid}`).get(),
+      store.doc(`users/${targetUid}`).get(),
+    ])
+    if (!senderSnap.exists || !targetSnap.exists) return
+    const sender = senderSnap.data() || {}
+    const target = targetSnap.data() || {}
+    if (sender.banned || target.banned
+      || !(sender.friendIds || []).includes(targetUid)
+      || !(target.friendIds || []).includes(message.senderUid)) return
+    await sendPushToUser(
+      targetUid,
+      `dm:${message.chatId}:${message.id}`,
+      { title: `New message from @${String(sender.username || 'friend').slice(0, 20)}`, body: 'Open Arcade Hub to read it.' },
+      { type: 'direct-message', fromUid: message.senderUid, chatId: message.chatId, messageId: message.id, url: `./index.html#/messages/${encodeURIComponent(message.senderUid)}` },
+    )
+  },
 })
 
 // ── Handshake auth ─────────────────────────────────────────────────────────
@@ -802,6 +1144,7 @@ io.use(async (socket, next) => {
 
     socket.data.uid = uid
     socket.data.username = username
+    socket.data.authenticated = !!admin
     return next()
   } catch (err) {
     return next(new Error('auth-failed'))
@@ -813,6 +1156,8 @@ io.on('connection', (socket) => {
   socketIndex.set(socket.id, { uid, username })
   if (!uidToSocket.has(uid)) uidToSocket.set(uid, new Set())
   uidToSocket.get(uid).add(socket.id)
+  directMessageService?.onConnect(socket)
+  directMessageService?.attachSocket(socket)
   socket.emit('room:event', { type: 'notice', message: `Connected as @${username}` })
 
   // ── create ──
@@ -874,20 +1219,22 @@ io.on('connection', (socket) => {
     broadcastState(io, room)
   })
 
-  // ── chat ──
-  const chatBuckets = new Map()
-  socket.on('room:chat', (payload) => {
-    const nowTs = Date.now()
-    const last = chatBuckets.get('last') || 0
-    if (nowTs - last < 700) return // silent rate limit
-    chatBuckets.set('last', nowTs)
-
+  // ── match-room chat (sanitized/filter-masked, acknowledged, rate-limited) ──
+  socket.on('room:chat', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
     const ctx = roomForSocket(socket, payload?.code)
-    if (!ctx) return
-    const { text, flagged } = filterChat(payload?.text)
-    if (!text) return
-    emitToRoom(io, ctx.room.code, 'room:event', {
-      type: 'chat', from: username, text, flagged, ts: nowTs,
+    if (!ctx) return reply({ ok: false, error: 'You are not in that room.' })
+    roomChatLimiter.consume(String(uid)).then(() => {
+      const nowTs = Date.now()
+      const { text, flagged } = filterChat(payload?.text)
+      if (!text) return reply({ ok: false, error: 'Write a message before sending.' })
+      emitToRoom(io, ctx.room.code, 'room:event', {
+        type: 'chat', from: username, text, flagged, ts: nowTs,
+      })
+      return reply({ ok: true, text, flagged })
+    }).catch((result) => {
+      const wait = Math.max(1, Math.ceil(Number(result?.msBeforeNext || 1000) / 1000))
+      reply({ ok: false, error: `Please wait ${wait} second${wait === 1 ? '' : 's'} before sending another room message.` })
     })
   })
 
@@ -930,43 +1277,28 @@ io.on('connection', (socket) => {
       }
     }
 
-    // 2) FCM push for offline friends (needs service account + saved tokens)
+    // 2) FCM push for opted-in friends; uses the shared persistent rate gate.
     if (admin) {
       try {
-        const db = admin.firestore()
-        const snap = await db.collection('users').where('username', '==', toUsername).limit(1).get()
+        const snap = await admin.firestore().collection('users').where('username', '==', toUsername).limit(1).get()
         if (!snap.empty) {
           const target = snap.docs[0]
-          const tokens = Array.isArray(target.data().fcmTokens) ? target.data().fcmTokens : []
-          if (tokens.length && !pushGateAllows(target.id)) {
-            console.log(`[push] throttled invite push to ${target.id} (cooldown/hourly/daily budget)`)
-          } else if (tokens.length) {
-            const message = {
-              tokens,
-              notification: {
-                title: 'Game invite — Arcade Hub',
-                body: `@${username} challenged you to ${game === 'tictactoe' ? 'Tic-Tac-Toe' : 'Rock Paper Scissors'}. Room ${code}`,
-              },
-              data: { type: 'game-invite', game, code, from: username },
-              android: { priority: 'high' },
-              apns: { headers: { 'apns-priority': '10' } },
-              webpush: { fcmOptions: { link: './index.html#/game/' + game + '?room=' + code } },
-            }
-            const resp = await admin.messaging().sendEachForMulticast(message)
-            // Prune dead tokens
-            const dead = []
-            resp.responses.forEach((r, i) => {
-              if (!r.success && /not-found|invalid-argument|unregistered/i.test(String(r.error?.code || ''))) dead.push(tokens[i])
-            })
-            if (dead.length) {
-              const alive = tokens.filter((t) => !dead.includes(t))
-              await target.ref.set({ fcmTokens: alive }, { merge: true })
-            }
-            delivered = delivered || resp.successCount > 0
+          const push = await sendPushToUser(
+            target.id,
+            `invite:${target.id}:${code}`,
+            {
+              title: 'Game invite — Arcade Hub',
+              body: `@${username} challenged you to ${game === 'tictactoe' ? 'Tic-Tac-Toe' : 'Rock Paper Scissors'}. Room ${code}`,
+            },
+            { type: 'game-invite', game, code, from: username, url: `./index.html#/game/${game}?room=${code}` },
+          )
+          delivered = delivered || push.sent > 0
+          if (push.reason && push.reason !== 'sent' && push.reason !== 'not-opted-in') {
+            console.log(`[push] invite to ${target.id} skipped: ${push.reason}`)
           }
         }
       } catch (err) {
-        console.error('[Arcade Hub] FCM invite failed:', err.message)
+        console.error('[Arcade Hub] FCM invite failed:', err.code || err.message)
       }
     }
 
@@ -980,6 +1312,7 @@ io.on('connection', (socket) => {
 
   // ── disconnect ──
   socket.on('disconnect', () => {
+    directMessageService?.onDisconnect(socket)
     const meta = socketIndex.get(socket.id)
     socketIndex.delete(socket.id)
     if (meta) {
@@ -999,7 +1332,7 @@ io.on('connection', (socket) => {
 })
 
 // ── Idle room sweep ────────────────────────────────────────────────────────
-setInterval(() => {
+const roomSweepTimer = setInterval(() => {
   const cutoff = Date.now() - ROOM_TTL_MS
   for (const [code, room] of rooms) {
     if (room.updatedAt < cutoff) {
@@ -1007,8 +1340,48 @@ setInterval(() => {
       rpsPending.delete(code)
     }
   }
-}, 10 * 60 * 1000).unref()
+}, 10 * 60 * 1000)
+roomSweepTimer.unref()
 
-server.listen(PORT, () => {
+// Best-effort server-side retention sweeps supplement Firestore TTL, and run
+// after cold starts as well as hourly while this service is alive.
+let retentionWarmup = null
+let retentionTimer = null
+if (admin) {
+  retentionWarmup = setTimeout(() => { void sweepExpiredDirectMessages() }, 15_000)
+  retentionWarmup.unref()
+  retentionTimer = setInterval(() => { void sweepExpiredDirectMessages() }, 60 * 60_000)
+  retentionTimer.unref()
+}
+
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.warn(`[Arcade Hub] ${signal} received; stopping sockets and flushing the direct-message queue.`)
+  clearInterval(roomSweepTimer)
+  if (retentionWarmup) clearTimeout(retentionWarmup)
+  if (retentionTimer) clearInterval(retentionTimer)
+
+  const deadline = setTimeout(() => {
+    const stats = directMessageService?.stats() || {}
+    console.error('[Arcade Hub] shutdown deadline reached; remaining RAM-only messages may be lost:', stats)
+    process.exit(1)
+  }, 25_000)
+  const closeSockets = new Promise((resolve) => io.close(resolve))
+  const flush = directMessageService?.flushOnShutdown(20_000) || Promise.resolve({ flushed: true, pendingMessages: 0 })
+  const [closeResult, flushResult] = await Promise.allSettled([closeSockets, flush])
+  clearTimeout(deadline)
+  const result = flushResult.status === 'fulfilled' ? flushResult.value : { flushed: false, pendingMessages: directMessageService?.stats().pendingMessages || 0 }
+  if (!result.flushed) console.error('[Arcade Hub] shutdown finished with queued messages still only in RAM:', result)
+  else console.log('[Arcade Hub] shutdown flush completed; no queued direct messages remain.')
+  if (closeResult.status === 'rejected') console.warn('[Arcade Hub] socket shutdown warning:', closeResult.reason?.message || closeResult.reason)
+  process.exit(result.flushed ? 0 : 1)
+}
+
+process.once('SIGTERM', () => { void shutdown('SIGTERM') })
+process.once('SIGINT', () => { void shutdown('SIGINT') })
+
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Arcade Hub] multiplayer server listening on :${PORT} (origins: ${ALLOWED_ORIGINS.join(', ')})`)
 })

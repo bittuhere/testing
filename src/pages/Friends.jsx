@@ -1,8 +1,8 @@
 // Arcade Hub — friends: search, request, accept/decline, presence, quick actions
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  listFriends, listFriendRequests, sendFriendRequest, respondFriendRequest, removeFriend,
+  listFriends, listFriendRequests, sendFriendRequest, respondFriendRequest, removeFriend, subscribePresence,
 } from '../services/db.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
@@ -19,27 +19,44 @@ export default function Friends() {
   const { profile, refreshBadges } = useAuth()
   const { toast, confirm } = useUI()
   const [friends, setFriends] = useState([])
+  const [presenceByUid, setPresenceByUid] = useState({})
   const [incoming, setIncoming] = useState([])
   const [outgoing, setOutgoing] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
+  const loadRequestRef = useRef(0)
 
   const loadAll = useCallback(async () => {
+    const requestId = ++loadRequestRef.current
     setLoading(true)
+    setFriends([])
+    setIncoming([])
+    setOutgoing([])
     try {
       const [f, reqs] = await Promise.all([listFriends(), listFriendRequests()])
+      if (requestId !== loadRequestRef.current) return
       setFriends(f)
       setIncoming(reqs.incoming)
       setOutgoing(reqs.outgoing)
     } catch {
-      toast('Could not load your friends right now.', 'error')
+      if (requestId === loadRequestRef.current) toast('Could not load your friends right now.', 'error')
     } finally {
-      setLoading(false)
+      if (requestId === loadRequestRef.current) setLoading(false)
     }
-  }, [toast])
+  }, [profile?.uid, toast])
 
-  useEffect(() => { loadAll() }, [loadAll])
+  useEffect(() => {
+    void loadAll()
+    return () => { loadRequestRef.current += 1 }
+  }, [loadAll])
+
+  useEffect(() => {
+    if (!friends.length) { setPresenceByUid({}); return undefined }
+    return subscribePresence(friends.map((friend) => friend.uid), (states) => {
+      setPresenceByUid((current) => ({ ...current, ...states }))
+    }, (error) => console.warn('[friends] live presence unavailable:', error?.message))
+  }, [friends, profile?.uid])
 
   const addFriend = useCallback(async (e) => {
     e?.preventDefault()
@@ -92,7 +109,7 @@ export default function Friends() {
     }
   }, [confirm, toast, loadAll, pendingId])
 
-  const onlineCount = friends.filter((f) => f.online).length
+  const onlineCount = friends.filter((friend) => presenceByUid[friend.uid]?.online ?? !!friend.online).length
 
   return (
     <div className="page container">
@@ -171,18 +188,23 @@ export default function Friends() {
               <p><strong>Your crew is empty.</strong><br />Add friends by username — challenge them to Tic-Tac-Toe and climb the board together.</p>
             </div>
           )}
-          {friends.map((f) => (
+          {friends.map((f) => {
+            const friendOnline = presenceByUid[f.uid]?.online ?? !!f.online
+            return (
             <div key={f.uid} className="friend-row">
-              <Avatar name={f.username} color={f.avatarColor} size={46} className="friend-avatar" />
+              <Link to={`/player/${encodeURIComponent(f.uid)}`} className="friend-profile-avatar" aria-label={`View @${f.username}'s profile`} title={`View @${f.username}'s profile`}>
+                <Avatar name={f.username} color={f.avatarColor} size={46} />
+              </Link>
               <div className="friend-row-info">
-                <b><span className={`presence-dot ${f.online ? 'online' : ''}`} /> @{f.username}</b>
-                <small>{f.online ? 'Online now' : 'Offline'}{f.favoriteGame ? ` · Loves ${f.favoriteGame}` : ''}</small>
+                <b><span className={`presence-dot ${friendOnline ? 'online' : ''}`} /><Link className="friend-profile-name" to={`/player/${encodeURIComponent(f.uid)}`}>@{f.username}</Link></b>
+                <small>{friendOnline ? 'Online now' : 'Offline'}{f.favoriteGame ? ` · Loves ${f.favoriteGame}` : ''}</small>
               </div>
               <Link to={`/messages/${encodeURIComponent(f.uid)}`} className="tiny-btn friend-chat-btn" title={`Message @${f.username}`} aria-label={`Message @${f.username}`}><MessageCircle size={15} /></Link>
               <Link to="/game/tictactoe" className="tiny-btn" title="Challenge to Tic-Tac-Toe"><Swords size={15} /></Link>
               <button className="tiny-btn danger" onClick={() => remove(f)} disabled={!!pendingId} title="Remove friend">{pendingId === f.uid ? '…' : <Trash2 size={15} />}</button>
             </div>
-          ))}
+            )
+          })}
         </div>
       </div>
     </div>

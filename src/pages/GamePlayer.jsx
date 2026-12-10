@@ -98,16 +98,20 @@ export default function GamePlayer() {
       setGameOverInfo({
         score: run.score,
         isNewBest: result.isNewBest,
+        saved: result.saved,
         best: result.best,
         result: run.outcome,
         categoryLabel: run.categoryLabel,
         categoryMode: run.metadata.mode,
         categoryDifficulty: run.metadata.difficulty,
       })
-      setBest(result.best)
-      if (result.isNewBest && run.score > 0) toast(`New personal best: ${run.score}!`, 'success')
-      else toast(`Score ${run.score} saved to ${run.categoryLabel || 'the leaderboard'}.`, 'success')
-      loadSideData()
+      // submitScore returns the transactional cloud best in Firebase mode;
+      // loadSideData independently refreshes the signed-in player's cloud row.
+      setBest(result.best ?? null)
+      if (result.saved) toast(`New personal best: ${run.score}!`, 'success')
+      else if (run.score <= 0) toast('Score 0 was not added — ranked scores must be above zero.', 'info')
+      else toast(`Score ${run.score} was not added; your personal best remains ${result.best}.`, 'info')
+      void loadSideData()
     } catch (e) {
       if (gameOverAttemptRef.current !== run.attempt) return
       setGameOverInfo({
@@ -361,6 +365,11 @@ export default function GamePlayer() {
                   {gameOverInfo.pendingSubmission && <p className="overlay-note">Your score is held until you decline the revive. Continuing makes this an Assisted practice run.</p>}
                   {gameOverInfo.needsAuth && <p className="overlay-note">Sign in to save this score to the global leaderboard.</p>}
                   {gameOverInfo.unranked && <p className="overlay-note">{gameOverInfo.unrankedReason || 'This score is practice-only and will not be added to the ranked leaderboard.'}</p>}
+                  {gameOverInfo.saved === false && !gameOverInfo.submitting && !gameOverInfo.submitError && (
+                    <p className="overlay-note">{gameOverInfo.score <= 0
+                      ? 'This run did not create a leaderboard entry because ranked scores must be above zero.'
+                      : `Not a new personal best. Your leaderboard record stays at ${gameOverInfo.best}.`}</p>
+                  )}
                   {gameOverInfo.submitError && <p className="overlay-note">{gameOverInfo.submitError}</p>}
                   {isCanvas && gameOverInfo.result !== 'victory' && !reviveDismissed && CONFIG.ads?.h5Ads && (
                     <ReviveAd

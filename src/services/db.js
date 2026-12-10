@@ -18,12 +18,14 @@ import {
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc,
   query, where, orderBy, limit as qLimit, arrayUnion, runTransaction, increment, writeBatch,
-  onSnapshot, serverTimestamp, Timestamp,
 } from 'firebase/firestore'
 
 import CONFIG, { isFirebaseConfigured } from '../config.js'
-import { isPacmanLeaderboardId, PACMAN_LEGACY_BOARD_ID } from '../data/pacmanLeaderboard.js'
+import { isPacmanLeaderboardId, PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
 import { auth, db, googleProvider } from '../firebase.js'
+import { dispatchGlobalNotificationPush, registerPushToken } from './push.js'
+import { emitAck, getSocket, isSocketConfigured } from './socket.js'
+import { filterChatText } from './profanity.js'
 import {
   normalizeUsername, sha256, verifyPasswordHash,
   avatarColorFor,
@@ -34,6 +36,10 @@ const err = (userMessage, cause) => {
   e.userMessage = userMessage
   return e
 }
+
+// A bounded 60 s operation window accommodates Render cold starts (UptimeRobot
+// reduces them, but cannot guarantee a warm process during deploys/outages).
+const RENDER_SOCKET_ACK_TIMEOUT_MS = 60_000
 
 /** Operator check that also honours CONFIG.operators (covers legacy accounts without role set). */
 const isOperatorProfile = (cur) =>
@@ -64,6 +70,12 @@ const lsRead = (key, fallback) => {
   } catch { return fallback }
 }
 const lsWrite = (key, value) => localStorage.setItem(key, JSON.stringify(value))
+// Remove the old unclassified Pac-Man board from Local Demo data on upgrade.
+try {
+  const scores = lsRead(LS.scores, [])
+  const rankedOnly = scores.filter((item) => item?.gameId !== 'pacman')
+  if (rankedOnly.length !== scores.length) lsWrite(LS.scores, rankedOnly)
+} catch { /* storage can be unavailable */ }
 // Clear the retired public-lobby cache from browsers when this version loads.
 try { localStorage.removeItem('ah.local.globalChat') } catch { /* storage can be unavailable */ }
 const lsUsers = () => lsRead(LS.users, {})
@@ -79,13 +91,21 @@ const now = () => Date.now()
 function publicProfile(p) {
   if (!p) return null
   const { appHash, password, ...rest } = p
-  return rest
+  const username = normalizeUsername(rest.username || '')
+  return {
+    ...rest,
+    role: CONFIG.operators.includes(username) ? 'operator' : 'user',
+    banned: rest.banned === true,
+    verified: rest.verified !== false,
+    online: rest.online === true,
+    lastSeen: rest.lastSeen ?? null,
+  }
 }
 
 export async function getProfile(uid_) {
   if (!isFirebaseConfigured) return publicProfile(lsUsers()[uid_] || null)
   const snap = await getDoc(doc(db, 'users', uid_))
-  return snap.exists() ? { uid: snap.id, ...snap.data() } : null
+  return snap.exists() ? publicProfile({ ...snap.data(), uid: snap.id }) : null
 }
 
 export async function getProfileByUsername(username) {
@@ -126,23 +146,29 @@ export async function searchProfiles(rawQuery, max = 8) {
 }
 
 function buildProfile({ uid: uid_, username, email, provider }) {
-  return {
+  const profile = {
     uid: uid_,
     username: normalizeUsername(username),
     email: String(email || '').toLowerCase(),
     bio: '',
     favoriteGame: '',
     avatarColor: avatarColorFor(username),
-    role: CONFIG.operators.includes(normalizeUsername(username)) ? 'operator' : 'user',
-    banned: false,
-    verified: true,
     provider: provider || 'password',
     createdAt: now(),
-    online: true,
-    lastSeen: now(),
     friendIds: [],
     stats: { plays: 0, totalScore: 0 },
   }
+  // Local Demo Mode simulates server-owned fields locally. Firebase documents
+  // intentionally omit role, ban, verification and presence fields: those may
+  // only be derived from trusted policy or written by the authenticated server.
+  if (!isFirebaseConfigured) Object.assign(profile, {
+    role: CONFIG.operators.includes(profile.username) ? 'operator' : 'user',
+    banned: false,
+    verified: true,
+    online: false,
+    lastSeen: profile.createdAt,
+  })
+  return profile
 }
 
 export async function signUpWithEmail({ username, email, password }) {
@@ -262,8 +288,7 @@ export async function signInWithIdentifier(identifier, password) {
       try { await signOut(auth) } catch { /* ignore */ }
       throw err('Your login works but your Arcade Hub profile is missing. Contact the operator.')
     }
-    await updateDoc(doc(db, 'users', profile.uid), { online: true, lastSeen: now() }).catch(() => {})
-    return { ...profile, online: true, lastSeen: now() }
+    return profile
   } catch (e) {
     if (e?.userMessage) throw e
     if (e?.code === 'auth/operation-not-allowed') {
@@ -303,10 +328,7 @@ export async function signInWithGoogle() {
     throw err(e?.message || 'Google sign-in failed. Please try again.', e)
   }
   const existing = await getProfile(cred.user.uid)
-  if (existing) {
-    await updateDoc(doc(db, 'users', cred.user.uid), { online: true, lastSeen: now() }).catch(() => {})
-    return { profile: existing, needsProfile: false }
-  }
+  if (existing) return { profile: existing, needsProfile: false }
   return { profile: null, needsProfile: true }
 }
 
@@ -364,8 +386,11 @@ export async function completeGoogleProfile({ username, password }) {
 export async function signOutUser() {
   const cur = await thisGetCurrent()
   if (cur) {
-    if (isFirebaseConfigured) await updateDoc(doc(db, 'users', cur.uid), { online: false, lastSeen: now() }).catch(() => {})
-    else { const users = lsUsers(); if (users[cur.uid]) { users[cur.uid].online = false; lsWrite(LS.users, users) } }
+    if (isFirebaseConfigured) await setPresence(false)
+    else {
+      const users = lsUsers()
+      if (users[cur.uid]) { users[cur.uid].online = false; users[cur.uid].lastSeen = now(); lsWrite(LS.users, users) }
+    }
   }
   if (isFirebaseConfigured) { await signOut(auth) }
   else { lsWrite(LS.session, null) }
@@ -422,10 +447,26 @@ export async function updateMyProfile(partial) {
 
 export async function setPresence(online) {
   const cur = await thisGetCurrent()
-  if (!cur) return
-  const payload = { online: !!online, lastSeen: now() }
-  if (isFirebaseConfigured) await updateDoc(doc(db, 'users', cur.uid), payload).catch(() => {})
-  else { const users = lsUsers(); if (users[cur.uid]) { users[cur.uid] = { ...users[cur.uid], ...payload }; lsWrite(LS.users, users) } }
+  if (!cur) return false
+  if (isFirebaseConfigured) {
+    if (!isSocketConfigured) return false
+    try {
+      const socket = getSocket(cur)
+      const result = await emitAck(socket, 'presence:set', { online: !!online }, 2500)
+      return result?.ok === true
+    } catch {
+      // A disconnected Render instance is not a profile-write failure. The
+      // authenticated socket will refresh presence after it reconnects.
+      return false
+    }
+  }
+  const users = lsUsers()
+  if (users[cur.uid]) {
+    users[cur.uid] = { ...users[cur.uid], online: !!online, lastSeen: now() }
+    lsWrite(LS.users, users)
+    window.dispatchEvent(new Event('ah:presence'))
+  }
+  return true
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -454,7 +495,8 @@ function validPacmanScoreMetadata(gameId, metadata) {
 }
 
 export async function submitScore(gameId, score, metadata = {}) {
-  if (gameId === PACMAN_LEGACY_BOARD_ID) throw err('The legacy Pac-Man board is archived and read-only.')
+  // The unclassified Pac-Man collection is not a public or writable board.
+  if (gameId === 'pacman') throw err('Choose a Pac-Man mode and difficulty leaderboard.')
   const value = Math.floor(Number(score) || 0)
   if (value < 0 || value > 10_000_000) throw err('That score does not look valid.')
   const scoreMeta = cleanScoreMetadata(metadata)
@@ -467,56 +509,81 @@ export async function submitScore(gameId, score, metadata = {}) {
 
   if (!isFirebaseConfigured) {
     const scores = lsRead(LS.scores, [])
-    const entry = scores.find((s) => s.gameId === gameId && s.uid === cur.uid)
-    const prevBest = entry?.best || 0
-    const isNewBest = value > prevBest
+    const entry = scores.find((item) => item.gameId === gameId && item.uid === cur.uid)
+    const previousBest = entry ? Number(entry.best) || 0 : null
+    const saved = value > 0 && (previousBest === null || value > previousBest)
     const stamp = now()
     if (entry) {
-      entry.best = Math.max(prevBest, value)
-      entry.plays = (entry.plays || 0) + 1
+      entry.plays = (Number(entry.plays) || 0) + 1
       entry.ts = stamp
       entry.username = cur.username
       entry.avatarColor = cur.avatarColor
-      if (isNewBest) Object.assign(entry, scoreMeta, { bestTs: stamp })
-    } else {
+      if (saved) Object.assign(entry, { best: value, ...scoreMeta, bestTs: stamp })
+    } else if (saved) {
       scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta })
     }
     lsWrite(LS.scores, scores)
-    return { best: Math.max(prevBest, value), isNewBest, plays: entry ? entry.plays : 1 }
+
+    const users = lsUsers()
+    if (users[cur.uid]) {
+      const stats = users[cur.uid].stats || {}
+      users[cur.uid] = {
+        ...users[cur.uid],
+        stats: { ...stats, plays: (Number(stats.plays) || 0) + 1, totalScore: (Number(stats.totalScore) || 0) + value },
+      }
+      lsWrite(LS.users, users)
+      window.dispatchEvent(new Event('ah:auth'))
+    }
+    return {
+      best: saved ? value : previousBest,
+      isNewBest: saved,
+      saved,
+      plays: entry ? entry.plays : saved ? 1 : 0,
+      reason: saved ? 'new-best' : value <= 0 ? 'zero-score' : 'not-new-best',
+    }
   }
 
   const ref = doc(db, 'leaderboards', gameId, 'entries', cur.uid)
   const result = await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref)
     const prev = snap.exists() ? snap.data() : null
-    const prevBest = prev?.best || 0
-    const isNewBest = value > prevBest
+    const previousBest = prev ? Number(prev.best) || 0 : null
+    const saved = value > 0 && (previousBest === null || value > previousBest)
     const stamp = now()
     const next = {
       username: cur.username,
       avatarColor: cur.avatarColor || avatarColorFor(cur.username),
-      best: Math.max(prevBest, value),
-      plays: increment(1),
+      plays: prev ? increment(1) : 1,
       ts: stamp,
     }
-    if (!prev || isNewBest) Object.assign(next, scoreMeta, { bestTs: stamp })
-    tx.set(ref, next, { merge: true })
-    return { best: Math.max(prevBest, value), isNewBest }
+    if (saved) Object.assign(next, { best: value, ...scoreMeta, bestTs: stamp })
+    if (prev || saved) tx.set(ref, next, { merge: true })
+    return {
+      best: saved ? value : previousBest,
+      isNewBest: saved,
+      saved,
+      plays: (Number(prev?.plays) || 0) + 1,
+      reason: saved ? 'new-best' : value <= 0 ? 'zero-score' : 'not-new-best',
+    }
   })
+  // Aggregate cloud stats count every ranked run, including attempts that do
+  // not replace a personal best. The leaderboard document itself is updated
+  // only for a real positive best (or play-count metadata on an existing row).
   await updateDoc(doc(db, 'users', cur.uid), {
     'stats.plays': increment(1),
     'stats.totalScore': increment(value),
   }).catch(() => {})
-  return { ...result, plays: undefined }
+  return result
 }
 
 export async function getLeaderboard(gameId, max = 100) {
   const byBestThenFirstRecord = (a, b) =>
     (Number(b.best) || 0) - (Number(a.best) || 0)
     || (Number(a.bestTs || a.ts) || 0) - (Number(b.bestTs || b.ts) || 0)
+  if (gameId === 'pacman') return []
   if (!isFirebaseConfigured) {
     return lsRead(LS.scores, [])
-      .filter((s) => s.gameId === gameId)
+      .filter((s) => s.gameId === gameId && Number(s.best) > 0)
       .sort(byBestThenFirstRecord)
       .slice(0, max)
   }
@@ -524,13 +591,14 @@ export async function getLeaderboard(gameId, max = 100) {
   const snap = await getDocs(query(col, orderBy('best', 'desc'), qLimit(200)))
   return snap.docs
     .map((d) => ({ uid: d.id, ...d.data() }))
+    .filter((entry) => Number(entry.best) > 0)
     .sort(byBestThenFirstRecord)
     .slice(0, max)
 }
 
 /** Read one player's entry from any public leaderboard category. */
 export async function getPlayerGameStat(uid_, gameId) {
-  if (!uid_ || !gameId) return null
+  if (!uid_ || !gameId || gameId === 'pacman') return null
   if (!isFirebaseConfigured) {
     const entry = lsRead(LS.scores, []).find((s) => s.gameId === gameId && s.uid === uid_)
     return entry ? { ...entry } : null
@@ -673,15 +741,27 @@ export async function removeFriend(friendUid) {
 // ════════════════════════════════════════════════════════════════════════════
 const DIRECT_MESSAGE_MAX = 500
 const DIRECT_MESSAGE_WINDOW = 200
+const DIRECT_MESSAGE_RETENTION_MS = 15 * 24 * 60 * 60 * 1000
 const directChatId = (a, b) => [String(a), String(b)].sort().map((part) => `${part.length}_${part}`).join('__')
 const toMillis = (value) => typeof value === 'number' ? value : value?.toMillis?.()
 
+function isDirectMessageFresh(data, at = now()) {
+  const createdAt = toMillis(data?.createdAt)
+  const expiresAt = toMillis(data?.expiresAt)
+  return Number.isFinite(createdAt)
+    && createdAt > at - DIRECT_MESSAGE_RETENTION_MS
+    && (expiresAt === undefined || expiresAt > at)
+}
+
 function normalizeDirectChat(id, data) {
+  const lastMessageAt = toMillis(data.lastMessageAt)
+  const summaryFresh = Number.isFinite(lastMessageAt) && lastMessageAt > now() - DIRECT_MESSAGE_RETENTION_MS
   return {
     id,
     members: Array.isArray(data.members) ? data.members.map(String) : [],
-    lastMessage: String(data.lastMessage || '').slice(0, 180),
-    lastSenderUid: String(data.lastSenderUid || ''),
+    lastMessage: summaryFresh ? String(data.lastMessage || '').slice(0, 180) : '',
+    lastSenderUid: summaryFresh ? String(data.lastSenderUid || '') : '',
+    lastMessageAt: lastMessageAt || 0,
     createdAt: toMillis(data.createdAt) || now(),
     updatedAt: toMillis(data.updatedAt) || toMillis(data.createdAt) || now(),
   }
@@ -689,22 +769,53 @@ function normalizeDirectChat(id, data) {
 
 function normalizeDirectMessage(id, data) {
   const color = String(data.avatarColor || '')
+  const createdAt = toMillis(data.createdAt) || now()
   return {
     id,
     senderUid: String(data.senderUid || ''),
     senderName: String(data.senderName || 'player').slice(0, 20),
     avatarColor: /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#3BD6FF',
     text: String(data.text || '').slice(0, DIRECT_MESSAGE_MAX),
-    createdAt: toMillis(data.createdAt) || now(),
+    createdAt,
+    expiresAt: toMillis(data.expiresAt) || createdAt + DIRECT_MESSAGE_RETENTION_MS,
+    pending: data.pending === true,
+    flagged: data.flagged === true,
   }
+}
+
+function pruneLocalDirectMessages(chatId = null) {
+  const all = lsRead(LS.directMessages, {})
+  if (!all || typeof all !== 'object') return []
+  let changed = false
+  const keys = chatId ? [chatId] : Object.keys(all)
+  for (const key of keys) {
+    if (!Array.isArray(all[key])) continue
+    const fresh = all[key].filter((item) => isDirectMessageFresh(item))
+    if (fresh.length !== all[key].length) {
+      all[key] = fresh
+      changed = true
+    }
+  }
+  if (changed) lsWrite(LS.directMessages, all)
+  return chatId ? (Array.isArray(all[chatId]) ? all[chatId] : []) : []
 }
 
 function localDirectChats() {
   const stored = lsRead(LS.directChats, [])
-  return (Array.isArray(stored) ? stored : [])
+  pruneLocalDirectMessages()
+  let changed = false
+  const chats = (Array.isArray(stored) ? stored : [])
     .filter((chat) => chat && typeof chat === 'object' && Array.isArray(chat.members))
-    .map((chat) => normalizeDirectChat(chat.id, chat))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  for (const chat of chats) {
+    const sentAt = toMillis(chat.lastMessageAt)
+    if (chat.lastMessage && Number.isFinite(sentAt) && sentAt <= now() - DIRECT_MESSAGE_RETENTION_MS) {
+      chat.lastMessage = ''
+      chat.lastSenderUid = ''
+      changed = true
+    }
+  }
+  if (changed) lsWrite(LS.directChats, chats)
+  return chats.map((chat) => normalizeDirectChat(chat.id, chat)).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 async function assertMutualFriends(uidA, uidB) {
@@ -727,46 +838,45 @@ async function assertMutualFriends(uidA, uidB) {
   return { a, b }
 }
 
-/** Find or create the single direct conversation shared by two accepted friends. */
+function socketResponseError(response, fallback) {
+  const message = String(response?.error || fallback)
+  const error = err(message, message)
+  if (response?.code) error.code = response.code
+  if (response?.retryAfterMs) error.retryAfterMs = Number(response.retryAfterMs)
+  return error
+}
+
+function currentSocket(profile) {
+  if (!isSocketConfigured) throw err('The private chat service is not configured on this site. Please contact the operator.')
+  const socket = getSocket(profile)
+  if (!socket) throw err('The private chat service is not configured on this site. Please contact the operator.')
+  return socket
+}
+
+/** Open the single friend conversation through the authenticated Render socket. */
 export async function getOrCreateDirectChat(friendUid) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to message your friends.')
   if (cur.banned) throw err('This account cannot send messages.')
-  const { a, b } = await assertMutualFriends(cur.uid, friendUid)
-  const id = directChatId(cur.uid, friendUid)
-  const members = [String(cur.uid), String(friendUid)].sort()
-
   if (!isFirebaseConfigured) {
+    const { a } = await assertMutualFriends(cur.uid, friendUid)
+    const id = directChatId(cur.uid, friendUid)
     const chats = localDirectChats()
     const found = chats.find((chat) => chat.id === id)
     if (found) return found
     const stamp = now()
-    const created = { id, members, createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
+    const created = { id, members: [String(cur.uid), String(friendUid)].sort(), createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
     lsWrite(LS.directChats, [...chats, created])
     window.dispatchEvent(new Event('ah:direct-chat'))
-    return normalizeDirectChat(id, created)
+    return normalizeDirectChat(id, { ...created, members: [String(a.uid), String(friendUid)].sort() })
   }
 
-  const ref = doc(db, 'directChats', id)
-  const stamp = serverTimestamp()
-  const chat = { members, createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
-  // A member-only ruleset correctly denies GET on a non-existent document. Try
-  // the allowed create directly; if it already exists, the update is denied by
-  // rules and the member can then read the existing thread.
-  try {
-    await setDoc(ref, chat)
-    const createdAt = now()
-    return normalizeDirectChat(id, { ...chat, createdAt, updatedAt: createdAt, lastMessageAt: createdAt })
-  } catch (createError) {
-    try {
-      const existing = await getDoc(ref)
-      if (existing.exists()) return normalizeDirectChat(existing.id, existing.data())
-    } catch { /* preserve the create error if no member-readable thread exists */ }
-    throw createError
-  }
+  const response = await emitAck(currentSocket(cur), 'dm:open', { friendUid: String(friendUid || '') }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+  if (!response?.ok || !response.chat?.id) throw socketResponseError(response, 'This conversation could not be opened. Please retry.')
+  return normalizeDirectChat(response.chat.id, response.chat)
 }
 
-/** Live conversation list for one signed-in player. */
+/** Live member-only conversation list, read and updated by the authenticated socket. */
 export function subscribeDirectChats(uid_, onChats, onError = () => {}) {
   if (!uid_) {
     onChats([])
@@ -775,89 +885,280 @@ export function subscribeDirectChats(uid_, onChats, onError = () => {}) {
   if (!isFirebaseConfigured) {
     const notify = () => onChats(localDirectChats().filter((chat) => chat.members.includes(uid_)))
     notify()
+    const timer = setInterval(notify, 60_000)
     window.addEventListener('ah:direct-chat', notify)
     window.addEventListener('storage', notify)
     return () => {
+      clearInterval(timer)
       window.removeEventListener('ah:direct-chat', notify)
       window.removeEventListener('storage', notify)
     }
   }
-  const chatsQuery = query(collection(db, 'directChats'), where('members', 'array-contains', uid_))
-  return onSnapshot(chatsQuery, (snap) => {
-    const chats = snap.docs.map((item) => normalizeDirectChat(item.id, item.data())).sort((a, b) => b.updatedAt - a.updatedAt)
-    onChats(chats)
-  }, onError)
+
+  let active = true
+  let socket = null
+  let initialized = false
+  let currentChats = []
+  const publish = () => onChats([...currentChats].sort((a, b) => b.updatedAt - a.updatedAt))
+  const mergeChat = (value) => {
+    if (!value?.id || !Array.isArray(value.members) || !value.members.includes(String(uid_))) return
+    const normalized = normalizeDirectChat(value.id, value)
+    const oldIndex = currentChats.findIndex((chat) => chat.id === normalized.id)
+    if (oldIndex >= 0) {
+      if (currentChats[oldIndex].updatedAt > normalized.updatedAt) return
+      currentChats = currentChats.map((chat) => chat.id === normalized.id ? normalized : chat)
+    } else currentChats = [...currentChats, normalized]
+    publish()
+  }
+  const onChatUpdate = (chat) => mergeChat(chat)
+  const loadChats = async () => {
+    if (!active || !socket) return
+    const response = await emitAck(socket, 'dm:list', {}, RENDER_SOCKET_ACK_TIMEOUT_MS)
+    if (!active) return
+    if (!response?.ok) throw socketResponseError(response, 'Your conversations could not be loaded. Please retry.')
+    for (const chat of response.chats || []) mergeChat(chat)
+    publish()
+  }
+  const onConnect = () => {
+    if (initialized) void loadChats().catch((error) => { if (active) onError(error) })
+  }
+  const start = async () => {
+    const profile = await thisGetCurrent()
+    if (!active) return
+    if (!profile || String(profile.uid) !== String(uid_)) throw err('Your sign-in changed. Reload Friends Chat to continue.')
+    socket = currentSocket(profile)
+    socket.on('dm:chat-updated', onChatUpdate)
+    socket.on('connect', onConnect)
+    try { await loadChats() } finally { initialized = true }
+  }
+  void start().catch((error) => { if (active) onError(error) })
+  return () => {
+    active = false
+    if (socket) {
+      socket.off('dm:chat-updated', onChatUpdate)
+      socket.off('connect', onConnect)
+    }
+  }
 }
 
-/** Live newest messages in one member-only friend conversation. */
-export function subscribeDirectMessages(chatId, onMessages, onError = () => {}) {
+/**
+ * Live, newest-first-50 history for a mutual-friend conversation. Firestore
+ * reads are performed only by Render's Admin SDK; the browser receives socket
+ * snapshots and new-message events after membership/friendship checks.
+ */
+export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, onTyping = () => {}) {
   if (!chatId) {
     onMessages([])
     return () => {}
   }
   if (!isFirebaseConfigured) {
     const notify = () => {
-      const all = lsRead(LS.directMessages, {})
-      const messages = Array.isArray(all?.[chatId]) ? all[chatId] : []
-      onMessages(messages.slice(-DIRECT_MESSAGE_WINDOW).map((item) => normalizeDirectMessage(item.id, item)))
+      const messages = pruneLocalDirectMessages(chatId).slice(-DIRECT_MESSAGE_WINDOW)
+      onMessages(messages.filter((item) => isDirectMessageFresh(item)).map((item) => normalizeDirectMessage(item.id, item)))
     }
     notify()
+    const timer = setInterval(notify, 60_000)
     window.addEventListener('ah:direct-chat', notify)
     window.addEventListener('storage', notify)
     return () => {
+      clearInterval(timer)
       window.removeEventListener('ah:direct-chat', notify)
       window.removeEventListener('storage', notify)
     }
   }
-  const messagesQuery = query(collection(db, 'directChats', chatId, 'messages'), orderBy('createdAt', 'desc'), qLimit(DIRECT_MESSAGE_WINDOW))
-  return onSnapshot(messagesQuery, (snap) => {
-    onMessages(snap.docs.map((item) => normalizeDirectMessage(item.id, item.data())).reverse())
-  }, onError)
+
+  let active = true
+  let socket = null
+  let initialized = false
+  let messageMap = new Map()
+  const publish = () => {
+    const at = now()
+    for (const [id, item] of messageMap) {
+      if (!isDirectMessageFresh(item, at)) messageMap.delete(id)
+    }
+    const messages = [...messageMap.values()]
+      .map((item) => normalizeDirectMessage(item.id, item))
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(-50)
+    onMessages(messages)
+  }
+  const acceptMessage = (payload) => {
+    if (!active || String(payload?.chatId || '') !== String(chatId) || !payload?.id) return
+    const message = normalizeDirectMessage(payload.id, payload)
+    if (!isDirectMessageFresh(message)) return
+    messageMap.set(message.id, message)
+    publish()
+  }
+  const onSaved = (payload) => {
+    if (String(payload?.chatId || '') !== String(chatId)) return
+    const message = messageMap.get(String(payload?.id || ''))
+    if (!message) return
+    messageMap.set(message.id, { ...message, pending: false })
+    publish()
+  }
+  const onExpired = (payload) => {
+    if (String(payload?.chatId || '') !== String(chatId)) return
+    if (messageMap.delete(String(payload?.id || ''))) publish()
+  }
+  const onTypingEvent = (payload) => {
+    if (String(payload?.chatId || '') === String(chatId)) onTyping(payload)
+  }
+  const loadMessages = async () => {
+    if (!active || !socket) return
+    const response = await emitAck(socket, 'dm:subscribe', { chatId: String(chatId) }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+    if (!active) return
+    if (!response?.ok) throw socketResponseError(response, 'Messages could not be loaded. Please retry.')
+    messageMap = new Map()
+    for (const item of response.messages || []) {
+      const message = normalizeDirectMessage(item.id, item)
+      if (isDirectMessageFresh(message)) messageMap.set(message.id, message)
+    }
+    publish()
+  }
+  const onConnect = () => {
+    if (initialized) void loadMessages().catch((error) => { if (active) onError(error) })
+  }
+  const onDisconnect = () => {
+    if (active) onError(err('The chat connection dropped. Reconnecting… your messages will refresh automatically.'))
+  }
+  const start = async () => {
+    const profile = await thisGetCurrent()
+    if (!active || !profile) return
+    socket = currentSocket(profile)
+    socket.on('dm:message', acceptMessage)
+    socket.on('dm:message:saved', onSaved)
+    socket.on('dm:message:expired', onExpired)
+    socket.on('dm:typing', onTypingEvent)
+    socket.on('connect', onConnect)
+    socket.on('disconnect', onDisconnect)
+    try { await loadMessages() } finally { initialized = true }
+  }
+  void start().catch((error) => { if (active) onError(error) })
+  return () => {
+    active = false
+    if (socket) {
+      socket.off('dm:message', acceptMessage)
+      socket.off('dm:message:saved', onSaved)
+      socket.off('dm:message:expired', onExpired)
+      socket.off('dm:typing', onTypingEvent)
+      socket.off('connect', onConnect)
+      socket.off('disconnect', onDisconnect)
+      if (socket.connected) socket.emit('dm:unsubscribe', { chatId: String(chatId) })
+    }
+  }
+}
+
+/** Best-effort typing signal, authorized and rate-limited by the Render server. */
+export function setDirectTyping(chatId, typing) {
+  if (!chatId || !isFirebaseConfigured || !isSocketConfigured) return
+  void thisGetCurrent().then((profile) => {
+    if (!profile) return
+    const socket = getSocket(profile)
+    if (socket?.connected) socket.emit('dm:typing', { chatId: String(chatId), typing: !!typing })
+  }).catch(() => {})
+}
+
+/** Subscribe to the authenticated server's live presence for mutual friends. */
+export function subscribePresence(uids, onPresence, onError = () => {}) {
+  const requested = [...new Set((Array.isArray(uids) ? uids : []).map(String).filter(Boolean))].slice(0, 100)
+  if (!isFirebaseConfigured) {
+    const notify = () => {
+      const users = lsUsers()
+      const states = {}
+      for (const id of requested) {
+        const user = users[id]
+        if (user) states[id] = { uid: id, online: !!user.online, lastSeen: user.lastSeen || null }
+      }
+      onPresence(states)
+    }
+    notify()
+    window.addEventListener('ah:presence', notify)
+    window.addEventListener('storage', notify)
+    return () => {
+      window.removeEventListener('ah:presence', notify)
+      window.removeEventListener('storage', notify)
+    }
+  }
+
+  let active = true
+  let socket = null
+  let initialized = false
+  let current = {}
+  const publish = () => { if (active) onPresence({ ...current }) }
+  const onState = (state) => {
+    if (!state?.uid || !requested.includes(String(state.uid))) return
+    current = { ...current, [state.uid]: { uid: state.uid, online: !!state.online, lastSeen: state.lastSeen || null } }
+    publish()
+  }
+  const refresh = async () => {
+    if (!active || !socket) return
+    const response = await emitAck(socket, 'presence:watch', { uids: requested }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+    if (!active) return
+    if (!response?.ok) throw socketResponseError(response, 'Friend presence could not be loaded. Please retry.')
+    current = {}
+    for (const state of response.states || []) current[state.uid] = state
+    publish()
+  }
+  const onConnect = () => {
+    if (initialized) void refresh().catch((error) => { if (active) onError(error) })
+  }
+  const start = async () => {
+    const profile = await thisGetCurrent()
+    if (!active || !profile) return
+    socket = currentSocket(profile)
+    socket.on('presence:state', onState)
+    socket.on('connect', onConnect)
+    try { await refresh() } finally { initialized = true }
+  }
+  void start().catch((error) => { if (active) onError(error) })
+  return () => {
+    active = false
+    if (socket) {
+      socket.off('presence:state', onState)
+      socket.off('connect', onConnect)
+      if (socket.connected) socket.emit('presence:unwatch', { uids: requested })
+    }
+  }
 }
 
 export async function sendDirectMessage(friendUid, rawText) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to message your friends.')
   if (cur.banned) throw err('This account cannot send messages.')
-  const text = String(rawText || '').trim().replace(/\r\n?/g, '\n')
-  if (!text) throw err('Write a message before sending.')
-  if (text.length > DIRECT_MESSAGE_MAX) throw err(`Messages are limited to ${DIRECT_MESSAGE_MAX} characters.`)
-  const chat = await getOrCreateDirectChat(friendUid)
-  const message = {
-    senderUid: cur.uid,
-    senderName: String(cur.username || 'player').slice(0, 20),
-    avatarColor: String(cur.avatarColor || avatarColorFor(cur.username || 'player')).slice(0, 16),
-    text,
-  }
-  const preview = text.slice(0, 180)
+  const filtered = filterChatText(rawText, DIRECT_MESSAGE_MAX)
+  if (!filtered.text) throw err('Write a message before sending.')
 
   if (!isFirebaseConfigured) {
+    const chat = await getOrCreateDirectChat(friendUid)
+    const message = {
+      senderUid: cur.uid,
+      senderName: String(cur.username || 'player').slice(0, 20),
+      avatarColor: String(cur.avatarColor || avatarColorFor(cur.username || 'player')).slice(0, 16),
+      text: filtered.text,
+      flagged: filtered.flagged,
+    }
     const all = lsRead(LS.directMessages, {})
-    const existing = Array.isArray(all?.[chat.id]) ? all[chat.id] : []
+    const existing = pruneLocalDirectMessages(chat.id)
     const stamp = now()
-    const stored = [...existing, { id: uid(), ...message, createdAt: stamp }].slice(-DIRECT_MESSAGE_WINDOW)
+    const expiresAt = stamp + DIRECT_MESSAGE_RETENTION_MS
+    const stored = [...existing, { id: uid(), ...message, createdAt: stamp, expiresAt }].slice(-DIRECT_MESSAGE_WINDOW)
     all[chat.id] = stored
     lsWrite(LS.directMessages, all)
     const chats = localDirectChats().map((item) => item.id === chat.id
-      ? { ...item, updatedAt: stamp, lastMessageAt: stamp, lastMessage: preview, lastSenderUid: cur.uid }
+      ? { ...item, updatedAt: stamp, lastMessageAt: stamp, lastMessage: 'New message', lastSenderUid: cur.uid }
       : item)
     lsWrite(LS.directChats, chats)
     window.dispatchEvent(new Event('ah:direct-chat'))
-    return normalizeDirectMessage(stored.at(-1).id, stored.at(-1))
+    return { ...normalizeDirectMessage(stored.at(-1).id, stored.at(-1)), masked: filtered.flagged, queued: false }
   }
 
-  const chatRef = doc(db, 'directChats', chat.id)
-  const messageRef = doc(collection(db, 'directChats', chat.id, 'messages'))
-  const batch = writeBatch(db)
-  batch.set(messageRef, { ...message, createdAt: serverTimestamp() })
-  batch.update(chatRef, {
-    lastMessage: preview,
-    lastMessageAt: serverTimestamp(),
-    lastSenderUid: cur.uid,
-    updatedAt: serverTimestamp(),
-  })
-  await batch.commit()
-  return { id: messageRef.id, ...message, createdAt: now() }
+  const response = await emitAck(currentSocket(cur), 'dm:send', {
+    friendUid: String(friendUid || ''),
+    text: filtered.text,
+  }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+  if (!response?.ok || !response.message?.id) throw socketResponseError(response, 'Your message could not be sent. Please retry.')
+  const message = normalizeDirectMessage(response.message.id, response.message)
+  return { ...message, masked: filtered.flagged || !!response.message.flagged, queued: response.queued === true }
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -871,13 +1172,16 @@ export async function sendGlobalNotification({ title, body }) {
     createdBy: cur.username, ts: now(), readBy: [],
   }
   if (!isFirebaseConfigured) {
+    const id = uid()
     const all = lsRead(LS.notifications, [])
-    all.push({ id: uid(), ...note })
+    all.push({ id, ...note })
     lsWrite(LS.notifications, all)
     window.dispatchEvent(new Event('ah:notifications'))
-    return
+    return { id, push: { ok: false, reason: 'local-demo' } }
   }
-  await addDoc(collection(db, 'notifications'), note)
+  const ref = await addDoc(collection(db, 'notifications'), note)
+  const push = await dispatchGlobalNotificationPush({ notificationId: ref.id })
+  return { id: ref.id, push }
 }
 
 export async function sendPrivateNotification({ targetUids, title, body, type = 'private' }) {
@@ -1125,7 +1429,7 @@ export async function adminSetBanned(uid_, banned) {
     const users = lsUsers(); if (users[uid_]) { users[uid_].banned = !!banned; users[uid_].online = !banned }
     lsWrite(LS.users, users); return
   }
-  await updateDoc(doc(db, 'users', uid_), { banned: !!banned, ...(banned ? { online: false } : {}) })
+  await updateDoc(doc(db, 'users', uid_), { banned: !!banned })
 }
 
 export async function adminDeleteUser(uid_) {
@@ -1146,26 +1450,27 @@ export async function adminDeleteUser(uid_) {
 
 export async function adminLeaderboardSnapshot() {
   await requireOperator()
+  const boardIds = ['flappy', 'snake', 'dino', ...PACMAN_LEADERBOARDS.map((board) => board.id)]
+  const out = {}
   if (!isFirebaseConfigured) {
     const all = lsRead(LS.scores, [])
-    const byGame = {}
-    for (const s of all) {
-      byGame[s.gameId] = byGame[s.gameId] || { entries: 0, plays: 0, top: 0 }
-      byGame[s.gameId].entries += 1
-      byGame[s.gameId].plays += s.plays || 1
-      byGame[s.gameId].top = Math.max(byGame[s.gameId].top, s.best)
+    for (const boardId of boardIds) {
+      const entries = all.filter((item) => item.gameId === boardId && Number(item.best) > 0)
+      out[boardId] = {
+        entries: entries.length,
+        plays: entries.reduce((sum, item) => sum + (Number(item.plays) || 0), 0),
+        top: entries.reduce((max, item) => Math.max(max, Number(item.best) || 0), 0),
+      }
     }
-    return byGame
+    return out
   }
-  const games = ['flappy', 'snake', 'dino', 'pacman']
-  const out = {}
-  for (const g of games) {
-    const snap = await getDocs(collection(db, 'leaderboards', g, 'entries'))
-    const arr = snap.docs.map((d) => d.data())
-    out[g] = {
-      entries: arr.length,
-      plays: arr.reduce((a, b) => a + (b.plays || 0), 0),
-      top: arr.reduce((a, b) => Math.max(a, b.best || 0), 0),
+  for (const boardId of boardIds) {
+    const snap = await getDocs(collection(db, 'leaderboards', boardId, 'entries'))
+    const entries = snap.docs.map((item) => item.data()).filter((item) => Number(item.best) > 0)
+    out[boardId] = {
+      entries: entries.length,
+      plays: entries.reduce((sum, item) => sum + (Number(item.plays) || 0), 0),
+      top: entries.reduce((max, item) => Math.max(max, Number(item.best) || 0), 0),
     }
   }
   return out
@@ -1173,6 +1478,7 @@ export async function adminLeaderboardSnapshot() {
 
 export async function adminDeleteLeaderboardEntry(gameId, uid_) {
   await requireOperator()
+  if (gameId === 'pacman') throw err('That Pac-Man board is no longer available.')
   if (!isFirebaseConfigured) {
     lsWrite(LS.scores, lsRead(LS.scores, []).filter((s) => !(s.gameId === gameId && s.uid === uid_)))
     return
@@ -1182,6 +1488,7 @@ export async function adminDeleteLeaderboardEntry(gameId, uid_) {
 
 export async function adminClearLeaderboard(gameId) {
   await requireOperator()
+  if (gameId === 'pacman') throw err('That Pac-Man board is no longer available.')
   if (!isFirebaseConfigured) {
     lsWrite(LS.scores, lsRead(LS.scores, []).filter((s) => s.gameId !== gameId))
     return
@@ -1203,7 +1510,7 @@ export async function adminStats() {
   await requireOperator()
   if (!isFirebaseConfigured) {
     const users = Object.values(lsUsers())
-    const scores = lsRead(LS.scores, [])
+    const scores = lsRead(LS.scores, []).filter((item) => item?.gameId !== 'pacman' && Number(item.best) > 0)
     return {
       users: users.length,
       online: users.filter((u) => u.online).length,
@@ -1228,7 +1535,7 @@ export async function adminStats() {
 
 export { isFirebaseConfigured }
 
-/** Persist an FCM push token against the current user (Firestore arrayUnion). */
+/** Register this browser's FCM token on the authenticated, server-only push store. */
 export async function saveFcmToken(token) {
   const clean = String(token || '').trim()
   if (!clean) return false
@@ -1236,10 +1543,10 @@ export async function saveFcmToken(token) {
   if (!cur) return false
   if (!isFirebaseConfigured) return true // demo mode: nowhere to push to
   try {
-    await setDoc(doc(db, 'users', cur.uid), { fcmTokens: arrayUnion(clean) }, { merge: true })
-    return true
-  } catch (err) {
-    console.error('[db] saveFcmToken failed:', err)
+    const result = await registerPushToken(clean)
+    return result?.ok === true
+  } catch (error) {
+    console.error('[db] push token registration failed:', error?.code || error?.message)
     return false
   }
 }

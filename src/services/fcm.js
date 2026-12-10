@@ -1,7 +1,7 @@
 // Arcade Hub — web push notifications (FCM)
-// FCM is OPTIONAL: without a VAPID key + apps-script-style infra, game invites
-// still arrive as in-app/private notifications. This module lights up true
-// push (buzzes the phone even when Arcade Hub is closed) once the operator
+// FCM is optional: in-app notifications remain available without a VAPID key.
+// This module enables push for friend messages, operator broadcasts and game
+// invites (including when Arcade Hub is closed) once the operator
 // generates a Web Push certificate key pair (Firebase console → Cloud
 // Messaging → Web Push certificates) and sets VITE_FIREBASE_VAPID_KEY.
 import CONFIG, { isFirebaseConfigured } from '../config.js'
@@ -17,10 +17,43 @@ export function pushSupported() {
   )
 }
 
+/** Show a single native notification for data-only pushes received in a foreground tab. */
+export async function listenForForegroundPush() {
+  if (!isFirebaseConfigured || typeof window === 'undefined' || !('serviceWorker' in navigator)) return () => {}
+  const supported = await import('firebase/messaging').then((m) => m.isSupported()).catch(() => false)
+  if (!supported) return () => {}
+  const [{ getMessaging, onMessage }, { app }] = await Promise.all([
+    import('firebase/messaging'),
+    import('../firebase.js'),
+  ])
+  if (!app) return () => {}
+  return onMessage(getMessaging(app), (payload) => {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
+    const data = payload.data || {}
+    const type = data.type || ''
+    const title = data.title || (type === 'direct-message' ? 'New friend message' : 'Arcade Hub')
+    const body = data.body || (type === 'direct-message' ? 'Open Arcade Hub to read it.' : 'You have a new Arcade Hub update.')
+    const url = data.url || './index.html#/notifications'
+    const tag = data.tag || (type === 'direct-message'
+      ? `friend-message-${data.fromUid || 'friend'}`
+      : type === 'admin-global'
+        ? `global-${data.notificationId || 'arcade-hub'}`
+        : `invite-${data.code || 'arcade-hub'}`)
+    void navigator.serviceWorker.ready.then((registration) => registration.showNotification(title, {
+      body,
+      icon: new URL(data.icon || './icon-192.png', window.location.href).href,
+      badge: new URL(data.badge || './favicon-96.png', window.location.href).href,
+      tag,
+      renotify: false,
+      data: { url: new URL(url, window.location.href).href },
+    })).catch((error) => console.warn('[fcm] foreground notification could not be shown:', error?.message))
+  })
+}
+
 /** Ask permission, register the SW, mint a token, save it against the user. */
 export async function enablePushNotifications() {
   if (!pushSupported()) {
-    return { ok: false, reason: 'Push is not set up yet — the operator must add a VAPID key (see README step 6). Invites still arrive in-app.' }
+    return { ok: false, reason: 'Push is not set up yet — the operator must add a VAPID key (see README). In-app notifications still work.' }
   }
   try {
     const permission = await Notification.requestPermission()
@@ -42,7 +75,8 @@ export async function enablePushNotifications() {
       serviceWorkerRegistration: registration,
     })
     if (!token) return { ok: false, reason: 'No push token was issued. Check the VAPID key and try again.' }
-    await saveFcmToken(token)
+    const saved = await saveFcmToken(token)
+    if (!saved) return { ok: false, reason: 'This device could not be registered with the push server. Check your sign-in and server setup, then try again.' }
     return { ok: true }
   } catch (err) {
     console.error('[fcm]', err)

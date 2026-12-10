@@ -53,21 +53,62 @@ export function closeSocket() {
   boundUser = null
 }
 
-/** Promise wrapper around socket.emit with ack. */
+/** Promise wrapper around socket.emit with an ack and a bounded connect wait. */
 export function emitAck(sock, event, payload, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
-    if (!sock || !sock.connected) {
-      // Give a brief moment for the initial connection to establish
-      if (!sock) return reject(new Error('Multiplayer server is not reachable. Try again in a moment.'))
-      const onConnect = () => { sock.off('connect', onConnect); emitAck(sock, event, payload, timeoutMs).then(resolve, reject) }
-      sock.once('connect', onConnect)
+    if (!sock) {
+      const error = new Error('The multiplayer server is not configured for this site.')
+      error.userMessage = error.message
+      reject(error)
       return
     }
-    const timer = setTimeout(() => reject(new Error('The server took too long to respond.')), timeoutMs)
-    sock.emit(event, payload, (response) => {
-      clearTimeout(timer)
-      resolve(response)
-    })
+    let settled = false
+    let timer = null
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      sock.off('connect', onConnect)
+      sock.off('connect_error', onConnectError)
+      sock.off('disconnect', onDisconnect)
+    }
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      fn(value)
+    }
+    const onConnectError = (error) => {
+      const message = String(error?.message || '')
+      if (/auth-required|auth-failed|invalid token|unauthorized/i.test(message)) {
+        const failure = new Error('Your sign-in could not be verified by the chat server. Sign out and back in, then retry.')
+        failure.userMessage = failure.message
+        finish(reject, failure)
+      }
+    }
+    const onDisconnect = () => {
+      if (sock.connected) return
+      const error = new Error('The connection closed before the server replied. Check your network and retry.')
+      error.userMessage = error.message
+      finish(reject, error)
+    }
+    const onConnect = () => {
+      if (!sock.connected || settled) return
+      sock.off('connect', onConnect)
+      sock.off('connect_error', onConnectError)
+      sock.once('disconnect', onDisconnect)
+      sock.emit(event, payload, (response) => finish(resolve, response))
+    }
+
+    timer = setTimeout(() => {
+      const error = new Error(sock.connected
+        ? 'The server took too long to respond. Please retry.'
+        : 'The chat server is taking too long to wake or connect. Please retry in a moment.')
+      error.userMessage = error.message
+      finish(reject, error)
+    }, Math.max(500, Number(timeoutMs) || 8000))
+
+    sock.on('connect_error', onConnectError)
+    if (sock.connected) onConnect()
+    else sock.once('connect', onConnect)
   })
 }
 

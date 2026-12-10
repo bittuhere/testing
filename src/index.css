@@ -1303,15 +1303,11 @@ html { -webkit-text-size-adjust: 100%; }
 .lb-filter-chip { min-height:36px; padding:7px 13px; border:1px solid var(--border-strong); border-radius:999px; background:var(--panel-2); color:var(--muted); font-size:.78rem; font-weight:850; transition:transform .14s ease,border-color .14s ease,color .14s ease,background .14s ease; }
 .lb-filter-chip:hover { border-color:#FFE03B; color:var(--text); transform:translateY(-1px); }
 .lb-filter-chip.selected { border-color:#FFE03B; color:#15130B; background:linear-gradient(135deg,#FFE03B,#FFB400); box-shadow:0 0 18px rgba(255,224,59,.15); }
-.lb-filter-chip.lb-filter-legacy { border-style:dashed; }
-.lb-filter-chip.lb-filter-legacy.selected { border-color:#A9AFC2; color:#12141B; background:#C9D1E4; }
-.lb-pacman-rules,.lb-legacy-note { display:flex; align-items:center; gap:7px; width:100%; margin:0; color:var(--muted); font-size:.75rem; line-height:1.5; }
+.lb-pacman-rules { display:flex; align-items:center; gap:7px; width:100%; margin:0; color:var(--muted); font-size:.75rem; line-height:1.5; }
 .lb-pacman-rules svg { flex:0 0 auto; color:#FFE03B; }
-.lb-legacy-note svg { flex:0 0 auto; color:#A9AFC2; }
 .lb-board-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:4px 0 18px; }
 .lb-board-heading h2 { margin:3px 0 0; font-family:var(--font-display); font-size:clamp(1.1rem,3vw,1.45rem); }
 .pacman-run-badge { display:inline-flex; align-items:center; justify-content:center; gap:5px; max-width:100%; padding:5px 9px; border:1px solid rgba(255,224,59,.3); border-radius:999px; background:linear-gradient(125deg,rgba(255,224,59,.13),rgba(255,180,0,.06)); color:#FFE78B; font:800 .64rem var(--font-mono); letter-spacing:.15px; line-height:1.2; white-space:nowrap; }
-.pacman-run-badge.legacy { border-color:rgba(169,175,194,.32); background:rgba(169,175,194,.1); color:#C2C8D6; }
 .gameover-run-badge { margin:0 auto 7px; font-size:.7rem; }
 .pacman-sidebar-badge { margin:0 0 12px; justify-content:flex-start; border-radius:9px; white-space:normal; }
 .header-run-badge { margin-left:3px; }
@@ -1324,6 +1320,9 @@ html { -webkit-text-size-adjust: 100%; }
 /* Advanced public player card */
 .player-profile-backdrop { z-index:1600; padding:clamp(10px,3vw,24px); }
 .player-profile-modal { position:relative; width:min(800px,100%); max-width:800px; max-height:min(92dvh,900px); padding:clamp(18px,3vw,28px); overflow:auto; border:1px solid rgba(255,224,59,.25); background:radial-gradient(600px 220px at 5% 0%,rgba(255,224,59,.1),transparent 66%),var(--panel); }
+.public-profile-page-wrap { max-width:1100px; }
+.player-profile-page { max-width:900px; margin:0 auto; padding:clamp(18px,3vw,28px); border-color:rgba(255,224,59,.25); background:radial-gradient(600px 220px at 5% 0%,rgba(255,224,59,.08),transparent 66%),var(--panel); }
+.player-profile-page .player-profile-hero { padding-right:0; }
 .player-profile-close { position:absolute; z-index:2; top:13px; right:13px; width:38px; height:38px; display:grid; place-items:center; border:1px solid var(--border-strong); border-radius:11px; background:var(--panel-2); color:var(--muted); }
 .player-profile-close:hover { color:var(--text); border-color:var(--accent); }
 .player-profile-hero { display:flex; align-items:center; gap:18px; padding:4px 42px 19px 0; border-bottom:1px solid var(--border); }
@@ -1369,8 +1368,6 @@ html { -webkit-text-size-adjust: 100%; }
 .player-pacman-score > span b { color:#FFE78B; }
 .player-pacman-score > strong { color:var(--accent); font:800 .86rem var(--font-mono); }
 .player-pacman-score > small { color:var(--faint); font-size:.58rem; }
-.player-legacy-score { display:flex; justify-content:space-between; gap:12px; margin-top:8px; padding:9px 11px; border:1px dashed rgba(169,175,194,.35); border-radius:9px; color:#C2C8D6; font-size:.68rem; }
-.player-legacy-score strong { font-family:var(--font-mono); }
 .player-profile-loading { min-height:180px; display:flex; align-items:center; justify-content:center; gap:10px; color:var(--muted); }
 .player-profile-error { margin:10px 0; color:#FFD36B; font-size:.75rem; }
 .profile-pacman-best-label { display:block; margin-top:3px; color:#FFD95B; font-size:.61rem; font-weight:800; }
@@ -1382,12 +1379,14 @@ html { -webkit-text-size-adjust: 100%; }
   .player-pacman-scores { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .player-game-scores { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .player-profile-hero { align-items:flex-start; gap:12px; }
+  .player-profile-page .player-profile-hero { padding-right:0; }
   .player-profile-avatar-wrap .avatar { width:64px !important; height:64px !important; }
   .player-profile-details > div { min-width:calc(50% - 5px); }
 }
 @media(max-width:420px){
   .player-profile-modal { padding:16px 13px; }
   .player-profile-hero { gap:10px; padding-right:34px; }
+  .player-profile-page .player-profile-hero { padding-right:0; }
   .player-profile-identity .eyebrow { font-size:.59rem; }
   .player-profile-stats > div { padding:10px 8px; }
   .player-profile-stats strong { font-size:.95rem; }
@@ -1397,10 +1396,15 @@ html { -webkit-text-size-adjust: 100%; }
 
 
 /* ── Private one-to-one messages between accepted friends ── */
-.chat-entry { color: var(--cyan); }
-.chat-entry:hover, .chat-entry.active { color: var(--accent); border-color: var(--accent); }
-.friend-chat-btn { color: var(--cyan); }
+.friend-chat-btn { display: none; color: var(--cyan); }
 .friend-chat-btn:hover { color: var(--accent); border-color: var(--cyan); }
+@media (max-width: 620px) {
+  .friend-chat-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; }
+}
+.friend-profile-avatar { flex: 0 0 auto; display: block; border-radius: 50%; text-decoration: none; }
+.friend-profile-avatar:focus-visible, .friend-profile-name:focus-visible, .direct-thread-profile-link:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+.friend-profile-name { color: inherit; text-decoration: none; transition: color .12s; }
+.friend-profile-name:hover { color: var(--cyan); text-decoration: underline; }
 .direct-messages-page { padding-bottom: 30px; }
 .direct-messages-heading { align-items: center; }
 .messages-local-notice { margin: -4px 0 14px; padding: 10px 13px; border: 1px solid #5A4300; border-radius: 10px; background: #241B00; color: #FFD34D; font-size: .78rem; }
@@ -1436,7 +1440,9 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-back-btn { display: none; flex: 0 0 auto; width: 34px; height: 34px; place-items: center; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--muted); }
 .direct-back-btn:hover { color: var(--cyan); border-color: var(--cyan); }
 .direct-thread-identity { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
-.direct-thread-identity strong { overflow: hidden; color: var(--text); font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
+.direct-thread-identity strong, .direct-thread-profile-link { overflow: hidden; color: var(--text); font-size: .88rem; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.direct-thread-profile-link { display: block; text-decoration: none; transition: color .12s; }
+.direct-thread-profile-link:hover { color: var(--cyan); text-decoration: underline; }
 .direct-thread-identity span { color: var(--muted); font-size: .69rem; }
 .direct-thread-friends { color: var(--cyan); font-size: .72rem; font-weight: 800; text-decoration: none; }
 .direct-thread-notice { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid rgba(44,44,64,.7); background: rgba(9,15,26,.58); color: #b9c8dc; font-size: .69rem; }
@@ -1452,6 +1458,7 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-message.own .direct-message-body { align-items: flex-end; }
 .direct-message-meta { display: flex; align-items: baseline; gap: 8px; padding: 0 3px; color: var(--faint); font-size: .66rem; }
 .direct-message-meta strong { color: var(--cyan); font-size: .68rem; }
+.direct-message-pending { color: #FFE08A; font: 700 .58rem var(--font-mono); }
 .direct-message.own .direct-message-meta strong { color: var(--accent); }
 .direct-message-meta time { font: 600 .59rem var(--font-mono); white-space: nowrap; }
 .direct-message-bubble { max-width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 13px 13px 13px 4px; background: var(--panel-2); color: var(--text); font-size: .84rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import { getSocket, emitAck, isSocketConfigured, normalizeRoomState } from '../services/socket.js'
+import { filterChatText } from '../services/profanity.js'
 import { listFriends, sendGameInvite } from '../services/db.js'
 import { sfx } from '../services/sfx.js'
 import { Users, Bot, Copy, Check, UserRound, Wifi, WifiOff, Send, RefreshCcw, DoorOpen, Crown, Loader2 } from 'lucide-react'
@@ -62,6 +63,7 @@ export default function TicTacToeOnline() {
   const [inviting, setInviting] = useState(false)
   const [roomChat, setRoomChat] = useState([])
   const [chatDraft, setChatDraft] = useState('')
+  const [roomChatSending, setRoomChatSending] = useState(false)
   const [joinCode, setJoinCode] = useState('')
   const socketRef = useRef(null)
   const chatEndRef = useRef(null)
@@ -197,12 +199,19 @@ export default function TicTacToeOnline() {
     } catch (e) { toast(e?.userMessage || 'Could not send the invite.', 'error') } finally { setInviting(false) }
   }, [inviteTarget, inviting, room?.code, friends, toast])
 
-  const sendRoomChat = useCallback(() => {
-    const text = chatDraft.trim()
-    if (!text) return
-    socketRef.current?.emit('room:chat', { code: room?.code, text })
-    setChatDraft('')
-  }, [chatDraft, room?.code])
+  const sendRoomChat = useCallback(async () => {
+    const filtered = filterChatText(chatDraft, 300)
+    if (!filtered.text || !room?.code || roomChatSending) return
+    setRoomChatSending(true)
+    try {
+      const response = await emitAck(socketRef.current, 'room:chat', { code: room.code, text: filtered.text }, 8000)
+      if (!response?.ok) throw new Error(response?.error || 'The room message was not accepted.')
+      setChatDraft('')
+      if (filtered.flagged) toast('Profanity was masked before your room message was sent.', 'info')
+    } catch (error) {
+      toast(error?.userMessage || error?.message || 'The room message could not be sent. Retry when connected.', 'error')
+    } finally { setRoomChatSending(false) }
+  }, [chatDraft, room?.code, roomChatSending, toast])
 
   // Belt-and-braces: never trust room.players' shape in render (server sends a seat map; we normalise,
   // but if that ever changes again the UI degrades to an empty list instead of crashing the whole app).
@@ -375,7 +384,7 @@ export default function TicTacToeOnline() {
             </div>
             <div className="room-chat-input">
               <input className="field-input" placeholder="Say something in the room…" value={chatDraft} onChange={(e) => setChatDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendRoomChat()} maxLength={300} aria-label="Room chat message" />
-              <button className="icon-btn" onClick={sendRoomChat} disabled={!chatDraft.trim()} aria-label="Send"><Send size={17} /></button>
+              <button className="icon-btn" onClick={sendRoomChat} disabled={roomChatSending || !chatDraft.trim()} aria-label="Send"><Send size={17} /></button>
             </div>
           </div>
         </>

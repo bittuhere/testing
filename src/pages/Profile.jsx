@@ -6,8 +6,8 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { LEADERBOARD_GAMES, GAMES } from '../data/games.js'
-import { getLeaderboard, getMyGameStat, listFriends, updateMyProfile } from '../services/db.js'
-import { PACMAN_LEADERBOARDS, PACMAN_LEGACY_BOARD_ID } from '../data/pacmanLeaderboard.js'
+import { getLeaderboard, getMyGameStat, listFriends } from '../services/db.js'
+import { PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
 import {
   Pencil, Check, X as XIcon, Trophy, CalendarDays, ShieldCheck, Zap, Medal, Lock,
 } from 'lucide-react'
@@ -16,7 +16,7 @@ import { ACHIEVEMENTS, TIERS, TIER_MAP } from '../data/achievements.js'
 const AVATAR_COLORS = ['#FFB400', '#FF4D8D', '#3BD6FF', '#00E0A4', '#B388FF', '#FF8A3D', '#7CF35A', '#FF6B6B', '#F5F5FA']
 
 export default function Profile() {
-  const { profile, logout, refreshBadges } = useAuth()
+  const { profile, logout, refreshBadges, updateMyProfile } = useAuth()
   const { toast, confirm } = useUI()
   const [editing, setEditing] = useState(false)
   const [bio, setBio] = useState('')
@@ -41,7 +41,6 @@ export default function Profile() {
     const boardSpecs = [
       ...LEADERBOARD_GAMES.filter((game) => game.id !== 'pacman').map((game) => ({ id: game.id, gameId: game.id })),
       ...PACMAN_LEADERBOARDS.map((board) => ({ id: board.id, gameId: 'pacman', mode: board.mode, difficulty: board.difficulty, label: board.label })),
-      { id: PACMAN_LEGACY_BOARD_ID, gameId: 'pacman', label: 'Legacy / unclassified', legacy: true },
     ]
     const run = async () => {
       try {
@@ -73,9 +72,8 @@ export default function Profile() {
             plays: pacmanPlays,
             mode: pacmanBest.mode,
             difficulty: pacmanBest.difficulty,
-            categoryLabel: pacmanBest.label || 'Legacy / unclassified',
+            categoryLabel: pacmanBest.label,
             boardId: pacmanBest.id,
-            legacy: !!pacmanBest.legacy,
           }
           totalScore += Number(pacmanBest.best) || 0
         }
@@ -113,7 +111,7 @@ export default function Profile() {
     } finally {
       setSaving(false)
     }
-  }, [bio, favoriteGame, avatarColor, toast, refreshBadges])
+  }, [bio, favoriteGame, avatarColor, toast, refreshBadges, updateMyProfile])
 
   const achievements = useMemo(() => {
     const ctx = { bests, stats, topRanks }

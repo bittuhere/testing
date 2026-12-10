@@ -29,7 +29,8 @@ export default function Notifications() {
   const { profile, unreadNotif, refreshBadges } = useAuth()
   const { toast, confirm } = useUI()
   const [pushBusy, setPushBusy] = useState(false)
-  const [pushDone, setPushDone] = useState(() => localStorage.getItem('ah.push.enabled') === '1')
+  const pushStorageKey = profile?.uid ? `ah.push.enabled.v2.${profile.uid}` : null
+  const [pushDone, setPushDone] = useState(false)
   const [tab, setTab] = useState('all') // all | global | private
   const [data, setData] = useState({ global: [], private: [] })
   const [loading, setLoading] = useState(true)
@@ -39,14 +40,18 @@ export default function Notifications() {
   const [roomsAlive, setRoomsAlive] = useState({})
   const navigate = useNavigate()
 
+  useEffect(() => {
+    setPushDone(!!pushStorageKey && localStorage.getItem(pushStorageKey) === '1')
+  }, [pushStorageKey])
+
   const enablePush = async () => {
     setPushBusy(true)
     const result = await enablePushNotifications()
     setPushBusy(false)
     if (result.ok) {
-      localStorage.setItem('ah.push.enabled', '1')
+      if (pushStorageKey) localStorage.setItem(pushStorageKey, '1')
       setPushDone(true)
-      toast('Push notifications enabled — game invites will buzz you.', 'success')
+      toast('Push enabled — friend messages, operator broadcasts and game invites can reach this device.', 'success')
       sfx.coin()
     } else {
       toast(result.reason || 'Push could not be enabled.', 'error')
@@ -210,7 +215,7 @@ export default function Notifications() {
         </div>
         <div className="notif-head-actions">
           {pushSupported() && (
-            <button className="btn btn-ghost btn-sm" onClick={enablePush} disabled={pushBusy || pushDone} title={pushDone ? 'Push notifications are on for this device' : 'Get buzzed instantly when a friend invites you to a game'}>
+            <button className="btn btn-ghost btn-sm" onClick={enablePush} disabled={pushBusy || pushDone} title={pushDone ? 'Push notifications are on for this device' : 'Get push alerts for friend messages, operator broadcasts and game invites'}>
               {pushBusy ? <Loader2 size={15} className="spin" /> : pushDone ? <BellRing size={15} /> : <Bell size={15} />}
               {pushDone ? 'Push on' : 'Enable push'}
             </button>
@@ -234,7 +239,7 @@ export default function Notifications() {
         <div className="drive-empty">
           <BellOff size={46} strokeWidth={1.4} />
           <h3>All quiet on the arcade front</h3>
-          <p>Global broadcasts and private invites will land here. Invite a friend to a multiplayer game to test it out!</p>
+          <p>Operator broadcasts and private game invites land here. If push is enabled, friend messages and broadcasts can also reach your device.</p>
           <Link to="/friends" className="btn btn-secondary" style={{ marginTop: 14 }}>Go to Friends</Link>
         </div>
       ) : (

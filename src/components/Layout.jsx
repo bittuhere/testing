@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { useArc } from '../context/ArcContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import { sfx } from '../services/sfx.js'
+import { listenForForegroundPush } from '../services/fcm.js'
 import Avatar from './Avatar.jsx'
 import LoadingScreen from './LoadingScreen.jsx'
 import AdUnit from './AdUnit.jsx'
@@ -62,6 +63,17 @@ export default function Layout({ children }) {
   const navigate = useNavigate()
 
   useEffect(() => { setMenuOpen(false); setDropOpen(false); window.scrollTo(0, 0) }, [location.pathname])
+
+  useEffect(() => {
+    if (!profile?.uid) return undefined
+    let cancelled = false
+    let unsubscribe = () => {}
+    listenForForegroundPush().then((stop) => {
+      if (cancelled) stop()
+      else unsubscribe = stop
+    }).catch((error) => console.warn('[fcm] foreground listener unavailable:', error?.message))
+    return () => { cancelled = true; unsubscribe() }
+  }, [profile?.uid])
 
   // Close avatar dropdown on outside click
   useEffect(() => {
@@ -136,11 +148,6 @@ export default function Layout({ children }) {
               <NavLink to="/arc" className="coin-chip" aria-label={`ArcCoins: ${coins} — open your wallet`} title="ArcCoins — tap to open your wallet">
                 <Coins size={16} aria-hidden="true" />
                 <span>{coins}</span>
-              </NavLink>
-            )}
-            {profile && (
-              <NavLink to="/messages" className="icon-btn chat-entry" aria-label="Open friend messages" title="Friend messages">
-                <MessageCircle size={20} aria-hidden="true" />
               </NavLink>
             )}
             {profile && (

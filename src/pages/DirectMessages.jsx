@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, MessageCircle, Search, Send, Users } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages } from '../services/db.js'
+import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping } from '../services/db.js'
 import { useUI } from '../context/UIContext.jsx'
 import Avatar from '../components/Avatar.jsx'
 import SEO from '../components/SEO.jsx'
@@ -33,6 +33,7 @@ export default function DirectMessages() {
   const [friendsLoading, setFriendsLoading] = useState(true)
   const [friendError, setFriendError] = useState('')
   const [chats, setChats] = useState([])
+  const [chatsOwnerUid, setChatsOwnerUid] = useState(null)
   const [chatListError, setChatListError] = useState('')
   const [selectedChat, setSelectedChat] = useState(null)
   const [messages, setMessages] = useState([])
@@ -40,15 +41,21 @@ export default function DirectMessages() {
   const [chatError, setChatError] = useState('')
   const [draft, setDraft] = useState('')
   const [sendBusy, setSendBusy] = useState(false)
+  const [peerTyping, setPeerTyping] = useState(false)
+  const [presenceByUid, setPresenceByUid] = useState({})
   const [retryKey, setRetryKey] = useState(0)
   const feedRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
+  const typingTimerRef = useRef(null)
+  const typingActiveRef = useRef(false)
+  const typingChatRef = useRef(null)
 
   useEffect(() => {
     let alive = true
     setFriendsLoading(true)
     setFriendError('')
+    setFriends([])
     listFriends().then((items) => {
       if (alive) setFriends(items)
     }).catch(() => {
@@ -60,21 +67,64 @@ export default function DirectMessages() {
   }, [profile?.uid, retryKey])
 
   useEffect(() => {
+    if (!friends.length) { setPresenceByUid({}); return undefined }
+    const unsubscribe = subscribePresence(friends.map((friend) => friend.uid), (states) => {
+      setPresenceByUid((current) => ({ ...current, ...states }))
+    }, (error) => {
+      console.warn('[messages] live friend presence unavailable:', error?.message)
+    })
+    return unsubscribe
+  }, [friends, profile?.uid])
+
+  useEffect(() => {
     setChatListError('')
-    const unsubscribe = subscribeDirectChats(profile?.uid, (items) => {
+    setChatsOwnerUid(null)
+    setChats([])
+    const uid = profile?.uid || null
+    const unsubscribe = subscribeDirectChats(uid, (items) => {
       setChats(items)
+      setChatsOwnerUid(uid)
       setChatListError('')
     }, (error) => {
       console.error('[messages] direct-chat list subscription failed:', error)
-      const code = error?.code || 'unknown error'
-      setChatListError(code === 'permission-denied'
-        ? 'Firestore denied the conversations query. The published rules must allow members to list directChats where their UID is in the members array.'
-        : `Your private conversations could not load (${code}). Check your connection and Firebase setup.`)
+      setChatListError(error?.userMessage || error?.message || 'Your private conversations could not load. Check your connection and retry.')
+      setChatsOwnerUid(uid)
     })
     return unsubscribe
   }, [profile?.uid, retryKey])
 
+  const stopTyping = useCallback((chatId = typingChatRef.current) => {
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
+    typingTimerRef.current = null
+    if (typingActiveRef.current && chatId) setDirectTyping(chatId, false)
+    typingActiveRef.current = false
+    typingChatRef.current = null
+  }, [])
+
+  const handleDraftChange = useCallback((value) => {
+    setDraft(value)
+    setChatError('')
+    const chatId = selectedChat?.id
+    if (!chatId || !value.trim()) { stopTyping(chatId); return }
+    if (!typingActiveRef.current || typingChatRef.current !== chatId) {
+      stopTyping(typingChatRef.current)
+      typingActiveRef.current = true
+      typingChatRef.current = chatId
+      setDirectTyping(chatId, true)
+    }
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
+    typingTimerRef.current = setTimeout(() => stopTyping(chatId), 1600)
+  }, [selectedChat?.id, stopTyping])
+
+  useEffect(() => {
+    setPeerTyping(false)
+    return () => stopTyping()
+  }, [selectedChat?.id, stopTyping])
+
   const selectedFriend = friends.find((friend) => friend.uid === friendUid) || null
+  const selectedFriendOnline = selectedFriend
+    ? (presenceByUid[selectedFriend.uid]?.online ?? !!selectedFriend.online)
+    : false
   const chatByFriend = useMemo(() => {
     const map = new Map()
     for (const chat of chats) {
@@ -87,8 +137,10 @@ export default function DirectMessages() {
   const sortedFriends = useMemo(() => [...friends].sort((a, b) => {
     const aTime = chatByFriend.get(a.uid)?.updatedAt || 0
     const bTime = chatByFriend.get(b.uid)?.updatedAt || 0
-    return bTime - aTime || Number(!!b.online) - Number(!!a.online) || a.username.localeCompare(b.username)
-  }), [friends, chatByFriend])
+    const aOnline = presenceByUid[a.uid]?.online ?? !!a.online
+    const bOnline = presenceByUid[b.uid]?.online ?? !!b.online
+    return bTime - aTime || Number(bOnline) - Number(aOnline) || a.username.localeCompare(b.username)
+  }), [friends, chatByFriend, presenceByUid])
 
   useEffect(() => {
     const requestId = ++openingRequestRef.current
@@ -96,25 +148,34 @@ export default function DirectMessages() {
     setMessages([])
     setChatError('')
     setDraft('')
-    if (!friendUid || friendsLoading) return undefined
+    if (!friendUid || friendsLoading || chatsOwnerUid !== profile?.uid) return undefined
     if (!selectedFriend) {
       setChatError('Direct messages are only available with accepted friends. Add this player from the Friends page first.')
       return undefined
     }
+
+    // The inbox query is already the authoritative member-only lookup. Reuse a
+    // known thread instead of attempting a create that rules correctly reject
+    // for existing documents (which can stall a just-switched auth session).
+    const knownChat = chatByFriend.get(friendUid)
+    if (knownChat) {
+      setMessagesLoading(true)
+      setSelectedChat(knownChat)
+      return () => { openingRequestRef.current += 1 }
+    }
+
     setMessagesLoading(true)
     getOrCreateDirectChat(friendUid).then((chat) => {
       if (requestId === openingRequestRef.current) setSelectedChat(chat)
     }).catch((error) => {
       console.error('[messages] could not open direct conversation:', error)
-      const message = error?.userMessage || (error?.code === 'permission-denied'
-        ? 'Firestore denied this conversation. Confirm the latest messaging app code and rules are deployed, and that both users have each other in friendIds.'
-        : `This conversation could not be opened (${error?.code || 'unknown error'}). Check your connection and try again.`)
+      const message = error?.userMessage || error?.message || 'This conversation could not be opened. Check your connection and try again.'
       if (requestId === openingRequestRef.current) setChatError(message)
     }).finally(() => {
       if (requestId === openingRequestRef.current) setMessagesLoading(false)
     })
     return () => { openingRequestRef.current += 1 }
-  }, [friendUid, friendsLoading, selectedFriend])
+  }, [friendUid, friendsLoading, selectedFriend, chatsOwnerUid, profile?.uid, retryKey])
 
   useEffect(() => {
     if (!selectedChat?.id) return undefined
@@ -126,13 +187,12 @@ export default function DirectMessages() {
     }, (error) => {
       console.error('[messages] direct-message subscription failed:', error)
       setMessagesLoading(false)
-      const code = error?.code || 'unknown error'
-      setChatError(code === 'permission-denied'
-        ? 'Firestore denied access to this message thread. Confirm that you are listed in the conversation members and are still mutual friends.'
-        : `Messages could not load (${code}). Check your connection and Firebase setup.`)
+      setChatError(error?.userMessage || error?.message || 'Messages could not load. Check your connection and retry.')
+    }, (state) => {
+      if (state?.uid === selectedFriend?.uid) setPeerTyping(state.typing === true)
     })
     return unsubscribe
-  }, [selectedChat?.id, retryKey])
+  }, [selectedChat?.id, retryKey, selectedFriend?.uid])
 
   useEffect(() => {
     const feed = feedRef.current
@@ -145,9 +205,11 @@ export default function DirectMessages() {
     if (!friendUid || !text || sendBusy || profile?.banned || text.length > MAX_MESSAGE_LENGTH) return
     setSendBusy(true)
     setChatError('')
+    stopTyping(selectedChat?.id)
     try {
-      await sendDirectMessage(friendUid, text)
+      const result = await sendDirectMessage(friendUid, text)
       setDraft('')
+      if (result?.masked) toast('Profanity was masked before your message was sent.', 'info')
       inputRef.current?.focus()
     } catch (error) {
       setChatError(error?.userMessage || 'Your message could not be sent. Please try again.')
@@ -155,7 +217,7 @@ export default function DirectMessages() {
     } finally {
       setSendBusy(false)
     }
-  }, [draft, friendUid, profile?.banned, sendBusy, toast])
+  }, [draft, friendUid, profile?.banned, sendBusy, toast, selectedChat?.id, stopTyping])
 
   const canSend = !!selectedFriend && !!selectedChat && !!draft.trim() && draft.length <= MAX_MESSAGE_LENGTH && !sendBusy && !profile?.banned
   const remaining = MAX_MESSAGE_LENGTH - draft.length
@@ -194,11 +256,12 @@ export default function DirectMessages() {
           {!friendsLoading && sortedFriends.map((friend) => {
             const chat = chatByFriend.get(friend.uid)
             const isLastMine = chat?.lastSenderUid === profile?.uid
+            const friendOnline = presenceByUid[friend.uid]?.online ?? !!friend.online
             return (
               <Link key={friend.uid} to={`/messages/${encodeURIComponent(friend.uid)}`} className={`direct-contact${friend.uid === friendUid ? ' active' : ''}`} aria-current={friend.uid === friendUid ? 'page' : undefined}>
                 <span className="direct-contact-avatar-wrap">
                   <Avatar name={friend.username} color={friend.avatarColor} size={44} />
-                  <span className={`presence-dot${friend.online ? ' online' : ''}`} />
+                  <span className={`presence-dot${friendOnline ? ' online' : ''}`} />
                 </span>
                 <span className="direct-contact-copy">
                   <span className="direct-contact-top"><strong>@{friend.username}</strong><time>{chat?.updatedAt ? formatListTime(chat.updatedAt) : ''}</time></span>
@@ -224,8 +287,10 @@ export default function DirectMessages() {
                 <Link to="/messages" className="direct-back-btn" aria-label="Back to conversations"><ArrowLeft size={19} /></Link>
                 {selectedFriend && <Avatar name={selectedFriend.username} color={selectedFriend.avatarColor} size={42} />}
                 <div className="direct-thread-identity">
-                  <strong>{selectedFriend ? `@${selectedFriend.username}` : 'Friend conversation'}</strong>
-                  <span>{selectedFriend?.online ? 'Online now' : selectedFriend ? 'Private chat · friends only' : 'Checking friend status…'}</span>
+                  {selectedFriend
+                    ? <Link className="direct-thread-profile-link" to={`/player/${encodeURIComponent(selectedFriend.uid)}`} aria-label={`View @${selectedFriend.username}'s profile`}>@{selectedFriend.username}</Link>
+                    : <strong>Friend conversation</strong>}
+                  <span>{peerTyping ? `@${selectedFriend?.username} is typing…` : selectedFriendOnline ? 'Online now' : selectedFriend ? 'Private chat · friends only' : 'Checking friend status…'}</span>
                 </div>
                 {selectedFriend && <Link to="/friends" className="direct-thread-friends">Friends</Link>}
               </header>
@@ -252,7 +317,7 @@ export default function DirectMessages() {
                         <article key={message.id} className={`direct-message${own ? ' own' : ''}`}>
                           {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} />}
                           <div className="direct-message-body">
-                            <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
+                            <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong>{own && message.pending && <small className="direct-message-pending">Saving…</small>}<time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
                             <p className="direct-message-bubble">{message.text}</p>
                           </div>
                         </article>
@@ -271,7 +336,8 @@ export default function DirectMessages() {
                       rows={1}
                       placeholder={`Message @${selectedFriend.username}…`}
                       disabled={!!profile?.banned}
-                      onChange={(event) => { setDraft(event.target.value); setChatError('') }}
+                      onChange={(event) => handleDraftChange(event.target.value)}
+                      onBlur={() => stopTyping(selectedChat?.id)}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.shiftKey) {
                           event.preventDefault()

@@ -1,7 +1,21 @@
 # Arcade Hub — Multiplayer Server (Render)
 
-Node.js + Socket.IO backend for **Tic-Tac-Toe Online** and **Rock Paper Scissors Online**.
-Handles private match rooms, turns, rounds, in-room chat with an abuse filter, and game invites. Friend-to-friend direct messages use the authenticated Firestore data layer; there is no public community-chat lobby.
+Node.js + Socket.IO backend for **Tic-Tac-Toe Online**, **Rock Paper Scissors Online**, and
+friend-only direct messages. Render verifies Firebase ID tokens before serving DM list/history,
+message writes, typing and mutual-friend presence; Firestore Admin is the only DM data path. Match
+rooms have their own throttled, filtered chat. There is no public community-chat lobby.
+
+DM writes use a bounded write-behind queue and a small LRU hot cache to fit Render's 512 MiB free
+instance: defaults cap the pending queue at 400 messages / 4 MiB and the hot cache at 40 threads /
+2,000 messages / 4 MiB. Firestore batches contain at most 50 message documents and stay under a
+conservative 900 KiB estimated payload. The queue flushes after 25 messages or 2.5 seconds, retries
+with bounded backoff, rejects new sends at the cap, and attempts a 20-second flush on SIGTERM/SIGINT.
+Clients show “Saving…” until Firestore confirms a queued message; forced termination or an extended
+Firestore outage can still lose queued RAM-only messages. See the operations notes below.
+
+Message content expires after 15 days: server history/cache paths filter it, Firestore TTL removes
+persisted docs asynchronously, and the Admin sweep deletes expired/pre-upgrade messages and clears
+old previews hourly after startup warmup. No public community-chat data is stored.
 
 ## Deploy on Render (5 minutes)
 
@@ -18,17 +32,18 @@ Handles private match rooms, turns, rounds, in-room chat with an abuse filter, a
    | Instance Type | Free |
 4. Environment variables (Render → Environment):
    - `ALLOWED_ORIGINS` = `https://bittuhere.github.io` (your GitHub Pages origin — comma-separate more if needed, or `*` while testing)
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` = your Firebase service-account JSON **on one line** (Project Settings → Service accounts → Generate new private key). Optional but enables verified logins + FCM push invites.
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` = your Firebase service-account JSON **on one line** (Project Settings → Service accounts → Generate new private key). Required for verified Socket.IO identity, direct chat/presence, FCM pushes, password verification and Firestore retention cleanup. Without it, Firebase-mode DMs and presence are disabled; the server only trusts client identity for local game-room testing.
 5. Deploy. Note the public URL, e.g. `https://arcade-hub-server.onrender.com`.
 6. Put that URL into the frontend as `VITE_SOCKET_URL` (`.env` or `src/config.js → socketUrl`) and rebuild.
 
-> **Free tier note:** Render free instances spin down after ~15 min idle and take ~30–50 s to wake. The first player to connect wakes it; the game screen shows "Contacting server…". Upgrade to a paid instance or a ping cron (cron-job.org → GET or HEAD /ping every 10 min) for zero cold starts.
+> **Free tier operations:** Render free instances can spin down, restart or be unavailable during deploys. UptimeRobot already monitors `/ping`; a monitor does not make an in-memory queue durable or eliminate deploy/downtime windows. DM calls wait up to 60 seconds for the server to wake, then show a retryable error; the socket reconnects and refreshes inbox/history when service returns. Keep the bounded cache and queue limits in place, monitor `/health` (`memory` and `directMessages`), and use a paid/persistent design if zero-loss delivery is required. A graceful SIGTERM flush is best-effort; forced kills can drop queued RAM-only messages.
 
 ## Local run
 
 ```bash
 cd server
 npm install
+npm run test:dm-queue # isolated queue caps, batch chunking and shutdown-flush regression test
 PORT=3001 npm start
 # then set VITE_SOCKET_URL=http://localhost:3001 in the frontend .env
 ```
@@ -47,11 +62,41 @@ See the comment block at the top of `index.js`. Summary:
 | s→c | `room:event` | `chat` · `player-joined` · `player-left` · `notice` · `rematch` · `error` |
 | s→c | `invite` | `{ from, game, code }` |
 
+Friend DM Socket.IO contract (every read/write request is authenticated and acknowledged):
+
+| Direction | Event | Payload/result |
+|---|---|---|
+| c→s | `dm:list` | `→ ack { ok, chats }`, member-only inbox |
+| c→s | `dm:open` | `{ friendUid } → ack { ok, chat }`; checks reciprocal friendship and ban state |
+| c→s | `dm:subscribe` / `dm:unsubscribe` | `{ chatId } → ack { ok, messages }`; newest 50 messages, 15-day filter |
+| c→s | `dm:send` | `{ friendUid, text } → ack { ok, queued, message }`; sanitized, filtered and rate-limited |
+| c→s | `dm:typing` | `{ chatId, typing }`; best-effort and rate-limited |
+| c→s | `presence:set` / `presence:watch` / `presence:unwatch` | own online state and mutual-friend presence only |
+| s→c | `dm:chat-updated` / `dm:message` | chat summary / optimistic message from bounded queue |
+| s→c | `dm:message:saved` / `dm:message:expired` / `dm:typing` / `presence:state` | save confirmation, expiry, typing and friend-presence updates |
+
+## Push + retention endpoints
+
+| Method | Route | Authenticated payload | Purpose |
+|---|---|---|---|
+| POST | `/push/register` | Firebase ID token; `{ token }` | Stores one private token at `pushTokens/{sha256(token)}`; re-registering moves that browser to the current account. |
+| POST | `/push/direct-message` | Firebase ID token; `{ chatId, messageId }` | Verifies the stored message, sender, mutual friendship and recipient before sending a privacy-safe push (no message text). |
+| POST | `/push/global-notification` | Operator Firebase ID token; `{ notificationId }` | Loads a persisted operator broadcast and sends it to opted-in devices. |
+
+Push tokens and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled.
+
+Direct-message records carry a server-rule-validated `expiresAt` no more than 15 days out. Client reads and Firestore rules exclude expired contents; the server sweeps expired and pre-upgrade records hourly and clears old thread previews. Also enable Firestore TTL for the `messages` collection group’s `expiresAt` field so expired records are removed even when this server is sleeping:
+
+```bash
+gcloud firestore fields ttls update expiresAt --collection-group=messages --enable-ttl --project=PROJECT_ID
+```
+
 ## Abuse filter
 
-The server re-filters every chat message (the client filter is cosmetic). Masked words are
-replaced with `*` runs and the message is flagged in the payload so clients can show a subtle
-"message masked" hint. Messages are not persisted server-side — chat lives in the socket room only.
+Client and server both sanitize invisible control/format characters and run `glin-profanity`; the
+server is authoritative. Masked words become `*` and carry a `flagged` bit. Room chat is ephemeral
+and lives only in its game room. Direct messages are stored in Firestore after the bounded write
+queue flushes; message text is never included in push notifications.
 
 ## Notes
 

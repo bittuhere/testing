@@ -28,6 +28,12 @@ export function AuthProvider({ children }) {
     try { setSettings(await api.getSiteSettings()) } catch { /* keep defaults */ }
   }, [])
 
+  const updateMyProfile = useCallback(async (partial) => {
+    const updated = await api.updateMyProfile(partial)
+    if (updated) setProfile((current) => current?.uid === updated.uid ? { ...current, ...updated } : current)
+    return updated
+  }, [])
+
   useEffect(() => {
     const unsub = api.subscribeAuth((p) => {
       setProfile(p)
@@ -48,13 +54,13 @@ export function AuthProvider({ children }) {
   // Presence heartbeat + "last seen" — skip when tab is hidden
   useEffect(() => {
     if (!profile) { clearInterval(heartbeatRef.current); return }
-    setPresence(true)
+    void setPresence(true).catch(() => {})
     clearInterval(heartbeatRef.current)
     heartbeatRef.current = setInterval(() => {
-      if (document.visibilityState === 'visible') setPresence(true)
+      if (document.visibilityState === 'visible') void setPresence(true).catch(() => {})
     }, 60 * 1000)
-    const onUnload = () => { try { navigator.sendBeacon?.('/', '') } catch { /* noop */ }; setPresence(false) }
-    const onVisibility = () => setPresence(document.visibilityState === 'visible')
+    const onUnload = () => { void setPresence(false).catch(() => {}) }
+    const onVisibility = () => { void setPresence(document.visibilityState === 'visible').catch(() => {}) }
     window.addEventListener('beforeunload', onUnload)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
@@ -101,7 +107,7 @@ export function AuthProvider({ children }) {
     signInWithIdentifier: api.signInWithIdentifier,
     signInWithGoogle: api.signInWithGoogle,
     completeGoogleProfile: api.completeGoogleProfile,
-    updateMyProfile: api.updateMyProfile,
+    updateMyProfile,
     usernameAvailable: api.usernameAvailable,
     getProfileByUsername: api.getProfileByUsername,
   }

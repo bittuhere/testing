@@ -7,12 +7,15 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test:dm-queue": "node tests/dm-queue-smoke.cjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "firebase-admin": "^12.6.0",
+    "glin-profanity": "^4.0.1",
+    "rate-limiter-flexible": "^11.7.1",
     "socket.io": "^4.8.1"
   }
 }

@@ -12,8 +12,6 @@ export const PACMAN_DIFFICULTIES = [
   { id: 'hardcore', label: 'Hardcore' },
 ]
 
-export const PACMAN_LEGACY_BOARD_ID = 'pacman'
-
 export const PACMAN_LEADERBOARDS = PACMAN_MODES.flatMap((mode) =>
   PACMAN_DIFFICULTIES.map((difficulty) => ({
     id: `pacman-${mode.id}-${difficulty.id}`,
