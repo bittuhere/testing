@@ -142,8 +142,7 @@ export default function Profile() {
       {/* ── Identity card ── */}
       <div className="panel profile-hero">
         <div className="profile-avatar-wrap">
-          <Avatar name={profile.username} color={editing ? avatarColor : profile.avatarColor} size={108} />
-          {profile.role && profile.role !== 'member' && <span className="profile-operator-badge" title={`Arcade Hub ${profile.role}`}><ShieldCheck size={16} /> {profile.role[0].toUpperCase() + profile.role.slice(1)}</span>}
+          <Avatar name={profile.username} color={editing ? avatarColor : profile.avatarColor} size={108} role={profile.role} />
         </div>
         <div className="profile-meta">
           <h1 className="profile-username">@{profile.username}</h1>

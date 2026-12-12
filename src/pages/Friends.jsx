@@ -1,9 +1,11 @@
 // Arcade Hub — friends: search, request, accept/decline, presence, quick actions
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
-  listFriends, listFriendRequests, sendFriendRequest, respondFriendRequest, removeFriend, subscribePresence,
+  listFriends, listFriendRequests, sendFriendRequest, respondFriendRequest, removeFriend, subscribePresence, sendGameInvite,
 } from '../services/db.js'
+import { GAMES } from '../data/games.js'
+import { emitAck, getSocket, isSocketConfigured } from '../services/socket.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
@@ -12,13 +14,21 @@ import { normalizeUsername, validateUsername } from '../utils/validation.js'
 import { sfx } from '../services/sfx.js'
 import {
   UserPlus, UserCheck, UserX, Users, Search, Loader2, Swords, Trash2,
-  Gamepad2, Inbox, CheckCheck, MessageCircle,
+  Gamepad2, Inbox, CheckCheck, MessageCircle, Send, X,
 } from 'lucide-react'
+
+const MULTIPLAYER_GAMES = GAMES.filter((game) => game.category === 'multiplayer')
 
 export default function Friends() {
   const { profile, refreshBadges } = useAuth()
   const { toast, confirm } = useUI()
+  const navigate = useNavigate()
   const [friends, setFriends] = useState([])
+  const [challengeFriend, setChallengeFriend] = useState(null)
+  const [challengeGameId, setChallengeGameId] = useState(MULTIPLAYER_GAMES[0]?.id || 'tictactoe')
+  const [challengeBusy, setChallengeBusy] = useState(false)
+  const [challengeError, setChallengeError] = useState('')
+  const challengeBusyRef = useRef(false)
   const [presenceByUid, setPresenceByUid] = useState({})
   const [incoming, setIncoming] = useState([])
   const [outgoing, setOutgoing] = useState([])
@@ -26,6 +36,25 @@ export default function Friends() {
   const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
   const loadRequestRef = useRef(0)
+
+  useEffect(() => {
+    if (!challengeFriend) return undefined
+    const previousFocus = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !challengeBusyRef.current) {
+        setChallengeFriend(null)
+        setChallengeError('')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+      previousFocus?.focus?.()
+    }
+  }, [challengeFriend])
 
   const loadAll = useCallback(async () => {
     const requestId = ++loadRequestRef.current
@@ -57,6 +86,50 @@ export default function Friends() {
       setPresenceByUid((current) => ({ ...current, ...states }))
     }, (error) => console.warn('[friends] live presence unavailable:', error?.message))
   }, [friends, profile?.uid])
+
+  const sendChallenge = useCallback(async () => {
+    if (!challengeFriend || challengeBusy) return
+    const game = MULTIPLAYER_GAMES.find((item) => item.id === challengeGameId)
+    if (!game) { setChallengeError('Choose one of the supported multiplayer games.'); return }
+    if (!profile) { setChallengeError('Sign in again before sending a game request.'); return }
+    if (!isSocketConfigured) {
+      setChallengeError('The multiplayer server is not configured right now. You can still open the game and play local modes.')
+      return
+    }
+
+    challengeBusyRef.current = true
+    setChallengeBusy(true)
+    setChallengeError('')
+    try {
+      const socket = getSocket(profile)
+      const result = await emitAck(socket, 'room:create', { game: game.id }, 12_000)
+      if (!result?.ok || !result?.code) throw new Error(result?.error || 'Could not create a private game room.')
+      const roomCode = String(result.code).toUpperCase()
+
+      try {
+        await sendGameInvite({ targetUid: challengeFriend.uid, gameId: game.id, gameName: game.name, roomCode })
+      } catch (error) {
+        // Keep the live invitation useful even if the notification write is briefly unavailable.
+        socket.emit('invite', { toUsername: challengeFriend.username, game: game.id, code: roomCode })
+        toast(`Room ${roomCode} is ready, but the saved invite could not be recorded. Share the room code with @${challengeFriend.username}.`, 'error')
+        setChallengeFriend(null)
+        navigate(`/game/${game.id}?room=${encodeURIComponent(roomCode)}`)
+        return
+      }
+
+      socket.emit('invite', { toUsername: challengeFriend.username, game: game.id, code: roomCode })
+      toast(`Game request sent to @${challengeFriend.username}. Room ${roomCode} is ready.`, 'success')
+      setChallengeFriend(null)
+      navigate(`/game/${game.id}?room=${encodeURIComponent(roomCode)}`)
+    } catch (error) {
+      const message = error?.userMessage || error?.message || 'Could not send that game request. Please retry.'
+      setChallengeError(message)
+      toast(message, 'error')
+    } finally {
+      challengeBusyRef.current = false
+      setChallengeBusy(false)
+    }
+  }, [challengeFriend, challengeGameId, challengeBusy, profile, toast, navigate])
 
   const addFriend = useCallback(async (e) => {
     e?.preventDefault()
@@ -167,7 +240,7 @@ export default function Friends() {
             ))}
             {outgoing.map((req) => (
               <div key={req.id} className="friend-row outgoing">
-                <Avatar name={req.toName || '?'} color="#3BD6FF" size={42} />
+                <Avatar name={req.toName || '?'} color="#3BD6FF" size={42} role={req.toRole} />
                 <div className="friend-row-info">
                   <b>Waiting for a reply…</b>
                   <small>Request sent — hang tight</small>
@@ -185,7 +258,7 @@ export default function Friends() {
           {!loading && friends.length === 0 && (
             <div className="friends-empty" style={{ padding: '34px 10px' }}>
               <Gamepad2 size={36} strokeWidth={1.4} />
-              <p><strong>Your crew is empty.</strong><br />Add friends by username — challenge them to Tic-Tac-Toe and climb the board together.</p>
+              <p><strong>Your crew is empty.</strong><br />Add friends by username, then invite them to Tic-Tac-Toe or Rock Paper Scissors Online.</p>
             </div>
           )}
           {friends.map((f) => {
@@ -193,20 +266,49 @@ export default function Friends() {
             return (
             <div key={f.uid} className="friend-row">
               <Link to={`/player/${encodeURIComponent(f.uid)}`} className="friend-profile-avatar" aria-label={`View @${f.username}'s profile`} title={`View @${f.username}'s profile`}>
-                <Avatar name={f.username} color={f.avatarColor} size={46} />
+                <Avatar name={f.username} color={f.avatarColor} size={46} role={f.role} />
               </Link>
               <div className="friend-row-info">
                 <b><span className={`presence-dot ${friendOnline ? 'online' : ''}`} /><Link className="friend-profile-name" to={`/player/${encodeURIComponent(f.uid)}`}>@{f.username}</Link></b>
                 <small>{friendOnline ? 'Online now' : 'Offline'}{f.favoriteGame ? ` · Loves ${f.favoriteGame}` : ''}</small>
               </div>
               <Link to={`/messages/${encodeURIComponent(f.uid)}`} className="tiny-btn friend-chat-btn" title={`Message @${f.username}`} aria-label={`Message @${f.username}`}><MessageCircle size={15} /></Link>
-              <Link to="/game/tictactoe" className="tiny-btn" title="Challenge to Tic-Tac-Toe"><Swords size={15} /></Link>
+              <button type="button" className="tiny-btn friend-challenge-btn" onClick={() => { setChallengeFriend(f); setChallengeError('') }} title={`Choose a game to challenge @${f.username}`} aria-label={`Challenge @${f.username}`}><Swords size={15} /><span>Challenge</span></button>
               <button className="tiny-btn danger" onClick={() => remove(f)} disabled={!!pendingId} title="Remove friend">{pendingId === f.uid ? '…' : <Trash2 size={15} />}</button>
             </div>
             )
           })}
         </div>
       </div>
+
+      {challengeFriend && (
+        <div className="modal-backdrop friend-challenge-backdrop" onClick={() => { if (!challengeBusy) { setChallengeFriend(null); setChallengeError('') } }}>
+          <section className="modal-card dialog-card friend-challenge-modal" role="dialog" aria-modal="true" aria-labelledby="friend-challenge-title" onClick={(event) => event.stopPropagation()}>
+            <div className="dialog-head">
+              <span className="dialog-badge"><Swords size={22} /></span>
+              <div>
+                <h2 className="dialog-title" id="friend-challenge-title">Challenge @{challengeFriend.username}</h2>
+                <p className="dialog-message">Choose a multiplayer game. We&apos;ll create a private room, send the invitation, and open your room.</p>
+              </div>
+              <button type="button" className="icon-btn small friend-challenge-close" onClick={() => { setChallengeFriend(null); setChallengeError('') }} disabled={challengeBusy} aria-label="Close challenge dialog"><X size={16} /></button>
+            </div>
+            <div className="dialog-body">
+              <label className="field-label" htmlFor="friend-challenge-game">Game</label>
+              <select id="friend-challenge-game" className="field-input" value={challengeGameId} onChange={(event) => { setChallengeGameId(event.target.value); setChallengeError('') }}>
+                {MULTIPLAYER_GAMES.map((game) => <option key={game.id} value={game.id}>{game.name}</option>)}
+              </select>
+              {!isSocketConfigured && <p className="field-hint" role="status">The multiplayer server is unavailable, so a private invite can&apos;t be sent right now.</p>}
+              {challengeError && <p className="field-error-text" role="alert">{challengeError}</p>}
+            </div>
+            <div className="dialog-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setChallengeFriend(null); setChallengeError('') }} disabled={challengeBusy}>Cancel</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={sendChallenge} disabled={challengeBusy || !isSocketConfigured}>
+                {challengeBusy ? <><Loader2 size={15} className="spin" /> Creating room…</> : <><Send size={15} /> Create room &amp; invite</>}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

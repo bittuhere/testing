@@ -23,6 +23,78 @@ export default function PacMan({
 }) {
   const frameRef = useRef(null)
   const [frameReady, setFrameReady] = useState(false)
+  const [cacheReady, setCacheReady] = useState(false)
+  const [cacheProgress, setCacheProgress] = useState({ done: 0, total: 0 })
+  const [frameLoaded, setFrameLoaded] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const gameBasePath = `${import.meta.env.BASE_URL}games/pacman/`
+  const src = new URL('index.html', new URL(gameBasePath, window.location.href)).href
+
+  useEffect(() => { 
+    const gameBase = new URL(gameBasePath, window.location.href)
+    let active = true
+    const localDev = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname)
+    const finish = () => { if (active) setCacheReady(true) }
+    if (!('serviceWorker' in navigator) || localDev) { finish(); return undefined }
+
+    let timer = null
+    const safetyTimer = setTimeout(finish, 10_000)
+    const onWorkerMessage = (event) => {
+      if (!active || event.data?.type !== 'pacman-cache-progress') return
+      const done = Math.max(0, Number(event.data.done) || 0)
+      const total = Math.max(0, Number(event.data.total) || 0)
+      setCacheProgress((current) => ({ done: Math.max(current.done, done), total: Math.max(current.total, total) }))
+    }
+    navigator.serviceWorker.addEventListener('message', onWorkerMessage)
+
+    ;(async () => {
+      try {
+        const workerUrl = new URL('sw.js?v=hub-v2', gameBase)
+        const registration = await navigator.serviceWorker.register(workerUrl.href, { scope: gameBase.pathname })
+        const worker = registration.installing || registration.waiting || registration.active
+        if (!worker || worker.state === 'activated') { finish(); return }
+        await new Promise((resolve) => {
+          const onStateChange = () => {
+            if (worker.state === 'activated' || worker.state === 'redundant') {
+              worker.removeEventListener('statechange', onStateChange)
+              resolve()
+            }
+          }
+          worker.addEventListener('statechange', onStateChange)
+          onStateChange()
+          timer = setTimeout(() => {
+            worker.removeEventListener('statechange', onStateChange)
+            resolve()
+          }, 9_000)
+        })
+      } catch (error) {
+        console.info('[pacman] offline cache unavailable; continuing with network loading:', error?.message)
+      } finally {
+        finish()
+      }
+    })()
+
+    return () => {
+      active = false
+      clearTimeout(safetyTimer)
+      if (timer) clearTimeout(timer)
+      navigator.serviceWorker.removeEventListener('message', onWorkerMessage)
+    }
+  }, [gameBasePath])
+
+  useEffect(() => {
+    if (!cacheReady || frameReady) return undefined
+    const timer = setTimeout(() => setLoadError(true), 35_000)
+    return () => clearTimeout(timer)
+  }, [cacheReady, frameReady, loadAttempt])
+
+  const retryLoad = useCallback(() => {
+    setFrameReady(false)
+    setFrameLoaded(false)
+    setLoadError(false)
+    setLoadAttempt((attempt) => attempt + 1)
+  }, [])
 
   const send = useCallback((action, extra = {}) => {
     if (!frameReady) return
@@ -39,7 +111,11 @@ export default function PacMan({
     const onMessage = (event) => {
       if (event.origin !== window.location.origin || event.source !== frameRef.current?.contentWindow) return
       const data = event.data
-      if (data?.type === 'ah-pacman-ready') setFrameReady(true)
+      if (data?.type === 'ah-pacman-ready') {
+        setFrameReady(true)
+        setFrameLoaded(true)
+        setLoadError(false)
+      }
       if (data?.type === 'ah-pacman-score') onScore?.(hubScore(data.score))
       if (data?.type === 'ah-pacman-start') {
         onScore?.(hubScore(data.score))
@@ -118,16 +194,52 @@ export default function PacMan({
     }
   }, [phase, send])
 
+  const cachePercent = cacheProgress.total
+    ? Math.min(58, Math.round((cacheProgress.done / cacheProgress.total) * 58))
+    : 0
+  const loadPercent = frameReady ? 100 : frameLoaded ? 90 : cacheReady ? Math.max(66, cachePercent) : Math.max(4, cachePercent)
+  const loadMessage = loadError
+    ? 'The Pac-Man cabinet did not finish starting. Check your connection, then retry.'
+    : !cacheReady
+      ? cacheProgress.total
+        ? `Saving offline game files · ${cacheProgress.done} of ${cacheProgress.total}`
+        : 'Preparing the offline game cache…'
+      : !frameLoaded
+        ? 'Opening the maze and loading its game assets…'
+        : 'Starting the Arcade Hub game bridge…'
+
   return (
     <div className="pacman-embed-wrap">
-      <iframe
-        ref={frameRef}
-        className="pacman-embed-frame"
-        title="Pac-Man Arcade — Arcade Hub edition"
-        src={`${import.meta.env.BASE_URL}games/pacman/index.html`}
-        onLoad={requestReady}
-        allow="autoplay"
-      />
+      {cacheReady && (
+        <iframe
+          key={loadAttempt}
+          ref={frameRef}
+          className="pacman-embed-frame"
+          title="Pac-Man Arcade — Arcade Hub edition"
+          src={src}
+          onLoad={() => { setFrameLoaded(true); requestReady() }}
+          onError={() => setLoadError(true)}
+          allow="autoplay"
+        />
+      )}
+      {!frameReady && (
+        <div className={`pacman-loading-screen${loadError ? ' is-error' : ''}`} role={loadError ? 'alert' : 'status'} aria-live="polite">
+          <svg className="pacman-loading-mark" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M24 4a20 20 0 1 0 18.7 27.1L25 24l17.7-7.1A20 20 0 0 0 24 4Z" />
+            <circle cx="27" cy="13" r="2.2" />
+          </svg>
+          <span className="pacman-loading-kicker">Arcade Hub · Pac-Man</span>
+          <h3>{loadError ? 'CABINET OFFLINE' : 'LOADING THE MAZE'}</h3>
+          <p>{loadMessage}</p>
+          <div className="pacman-loading-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadPercent} aria-label="Pac-Man loading progress">
+            <span style={{ width: `${loadPercent}%` }} />
+          </div>
+          <div className="pacman-loading-meta"><span>{!cacheReady ? 'OFFLINE CACHE' : !frameLoaded ? 'GAME ASSETS' : 'GAME READY CHECK'}</span><b>{loadPercent}%</b></div>
+          {loadError
+            ? <button type="button" className="btn btn-secondary pacman-load-retry" onClick={retryLoad}>Retry loading</button>
+            : <small>First visit saves the maze and game files for faster, offline-ready launches next time.</small>}
+        </div>
+      )}
     </div>
   )
 }

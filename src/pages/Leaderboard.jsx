@@ -149,7 +149,7 @@ export default function Leaderboard() {
   const openPlayer = useCallback(async (entry, rank) => {
     if (!entry?.uid) return
     const requestId = ++profileRequestRef.current
-    setViewing({ uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor })
+    setViewing({ uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor, role: entry.uid === profile?.uid ? profile?.role : entry.role })
     setSelectedRank(rank)
     setProfileLoading(true)
     setProfileScores([])
@@ -169,7 +169,7 @@ export default function Leaderboard() {
         profile ? listFriendRequests().catch(() => ({ incoming: [], outgoing: [] })) : Promise.resolve(null),
       ])
       if (requestId !== profileRequestRef.current) return
-      const player = person || { uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor }
+      const player = person || { uid: entry.uid, username: entry.username, avatarColor: entry.avatarColor, role: entry.uid === profile?.uid ? profile?.role : entry.role }
       setViewing(player)
       setProfileScores(stats)
       setProfileError(stats.some((item) => item.failed))
@@ -313,7 +313,7 @@ export default function Leaderboard() {
                 <button type="button" key={entry.uid} className={`podium-slot profile-clickable ${place === 1 ? 'first' : ''}`} onClick={() => openPlayer(entry, place)} aria-label={`View @${entry.username} profile, rank ${place}`}>
                   <div className="podium-medal">{place === 1 ? <Crown size={30} color={medalColor} strokeWidth={1.8} /> : <Medal size={26} color={medalColor} strokeWidth={1.8} />}</div>
                   <div className="podium-rank">#{place}</div>
-                  <Avatar name={entry.username} color={entry.avatarColor} size={place === 1 ? 66 : 52} />
+                  <Avatar name={entry.username} color={entry.avatarColor} size={place === 1 ? 66 : 52} role={entry.uid === profile?.uid ? profile?.role : entry.role} />
                   <div className="podium-name">@{entry.username}</div>
                   {active === 'pacman' && <span className="pacman-run-badge podium-run-badge">{pacmanCategoryLabel}</span>}
                   <div className="podium-score">{Number(entry.best).toLocaleString()}</div>
@@ -331,7 +331,7 @@ export default function Leaderboard() {
                     <td className="lb-rank">#{index + 4}</td>
                     <td>
                       <span className="lb-user">
-                        <Avatar name={entry.username} color={entry.avatarColor} size={28} />
+                        <Avatar name={entry.username} color={entry.avatarColor} size={28} role={entry.uid === profile?.uid ? profile?.role : entry.role} />
                         <span className="lb-user-details">
                           <span>@{entry.username}{profile?.uid === entry.uid && <span className="you-pill">YOU</span>}</span>
                           {active === 'pacman' && <span className="pacman-run-badge table-run-badge">{pacmanCategoryLabel}</span>}
@@ -354,7 +354,7 @@ export default function Leaderboard() {
             <button ref={closeButtonRef} className="player-profile-close" onClick={closeProfile} aria-label="Close profile"><X size={19} /></button>
             <div className="player-profile-hero">
               <div className="player-profile-avatar-wrap">
-                <Avatar name={viewing.username} color={viewing.avatarColor} size={82} />
+                <Avatar name={viewing.username} color={viewing.avatarColor} size={82} role={viewing.role} />
                 <span className={`player-profile-presence${viewing.online === true ? ' online' : ''}`} title={viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'} />
               </div>
               <div className="player-profile-identity">
@@ -362,7 +362,6 @@ export default function Leaderboard() {
                 <h2 id="leaderboard-profile-title">@{viewing.username}</h2>
                 <div className="player-profile-badges">
                   <span className={`player-status-pill${viewing.online === true ? ' online' : ''}`}>{viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'}</span>
-                  {viewing.role && viewing.role !== 'member' && <span className="player-operator-pill"><ShieldCheck size={13} /> {viewing.role[0].toUpperCase() + viewing.role.slice(1)}</span>}
                   {selectedRank && <span className="player-rank-pill"><Trophy size={13} /> #{selectedRank} · {gameName}</span>}
                 </div>
               </div>

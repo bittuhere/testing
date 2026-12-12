@@ -1,7 +1,7 @@
 // Arcade Hub — public profile card for another player.
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { CalendarDays, Clock3, Gamepad2, Loader2, MessageCircle, ShieldCheck, Trophy, UserCheck, Users } from 'lucide-react'
+import { CalendarDays, Clock3, Copy, Check, Gamepad2, Loader2, MessageCircle, Trophy, UserCheck, Users } from 'lucide-react'
 import { LEADERBOARD_GAMES } from '../data/games.js'
 import { PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
 import { getPlayerGameStat, getProfile } from '../services/db.js'
@@ -123,7 +123,7 @@ export default function PlayerProfile() {
       <section className="panel player-profile-page">
         <div className="player-profile-hero">
           <div className="player-profile-avatar-wrap">
-            <Avatar name={player.username} color={player.avatarColor} size={82} />
+            <Avatar name={player.username} color={player.avatarColor} size={82} role={player.role} />
             <span className={`player-profile-presence${player.online === true ? ' online' : ''}`} title={presence} />
           </div>
           <div className="player-profile-identity">
@@ -131,7 +131,6 @@ export default function PlayerProfile() {
             <h2>@{player.username}</h2>
             <div className="player-profile-badges">
               <span className={`player-status-pill${player.online === true ? ' online' : ''}`}>{presence}</span>
-              {player.role && player.role !== 'member' && <span className="player-operator-pill"><ShieldCheck size={13} /> {player.role[0].toUpperCase() + player.role.slice(1)}</span>}
             </div>
           </div>
         </div>

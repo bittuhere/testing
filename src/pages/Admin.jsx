@@ -6,7 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { LEADERBOARD_GAMES } from '../data/games.js'
-import { PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
+import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
 import { getLeaderboard, getProfileByUsername } from '../services/db.js'
 import * as admin from '../services/db.js'
 import {
@@ -212,7 +212,7 @@ function UsersSection({ role }) {
               return (
                 <tr key={u.uid} className={u.banned ? 'banned-row' : ''}>
                   <td>
-                    <span className="lb-user"><Avatar name={u.username} color={u.avatarColor} size={28} /><span>@{u.username}<small className="email-sub">{u.email}</small></span></span>
+                    <span className="lb-user"><Avatar name={u.username} color={u.avatarColor} size={28} role={u.role} /><span>@{u.username}<small className="email-sub">{u.email}</small></span></span>
                   </td>
                   <td><span className="status-pill status-active">{targetRole}</span></td>
                   <td>{u.banned ? <span className="status-pill status-banned">banned</span> : <span className="status-pill status-active">active</span>}</td>
@@ -268,6 +268,7 @@ async function prompt2(confirm, username) {
 
 /* ─────────────────────────── Leaderboards ─────────────────────────── */
 function LeaderboardsSection({ isOperator }) {
+  const { profile } = useAuth()
   const { toast, confirm } = useUI()
   const [game, setGame] = useState('flappy')
   const [entries, setEntries] = useState([])
@@ -282,13 +283,46 @@ function LeaderboardsSection({ isOperator }) {
 
   useEffect(() => { load() }, [load])
 
+  const selectedBoard = ADMIN_SCORE_BOARDS.find((board) => board.id === game)
+  const primaryGame = game.startsWith('pacman-') ? 'pacman' : game
+  const selectedPacman = PACMAN_LEADERBOARDS.find((board) => board.id === game)
+  const pacmanMode = selectedPacman?.mode || 'campaign'
+  const pacmanDifficulty = selectedPacman?.difficulty || 'normal'
+
   return (
-    <div className="panel">
-      <div className="lb-tabs" style={{ marginBottom: 14 }}>
-        {ADMIN_SCORE_BOARDS.map((board) => (
-          <button key={board.id} className={`lb-tab ${game === board.id ? 'active' : ''}`} onClick={() => setGame(board.id)}>{board.name}</button>
-        ))}
-        {isOperator && <button className="btn btn-danger btn-sm" style={{ marginLeft: 'auto' }} onClick={async () => {
+    <div className="panel admin-leaderboards-panel">
+      <div className="admin-board-toolbar">
+        <div className="admin-board-switcher" aria-label="Choose leaderboard">
+          <div className="admin-board-game-tabs" role="group" aria-label="Leaderboard game">
+            {LEADERBOARD_GAMES.map((board) => (
+              <button
+                key={board.id}
+                type="button"
+                className={`lb-tab ${primaryGame === board.id ? 'active' : ''}`}
+                aria-pressed={primaryGame === board.id}
+                onClick={() => setGame(board.id === 'pacman' ? pacmanLeaderboardId(pacmanMode, pacmanDifficulty) : board.id)}
+              >{board.name}</button>
+            ))}
+          </div>
+          {primaryGame === 'pacman' && (
+            <div className="admin-pacman-filters">
+              <div className="admin-pacman-filter-group" role="group" aria-label="Pac-Man mode">
+                <span>Mode</span>
+                {PACMAN_MODES.map((mode) => (
+                  <button key={mode.id} type="button" className={`lb-tab ${pacmanMode === mode.id ? 'active' : ''}`} aria-pressed={pacmanMode === mode.id} onClick={() => setGame(pacmanLeaderboardId(mode.id, pacmanDifficulty))}>{mode.label}</button>
+                ))}
+              </div>
+              <div className="admin-pacman-filter-group" role="group" aria-label="Pac-Man difficulty">
+                <span>Difficulty</span>
+                {PACMAN_DIFFICULTIES.map((difficulty) => (
+                  <button key={difficulty.id} type="button" className={`lb-tab ${pacmanDifficulty === difficulty.id ? 'active' : ''}`} aria-pressed={pacmanDifficulty === difficulty.id} onClick={() => setGame(pacmanLeaderboardId(pacmanMode, difficulty.id))}>{difficulty.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="admin-board-caption">Showing <strong>{selectedBoard?.name || 'Leaderboard'}</strong> · {entries.length} entries loaded</p>
+        </div>
+        {isOperator && <button className="btn btn-danger btn-sm admin-clear-board" onClick={async () => {
           const yes = await confirm({ title: 'Nuke this board?', message: 'Every entry for this game is deleted permanently. This cannot be undone.', confirmText: 'Clear leaderboard', tone: 'danger' })
           if (!yes) return
           try {
@@ -306,7 +340,7 @@ function LeaderboardsSection({ isOperator }) {
             {!loading && entries.map((e, i) => (
               <tr key={e.uid}>
                 <td className="lb-rank">#{i + 1}</td>
-                <td><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} />@{e.username}</span></td>
+                <td><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} role={e.uid === profile?.uid ? profile?.role : e.role} />@{e.username}</span></td>
                 <td className="lb-score" style={{ textAlign: 'left' }}>{e.best}</td>
                 <td>{e.plays ?? '—'}</td>
                 <td>{isOperator && <button className="tiny-btn danger" title="Delete entry" onClick={async () => {

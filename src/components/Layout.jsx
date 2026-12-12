@@ -164,16 +164,15 @@ export default function Layout({ children }) {
               <>
                 <div className="avatar-wrap" ref={dropRef}>
                   <button className="avatar-btn" onClick={() => setDropOpen((v) => !v)} aria-haspopup="true" aria-expanded={dropOpen}>
-                    <Avatar name={profile.username} color={profile.avatarColor} size={38} />
+                    <Avatar name={profile.username} color={profile.avatarColor} size={38} role={role} />
                     <ChevronDown size={15} className={`chev ${dropOpen ? 'open' : ''}`} />
                   </button>
                   {dropOpen && (
                     <div className="avatar-menu" role="menu">
                       <div className="avatar-menu-head">
-                        <Avatar name={profile.username} color={profile.avatarColor} size={44} />
+                        <Avatar name={profile.username} color={profile.avatarColor} size={44} role={role} />
                         <div>
                           <strong>@{profile.username}</strong>
-                          {role !== 'member' && <span className="operator-pill"><ShieldCheck size={11} /> {role[0].toUpperCase() + role.slice(1)}</span>}
                         </div>
                       </div>
                       {CONFIG.ads?.h5Ads && <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>}

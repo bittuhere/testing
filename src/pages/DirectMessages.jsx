@@ -45,6 +45,7 @@ export default function DirectMessages() {
   const [presenceByUid, setPresenceByUid] = useState({})
   const [retryKey, setRetryKey] = useState(0)
   const feedRef = useRef(null)
+  const threadPanelRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
   const typingTimerRef = useRef(null)
@@ -199,6 +200,23 @@ export default function DirectMessages() {
     if (feed) feed.scrollTop = feed.scrollHeight
   }, [messages, selectedChat?.id])
 
+  // The thread is a fixed-height panel. Route wheel events over its inert chrome
+  // (header/notice/error area) into the message feed instead of scrolling the page.
+  useEffect(() => {
+    const panel = threadPanelRef.current
+    if (!panel) return undefined
+    const onWheel = (event) => {
+      const feed = feedRef.current
+      if (!feed || event.deltaY === 0) return
+      if (event.target?.closest?.('.direct-thread-feed, .direct-composer, button, a, input, textarea, select, [contenteditable="true"]')) return
+      if (feed.scrollHeight <= feed.clientHeight) return
+      event.preventDefault()
+      feed.scrollTop += event.deltaY
+    }
+    panel.addEventListener('wheel', onWheel, { passive: false })
+    return () => panel.removeEventListener('wheel', onWheel)
+  }, [])
+
   const send = useCallback(async (event) => {
     event.preventDefault()
     const text = draft.trim()
@@ -260,7 +278,7 @@ export default function DirectMessages() {
             return (
               <Link key={friend.uid} to={`/messages/${encodeURIComponent(friend.uid)}`} className={`direct-contact${friend.uid === friendUid ? ' active' : ''}`} aria-current={friend.uid === friendUid ? 'page' : undefined}>
                 <span className="direct-contact-avatar-wrap">
-                  <Avatar name={friend.username} color={friend.avatarColor} size={44} />
+                  <Avatar name={friend.username} color={friend.avatarColor} size={44} role={friend.role} />
                   <span className={`presence-dot${friendOnline ? ' online' : ''}`} />
                 </span>
                 <span className="direct-contact-copy">
@@ -272,7 +290,7 @@ export default function DirectMessages() {
           })}
         </aside>
 
-        <section className="direct-thread panel" aria-label={title}>
+        <section className="direct-thread panel" ref={threadPanelRef} aria-label={title}>
           {!friendUid && (
             <div className="direct-thread-empty">
               <div className="direct-empty-icon"><MessageCircle size={30} /></div>
@@ -285,7 +303,7 @@ export default function DirectMessages() {
             <>
               <header className="direct-thread-head">
                 <Link to="/messages" className="direct-back-btn" aria-label="Back to conversations"><ArrowLeft size={19} /></Link>
-                {selectedFriend && <Avatar name={selectedFriend.username} color={selectedFriend.avatarColor} size={42} />}
+                {selectedFriend && <Avatar name={selectedFriend.username} color={selectedFriend.avatarColor} size={42} role={selectedFriend.role} />}
                 <div className="direct-thread-identity">
                   {selectedFriend
                     ? <Link className="direct-thread-profile-link" to={`/player/${encodeURIComponent(selectedFriend.uid)}`} aria-label={`View @${selectedFriend.username}'s profile`}>@{selectedFriend.username}</Link>
@@ -315,7 +333,7 @@ export default function DirectMessages() {
                       const own = message.senderUid === profile?.uid
                       return (
                         <article key={message.id} className={`direct-message${own ? ' own' : ''}`}>
-                          {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} />}
+                          {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} role={selectedFriend?.role} />}
                           <div className="direct-message-body">
                             <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong>{own && message.pending && <small className="direct-message-pending">Saving…</small>}<time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
                             <p className="direct-message-bubble">{message.text}</p>

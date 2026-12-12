@@ -28,7 +28,7 @@ export default function RPSOnline() {
   const [roomChat, setRoomChat] = useState([])
   const [chatDraft, setChatDraft] = useState('')
   const [roomChatSending, setRoomChatSending] = useState(false)
-  const chatEndRef = useRef(null)
+  const chatLogRef = useRef(null)
   const socketRef = useRef(null)
 
   // ── Local hotseat state ──
@@ -124,7 +124,10 @@ export default function RPSOnline() {
   }, [deepRoom, profile])
 
   useEffect(() => { listFriends().then(setFriends).catch(() => {}) }, [])
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [roomChat.length])
+  useEffect(() => {
+    const log = chatLogRef.current
+    if (log) log.scrollTop = log.scrollHeight
+  }, [roomChat.length])
 
   const [joinCode, setJoinCode] = useState(deepRoom)
 
@@ -324,7 +327,7 @@ export default function RPSOnline() {
 
           {/* In-room chat */}
           <div className="room-chat">
-            <div className="room-chat-log">
+            <div className="room-chat-log" ref={chatLogRef}>
               {roomChat.length === 0 && <p className="field-hint">Room chat is private to this match and disappears when you leave.</p>}
               {roomChat.map((m, i) => {
                 const own = profile && (m.from === profile.username)
@@ -332,7 +335,6 @@ export default function RPSOnline() {
                   <div key={i} className={`rc-row ${own ? 'own' : ''}`}><div className="rc-bubble"><b>{own ? 'You' : '@' + m.from}</b>{m.text}</div></div>
                 )
               })}
-              <div ref={chatEndRef} />
             </div>
             <div className="room-chat-input">
               <input className="field-input" placeholder="Say something in the room…" value={chatDraft} onChange={(e) => setChatDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendRoomChat()} maxLength={300} aria-label="Room chat message" />

@@ -1162,6 +1162,8 @@ html[data-arcade-hub="on"] .menu .btn-primary:hover {
 html[data-arcade-hub="on"] .menu-links .btn-ghost,
 html[data-arcade-hub="on"] .mode-card,
 html[data-arcade-hub="on"] .segmented { border-color: rgba(120, 160, 205, .24); }
+html[data-arcade-hub="on"] #btnScores:disabled { opacity:.42; cursor:not-allowed; filter:grayscale(.65); }
+html[data-arcade-hub="on"] #btnScores:disabled:hover { border-color:rgba(120,160,205,.24); box-shadow:none; color:inherit; transform:none; }
 html[data-arcade-hub="on"] .menu-links .btn-ghost:hover,
 html[data-arcade-hub="on"] .mode-card:hover {
   border-color: rgba(255, 180, 0, .6);

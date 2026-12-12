@@ -344,8 +344,8 @@ export default function GamePlayer() {
               {/* Overlays */}
               {phase === 'idle' && (
                 <div className="game-overlay" onPointerDown={() => {
-                  if (gameId === 'dino' || gameId === 'pacman') startCanvasGame()
-                  else setPhase('playing')
+                  if (gameId === 'dino') startCanvasGame()
+                  else if (gameId !== 'pacman') setPhase('playing')
                 }}>
                   <span className="overlay-kicker">{game.name}</span>
                   <h2>READY?</h2>
@@ -434,7 +434,7 @@ export default function GamePlayer() {
                 {topFive.map((entry, i) => (
                   <div className="mini-lb-row" key={entry.uid}>
                     <span className="lb-rank">#{i + 1}</span>
-                    <Avatar name={entry.username} color={entry.avatarColor} size={24} />
+                    <Avatar name={entry.username} color={entry.avatarColor} size={24} role={entry.uid === profile?.uid ? profile?.role : entry.role} />
                     <span className="mini-lb-name">@{entry.username}</span>
                     <span className="mini-lb-score">{entry.best}</span>
                   </div>
@@ -500,6 +500,7 @@ function MinecraftEmbed() {
   const src = `${import.meta.env.BASE_URL}games/minecraft/index.html`
   const attemptRef = useRef(0)
   const blobRef = useRef(null)
+  const connectionTimerRef = useRef(null)
 
   const setBlob = useCallback((url) => {
     if (blobRef.current) URL.revokeObjectURL(blobRef.current)
@@ -513,6 +514,12 @@ function MinecraftEmbed() {
     const alive = () => attemptRef.current === attempt
     setPhase('loading'); setProgress(0); setBytes(0); setTotalBytes(MC_SIZE_BYTES)
     setIndeterminate(false); setDirectSrc(false); setFromCache(false); setBlob(null)
+    if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
+    connectionTimerRef.current = setInterval(() => setProgress((current) => Math.min(8, current + 0.7)), 300)
+    const stopConnectionTimer = () => {
+      if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
+      connectionTimerRef.current = null
+    }
     try {
       let res
       const cache = 'caches' in window ? await caches.open('arcade-hub-minecraft-v1') : null
@@ -521,9 +528,14 @@ function MinecraftEmbed() {
       if (cached) { res = cached; setFromCache(true) }
       else {
         res = await fetch(src, { cache: 'no-cache' })
-        if (res.ok && cache) { try { await cache.put(src, res.clone()) } catch { /* storage quota/private mode */ } }
+        // Cache in parallel with the visible stream. Waiting for cache.put() first
+        // used to buffer the full 78 MB before the progress bar could move.
+        if (res.ok && cache) {
+          void cache.put(src, res.clone()).catch(() => { /* storage quota/private mode */ })
+        }
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      stopConnectionTimer()
       const len = Number(res.headers.get('Content-Length')) || 0
       if (len) setTotalBytes(len)
 
@@ -562,12 +574,18 @@ function MinecraftEmbed() {
     } catch (err) {
       if (err?.name === 'AbortError' || !alive()) return
       setPhase('error')
+    } finally {
+      stopConnectionTimer()
     }
   }, [src, setBlob])
 
   useEffect(() => {
     loadGame()
-    return () => { attemptRef.current += 1 } // invalidate in-flight work on unmount
+    return () => {
+      attemptRef.current += 1
+      if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
+      connectionTimerRef.current = null
+    }
   }, [loadGame])
 
   const iframeSrc = directSrc ? src : blobUrl

@@ -1,7 +1,6 @@
 // Service worker: makes the game installable and playable offline.
-// __BUILD__ is replaced with the commit SHA by scripts/build.mjs, so every deploy gets a fresh cache.
-
-const VERSION = '__BUILD__';
+// The registration URL's `?v=` token is also the cache version; bump it when the app shell changes.
+const VERSION = new URL(self.location.href).searchParams.get('v') || 'hub-v2';
 const CACHE = `pacman-${VERSION}`;
 
 const APP_SHELL = [
@@ -59,10 +58,28 @@ const APP_SHELL = [
   'assets/icons/apple-touch-icon.png'
 ];
 
+async function reportPrecacheProgress(done, total) {
+  try {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) client.postMessage({ type: 'pacman-cache-progress', done, total });
+  } catch { /* progress is optional; the shell install is not */ }
+}
+
 self.addEventListener('install', (event) => {
-  // cache: 'reload' skips the HTTP cache, otherwise a quick redeploy could precache the previous files
+  // `reload` skips stale HTTP cache entries. Report real file-completion milestones to
+  // the parent loader so the iframe never looks like a blank, frozen cabinet on first visit.
   const fresh = APP_SHELL.map((url) => new Request(url, { cache: 'reload' }));
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(fresh)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(async (cache) => {
+    let completed = 0;
+    await reportPrecacheProgress(0, fresh.length);
+    await Promise.all(fresh.map(async (request) => {
+      const response = await fetch(request);
+      if (!response.ok) throw new Error(`Pac-Man cache request failed (${response.status}): ${request.url}`);
+      await cache.put(request, response);
+      completed += 1;
+      void reportPrecacheProgress(completed, fresh.length);
+    }));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
