@@ -104,6 +104,10 @@ try {
   await assertSucceeds(getDoc(doc(viewer, 'notifications', 'private-note')))
   await assertFails(getDoc(doc(member, 'notifications', 'private-note')))
   await assertSucceeds(getDoc(doc(privateTarget, 'notifications', 'private-note')))
+  // The bounded index-free fallback queries used when a composite ts index is
+  // still building remain authorized for the global feed and recipient inbox.
+  await assertSucceeds(member.collection('notifications').where('scope', '==', 'global').limit(10).get())
+  await assertSucceeds(privateTarget.collection('notifications').where('targets', 'array-contains', 'private_target').limit(10).get())
   await assertSucceeds(getDoc(doc(member, 'notifications', 'invite-note')))
   await assertSucceeds(updateDoc(doc(member, 'notifications', 'invite-note'), { readBy: ['member'] }))
   await assertFails(updateDoc(doc(member, 'notifications', 'private-note'), { readBy: ['member'] }))

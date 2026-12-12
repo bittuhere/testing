@@ -1327,6 +1327,23 @@ export async function sendGameInvite({ targetUid, gameId, gameName, roomCode }) 
   await addDoc(collection(db, 'notifications'), note)
 }
 
+let notificationIndexFallbackWarned = false
+async function fetchNotificationDocs(col, filters, orderedLimit, fallbackLimit = orderedLimit) {
+  try {
+    return await getDocs(query(col, ...filters, orderBy('ts', 'desc'), qLimit(orderedLimit)))
+  } catch (error) {
+    const missingCompositeIndex = /query requires an index/i.test(String(error?.message || error || ''))
+    if (!missingCompositeIndex) throw error
+    if (!notificationIndexFallbackWarned) {
+      notificationIndexFallbackWarned = true
+      console.warn('[notifications] composite timestamp index is not ready; using a bounded client-sort fallback')
+    }
+    // A single-field scope/array index needs no composite index. Keep the fallback
+    // bounded; the result is still sorted by display timestamp before rendering.
+    return getDocs(query(col, ...filters, qLimit(fallbackLimit)))
+  }
+}
+
 export async function listMyNotifications(max = 60) {
   const cur = await thisGetCurrent()
   if (!cur) return { global: [], private: [] }
@@ -1342,9 +1359,10 @@ export async function listMyNotifications(max = 60) {
     }
   }
   const col = collection(db, 'notifications')
+  const fallbackMax = Math.min(300, safeMax * 3)
   const [g, p] = await Promise.all([
-    getDocs(query(col, where('scope', '==', 'global'), orderBy('ts', 'desc'), qLimit(safeMax))),
-    getDocs(query(col, where('targets', 'array-contains', cur.uid), orderBy('ts', 'desc'), qLimit(safeMax))),
+    fetchNotificationDocs(col, [where('scope', '==', 'global')], safeMax, fallbackMax),
+    fetchNotificationDocs(col, [where('targets', 'array-contains', cur.uid)], safeMax, fallbackMax),
   ])
   const norm = (d) => {
     const data = d.data()
@@ -1448,8 +1466,8 @@ export async function unreadNotificationCount() {
   const col = collection(db, 'notifications')
   const cutoff = nowTs - 90 * 24 * 3600 * 1000
   const [g, p] = await Promise.all([
-    getDocs(query(col, where('scope', '==', 'global'), orderBy('ts', 'desc'), qLimit(25))),
-    getDocs(query(col, where('targets', 'array-contains', cur.uid), orderBy('ts', 'desc'), qLimit(25))),
+    fetchNotificationDocs(col, [where('scope', '==', 'global')], 25, 75),
+    fetchNotificationDocs(col, [where('targets', 'array-contains', cur.uid)], 25, 75),
   ])
   const count = [...g.docs, ...p.docs].filter((d) => {
     const data = d.data()

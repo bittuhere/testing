@@ -34,6 +34,7 @@ export default function Notifications() {
   const [tab, setTab] = useState('all') // all | global | private
   const [data, setData] = useState({ global: [], private: [] })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [joiningKey, setJoiningKey] = useState(null)
   const [deletingKey, setDeletingKey] = useState(null)
   // roomCode → 'checking' | true | false | 'unknown'
@@ -60,8 +61,16 @@ export default function Notifications() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setData(await listMyNotifications(80)) } finally { setLoading(false) }
-  }, [])
+    setLoadError('')
+    try {
+      setData(await listMyNotifications(80))
+    } catch (error) {
+      console.error('[notifications] failed to load:', error?.code || error?.message || error)
+      const message = error?.userMessage || 'Could not load notifications. Check your connection and retry.'
+      setLoadError(message)
+      toast(message, 'error')
+    } finally { setLoading(false) }
+  }, [toast])
 
   useEffect(() => { load() }, [load])
 
@@ -235,6 +244,13 @@ export default function Notifications() {
 
       {loading ? (
         <div className="page-loading"><Loader2 size={28} className="spin" /><p>Checking the wire…</p></div>
+      ) : loadError ? (
+        <div className="drive-empty">
+          <BellOff size={46} strokeWidth={1.4} />
+          <h3>Inbox couldn’t load</h3>
+          <p>{loadError}</p>
+          <button className="btn btn-secondary" style={{ marginTop: 14 }} onClick={load}>Retry</button>
+        </div>
       ) : cards.length === 0 ? (
         <div className="drive-empty">
           <BellOff size={46} strokeWidth={1.4} />
