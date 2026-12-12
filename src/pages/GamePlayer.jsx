@@ -489,31 +489,116 @@ function formatMB(bytes) {
 
 function MinecraftEmbed() {
   const wrapRef = useRef(null)
+  const iframeRef = useRef(null)
   const [phase, setPhase] = useState('loading') // loading | launching | ready | error
   const [progress, setProgress] = useState(0)
   const [bytes, setBytes] = useState(0)
   const [totalBytes, setTotalBytes] = useState(MC_SIZE_BYTES)
-  const [indeterminate, setIndeterminate] = useState(false)
+  const [indeterminate, setIndeterminate] = useState(true)
   const [blobUrl, setBlobUrl] = useState(null)
   const [directSrc, setDirectSrc] = useState(false)
   const [fromCache, setFromCache] = useState(false)
+  const [bootStatus, setBootStatus] = useState('')
+  const [errorReason, setErrorReason] = useState('download')
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [fullscreenError, setFullscreenError] = useState('')
   const src = `${import.meta.env.BASE_URL}games/minecraft/index.html`
   const attemptRef = useRef(0)
   const blobRef = useRef(null)
   const connectionTimerRef = useRef(null)
+  const readyPollRef = useRef(null)
 
   const setBlob = useCallback((url) => {
     if (blobRef.current) URL.revokeObjectURL(blobRef.current)
     blobRef.current = url
     setBlobUrl(url)
   }, [])
-  useEffect(() => () => { if (blobRef.current) URL.revokeObjectURL(blobRef.current) }, [])
+  useEffect(() => () => {
+    if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
+    if (readyPollRef.current) clearTimeout(readyPollRef.current)
+    if (blobRef.current) URL.revokeObjectURL(blobRef.current)
+  }, [])
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const active = document.fullscreenElement === wrapRef.current
+      setIsFullscreen(active)
+      if (!active) {
+        try { window.screen?.orientation?.unlock?.() } catch { /* optional on desktop */ }
+      }
+    }
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen)
+  }, [])
+
+  const toggleFullscreen = useCallback(async () => {
+    const wrapper = wrapRef.current
+    if (!wrapper) return
+    setFullscreenError('')
+    try {
+      if (document.fullscreenElement === wrapper) {
+        await document.exitFullscreen()
+        return
+      }
+      if (!wrapper.requestFullscreen) {
+        setFullscreenError('Fullscreen is not supported by this browser. Try opening Minecraft in a new tab.')
+        return
+      }
+      await wrapper.requestFullscreen()
+      try { await window.screen?.orientation?.lock?.('landscape') } catch { /* rotate manually if this browser cannot lock orientation */ }
+    } catch {
+      setFullscreenError('Fullscreen was blocked by this browser. Try opening Minecraft in a new tab.')
+    }
+  }, [])
+
+  const handleFrameLoad = useCallback(() => {
+    if (readyPollRef.current) clearTimeout(readyPollRef.current)
+    const startedAt = Date.now()
+    const pollReady = () => {
+      const frame = iframeRef.current
+      if (!frame) return
+      try {
+        const frameWindow = frame.contentWindow
+        const frameDocument = frame.contentDocument || frameWindow?.document
+        const shellLoader = frameDocument?.getElementById('loading_screen')
+        const canvas = frameDocument?.querySelector('#game_frame canvas')
+        const ready = frameWindow?.__eaglerGameReady === true
+          || shellLoader?.classList.contains('is-ready')
+          || (canvas?.isConnected && canvas.width > 0 && canvas.height > 0)
+        const crashed = !!frameDocument?.querySelector('._eaglercraftX_crash_element')
+        const status = frameDocument?.getElementById('boot_status')?.textContent?.trim()
+        if (status) setBootStatus(status)
+        if (crashed) {
+          setErrorReason('boot')
+          setPhase('error')
+          readyPollRef.current = null
+          return
+        }
+        if (ready) {
+          setPhase('ready')
+          readyPollRef.current = null
+          return
+        }
+      } catch { /* same-origin direct and blob frames are inspected when available */ }
+      if (Date.now() - startedAt >= 300_000) {
+        setErrorReason('boot-timeout')
+        setPhase('error')
+        readyPollRef.current = null
+        return
+      }
+      readyPollRef.current = setTimeout(pollReady, 250)
+    }
+    setPhase((current) => current === 'error' ? current : 'launching')
+    pollReady()
+  }, [])
 
   const loadGame = useCallback(async () => {
     const attempt = (attemptRef.current += 1)
     const alive = () => attemptRef.current === attempt
     setPhase('loading'); setProgress(0); setBytes(0); setTotalBytes(MC_SIZE_BYTES)
-    setIndeterminate(false); setDirectSrc(false); setFromCache(false); setBlob(null)
+    setIndeterminate(false); setDirectSrc(false); setFromCache(false); setBootStatus(''); setErrorReason('download'); setBlob(null)
+    if (readyPollRef.current) clearTimeout(readyPollRef.current)
+    readyPollRef.current = null
     if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
     connectionTimerRef.current = setInterval(() => setProgress((current) => Math.min(8, current + 0.7)), 300)
     const stopConnectionTimer = () => {
@@ -543,7 +628,7 @@ function MinecraftEmbed() {
       if (!res.body || typeof res.body.getReader !== 'function') {
         const blob = await res.blob()
         if (!alive()) return
-        if (blob.size === 0) { setDirectSrc(true); setIndeterminate(true); return }
+        if (blob.size === 0) { setDirectSrc(true); setIndeterminate(true); setPhase('launching'); return }
         setBytes(blob.size); setProgress(100)
         setBlob(URL.createObjectURL(blob))
         setPhase('launching')
@@ -565,7 +650,7 @@ function MinecraftEmbed() {
       }
       if (!alive()) return
       // 304/empty-body fallback (served from cache with no payload) — let the iframe load it directly
-      if (received === 0) { setDirectSrc(true); setIndeterminate(true); return }
+      if (received === 0) { setDirectSrc(true); setIndeterminate(true); setPhase('launching'); return }
       setTotalBytes(received)
       setBytes(received)
       setProgress(100)
@@ -573,6 +658,7 @@ function MinecraftEmbed() {
       setPhase('launching')
     } catch (err) {
       if (err?.name === 'AbortError' || !alive()) return
+      setErrorReason('download')
       setPhase('error')
     } finally {
       stopConnectionTimer()
@@ -596,20 +682,26 @@ function MinecraftEmbed() {
       <div className="minecraft-topbar">
         <span className="chip chip-single"><span className="dot-live" /> Minecraft 26.3 · Eaglercraft</span>
         <div className="minecraft-actions">
-          <a className="icon-btn small" href={src} target="_blank" rel="noreferrer" aria-label="Open in new tab"><ExternalLink size={17} /></a>
+          <button type="button" className="icon-btn small" onClick={toggleFullscreen} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}>
+            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+          </button>
+          <a className="icon-btn small" href={src} target="_blank" rel="noreferrer" aria-label="Open in new tab" title="Open in new tab"><ExternalLink size={17} /></a>
         </div>
       </div>
+      {fullscreenError && <p className="mc-fullscreen-error" role="status">{fullscreenError}</p>}
 
       <div className="minecraft-stage">
         {iframeSrc && (
           <iframe
+            ref={iframeRef}
             className="minecraft-frame"
             title="Minecraft 26.3 — Eaglercraft"
             src={iframeSrc}
             style={{ opacity: phase === 'ready' ? 1 : 0 }}
             sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-downloads"
-            onLoad={() => setPhase((p) => (p === 'ready' ? p : 'ready'))}
-            onError={() => setPhase('error')}
+            allow="fullscreen"
+            onLoad={handleFrameLoad}
+            onError={() => { setErrorReason('frame'); setPhase('error') }}
           />
         )}
 
@@ -622,14 +714,23 @@ function MinecraftEmbed() {
               </g>
             </svg>
             <h3 className="mc-title">MINECRAFT 26.3</h3>
-            <p className="mc-status">{phase === 'launching' ? (fromCache ? 'Loaded from this device — launching…' : 'Downloaded — launching the client…') : 'First visit: saving the client to this device…'}</p>
-            <div className={`mc-bar${indeterminate && phase === 'loading' ? ' mc-bar-indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} aria-label="Minecraft download progress">
-              <div className="mc-bar-fill" style={{ width: `${Math.max(2, progress)}%` }} />
-            </div>
-            <div className="mc-meta">
-              <span>{Math.floor(progress)}%</span>
-              <span>{formatMB(bytes)}{totalBytes ? ` / ${formatMB(totalBytes)}` : ''}</span>
-            </div>
+            <p className="mc-status">{phase === 'launching' ? (bootStatus || 'Starting Minecraft…') : (fromCache ? 'Loading the saved client from this device…' : 'Downloading the Minecraft client…')}</p>
+            {phase === 'loading' ? (
+              <>
+                <div className={`mc-bar${indeterminate ? ' mc-bar-indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} aria-label="Minecraft client download progress">
+                  <div className="mc-bar-fill" style={{ width: `${Math.max(2, progress)}%` }} />
+                </div>
+                <div className="mc-meta">
+                  <span>{Math.floor(progress)}%</span>
+                  <span>{formatMB(bytes)} / {formatMB(totalBytes)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="mc-launch-state" aria-label="Starting Minecraft">
+                <span className="mc-launch-spinner" aria-hidden="true" />
+                <span>{fromCache ? 'Loaded from this device' : 'Download complete'} · starting the game</span>
+              </div>
+            )}
             <p className="mc-tip">The ~75 MB client is cached on this device after its first download. Clear browser storage to remove the cached copy.</p>
           </div>
         )}
@@ -637,10 +738,16 @@ function MinecraftEmbed() {
         {phase === 'error' && (
           <div className="mc-loader mc-loader-error" role="alert">
             <AlertTriangle size={52} strokeWidth={1.6} className="mc-error-icon" />
-            <h3 className="mc-title">Download failed</h3>
-            <p className="mc-status">The Minecraft client couldn&apos;t be downloaded. Check your connection and try again.</p>
+            <h3 className="mc-title">{errorReason === 'download' ? 'Download failed' : errorReason === 'frame' ? 'Could not open Minecraft' : 'Minecraft did not start'}</h3>
+            <p className="mc-status">
+              {errorReason === 'download'
+                ? 'The Minecraft client could not be downloaded. Check your connection and try again.'
+                : errorReason === 'frame'
+                  ? 'The Minecraft page could not be opened in this browser. Try opening it directly.'
+                  : 'The client did not reach its first game frame within five minutes. On phones, keep this tab open while it starts.'}
+            </p>
             <div className="mc-error-actions">
-              <button className="btn btn-primary btn-lg" onClick={loadGame}><RefreshCw size={18} /> Retry download</button>
+              <button className="btn btn-primary btn-lg" onClick={loadGame}><RefreshCw size={18} /> {errorReason === 'download' ? 'Retry download' : 'Retry client'}</button>
               <a className="btn btn-ghost" href={src} target="_blank" rel="noreferrer">Open directly <ExternalLink size={15} /></a>
             </div>
           </div>

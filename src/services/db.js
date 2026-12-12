@@ -614,9 +614,10 @@ export async function submitScore(gameId, score, metadata = {}) {
       entry.ts = stamp
       entry.username = cur.username
       entry.avatarColor = cur.avatarColor
+      entry.role = cur.role || 'member'
       if (saved) Object.assign(entry, { best: value, ...scoreMeta, bestTs: stamp })
     } else if (saved) {
-      scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta })
+      scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, role: cur.role || 'member', best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta })
     }
     lsWrite(LS.scores, scores)
 
@@ -649,6 +650,7 @@ export async function submitScore(gameId, score, metadata = {}) {
     const next = {
       username: cur.username,
       avatarColor: cur.avatarColor || avatarColorFor(cur.username),
+      role: cur.role || 'member',
       plays: prev ? increment(1) : 1,
       ts: stamp,
     }
@@ -740,18 +742,62 @@ export async function sendFriendRequest(targetUsername) {
     const dup = reqs.find((r) => r.status === 'pending' &&
       ((r.from === cur.uid && r.to === target.uid) || (r.from === target.uid && r.to === cur.uid)))
     if (dup) throw err('A friend request is already pending between you two.')
-    reqs.push({ id: uid(), from: cur.uid, fromName: cur.username, avatarColor: cur.avatarColor, to: target.uid, toName: target.username, status: 'pending', ts: now() })
+    reqs.push({ id: uid(), from: cur.uid, fromName: cur.username, fromRole: cur.role || 'member', avatarColor: cur.avatarColor, to: target.uid, toName: target.username, toRole: target.role || 'member', status: 'pending', ts: now() })
     lsWrite(LS.friendReqs, reqs)
     window.dispatchEvent(new Event('ah:friends'))
     return { ok: true }
   }
-  const dup = await getDocs(query(collection(db, 'friendRequests'), where('from', '==', cur.uid), where('to', '==', target.uid), where('status', '==', 'pending'), qLimit(1)))
-  if (!dup.empty) throw err('You already sent them a request. Waiting for a reply.')
-  await addDoc(collection(db, 'friendRequests'), {
-    from: cur.uid, fromName: cur.username, avatarColor: cur.avatarColor || avatarColorFor(cur.username),
-    to: target.uid, toName: target.username, status: 'pending', ts: now(),
+  const requestCol = collection(db, 'friendRequests')
+  // Older clients wrote auto-ID request documents without a pair lock. Check
+  // both directions so those pending requests remain visible and block duplicates.
+  const [outgoing, incoming] = await Promise.all([
+    getDocs(query(requestCol, where('from', '==', cur.uid), where('to', '==', target.uid), where('status', '==', 'pending'), qLimit(1))),
+    getDocs(query(requestCol, where('from', '==', target.uid), where('to', '==', cur.uid), where('status', '==', 'pending'), qLimit(1))),
+  ])
+  if (!outgoing.empty || !incoming.empty) throw err('A friend request is already pending between you two.')
+
+  const requestRef = doc(requestCol)
+  const pairRef = friendRequestPairRef(cur.uid, target.uid)
+  const request = {
+    from: cur.uid, fromName: cur.username, fromRole: profileRole(cur), avatarColor: cur.avatarColor || avatarColorFor(cur.username),
+    to: target.uid, toName: target.username, toRole: profileRole(target), status: 'pending', ts: now(),
+  }
+  await runTransaction(db, async (tx) => {
+    const [pairSnap, senderSnap, targetSnap] = await Promise.all([
+      tx.get(pairRef), tx.get(doc(db, 'users', cur.uid)), tx.get(doc(db, 'users', target.uid)),
+    ])
+    if (!senderSnap.exists() || !targetSnap.exists()) throw err('Could not load both player profiles. Refresh and try again.')
+    const senderFriends = senderSnap.data().friendIds || []
+    const targetFriends = targetSnap.data().friendIds || []
+    if (senderFriends.includes(target.uid) || targetFriends.includes(cur.uid)) {
+      throw err('You are already friends with ' + target.username + '.')
+    }
+    const pair = pairSnap.exists() ? pairSnap.data() : null
+    if (pair?.status === 'pending') throw err('A friend request is already pending between you two.')
+
+    // The pair lock is addressed by the unordered UID pair, so simultaneous
+    // requests in opposite directions contend on the same transaction document.
+    tx.set(requestRef, request)
+    tx.set(pairRef, {
+      from: cur.uid, to: target.uid, status: 'pending', requestId: requestRef.id, ts: request.ts,
+    })
   })
   return { ok: true }
+}
+
+function friendRequestPairRef(uidA, uidB) {
+  const [first, second] = String(uidA) < String(uidB) ? [String(uidA), String(uidB)] : [String(uidB), String(uidA)]
+  return doc(db, 'friendRequestPairs', first, 'partners', second)
+}
+
+async function attachFriendRequestPeerRole(request, currentUid) {
+  const normalized = { ...request }
+  if (String(normalized.from) === String(currentUid) && !normalized.toRole) {
+    normalized.toRole = (await getProfile(normalized.to))?.role || 'member'
+  } else if (String(normalized.to) === String(currentUid) && !normalized.fromRole) {
+    normalized.fromRole = (await getProfile(normalized.from))?.role || 'member'
+  }
+  return normalized
 }
 
 export async function listFriendRequests() {
@@ -759,19 +805,24 @@ export async function listFriendRequests() {
   if (!cur) return { incoming: [], outgoing: [] }
   if (!isFirebaseConfigured) {
     const reqs = lsRead(LS.friendReqs, [])
-    return {
-      incoming: reqs.filter((r) => r.to === cur.uid && r.status === 'pending'),
-      outgoing: reqs.filter((r) => r.from === cur.uid && r.status === 'pending'),
-    }
+    const [incoming, outgoing] = await Promise.all([
+      Promise.all(reqs.filter((r) => r.to === cur.uid && r.status === 'pending').map((r) => attachFriendRequestPeerRole(r, cur.uid))),
+      Promise.all(reqs.filter((r) => r.from === cur.uid && r.status === 'pending').map((r) => attachFriendRequestPeerRole(r, cur.uid))),
+    ])
+    return { incoming, outgoing }
   }
   const col = collection(db, 'friendRequests')
   const [inc, out] = await Promise.all([
     getDocs(query(col, where('to', '==', cur.uid), where('status', '==', 'pending'), qLimit(50))),
     getDocs(query(col, where('from', '==', cur.uid), where('status', '==', 'pending'), qLimit(50))),
   ])
+  const [incoming, outgoing] = await Promise.all([
+    Promise.all(inc.docs.map((d) => attachFriendRequestPeerRole({ id: d.id, ...d.data() }, cur.uid))),
+    Promise.all(out.docs.map((d) => attachFriendRequestPeerRole({ id: d.id, ...d.data() }, cur.uid))),
+  ])
   return {
-    incoming: inc.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts),
-    outgoing: out.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts),
+    incoming: incoming.sort((a, b) => b.ts - a.ts),
+    outgoing: outgoing.sort((a, b) => b.ts - a.ts),
   }
 }
 
@@ -799,17 +850,44 @@ export async function respondFriendRequest(requestId, accept) {
     return { ok: true }
   }
   const reqRef = doc(db, 'friendRequests', requestId)
-  const snap = await getDoc(reqRef)
-  if (!snap.exists()) throw err('Request not found.')
-  const req = snap.data()
-  if (req.to !== cur.uid) throw err('This request is not addressed to you.')
-  await updateDoc(reqRef, { status: accept ? 'accepted' : 'declined', resolvedAt: now() })
-  if (accept) {
-    const meRef = doc(db, 'users', req.to)
-    const themRef = doc(db, 'users', req.from)
-    await updateDoc(meRef, { friendIds: arrayUnion(req.from) })
-    await updateDoc(themRef, { friendIds: arrayUnion(req.to) })
-  }
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(reqRef)
+    if (!snap.exists()) throw err('Request not found.')
+    const req = snap.data()
+    if (req.to !== cur.uid) throw err('This request is not addressed to you.')
+    if (req.status !== 'pending') throw err('This friend request has already been resolved. Refresh your requests.')
+
+    const pairRef = friendRequestPairRef(req.from, req.to)
+    const pairSnap = await tx.get(pairRef)
+    const pair = pairSnap.exists() ? pairSnap.data() : null
+    if (pair?.status === 'pending' && pair.requestId !== requestId) {
+      throw err('A newer request is pending between you two. Refresh your requests.')
+    }
+
+    const stamp = now()
+    let meRef, themRef, meFriends = [], themFriends = []
+    if (accept) {
+      meRef = doc(db, 'users', req.to)
+      themRef = doc(db, 'users', req.from)
+      const [meSnap, themSnap] = await Promise.all([tx.get(meRef), tx.get(themRef)])
+      if (!meSnap.exists() || !themSnap.exists()) throw err('Could not load both player profiles. Refresh and try again.')
+      meFriends = meSnap.data().friendIds || []
+      themFriends = themSnap.data().friendIds || []
+    }
+
+    tx.update(reqRef, { status: accept ? 'accepted' : 'declined', resolvedAt: stamp })
+    // Backfill a pair lock for legacy auto-ID requests in the same transaction.
+    // For new requests, this atomically resolves the existing pending lock.
+    tx.set(pairRef, {
+      from: req.from, to: req.to, status: accept ? 'accepted' : 'declined',
+      requestId, ts: Number(req.ts) || stamp, resolvedAt: stamp,
+    })
+
+    if (accept) {
+      if (!meFriends.includes(req.from)) tx.update(meRef, { friendIds: arrayUnion(req.from) })
+      if (!themFriends.includes(req.to)) tx.update(themRef, { friendIds: arrayUnion(req.to) })
+    }
+  })
   return { ok: true }
 }
 

@@ -229,7 +229,7 @@ export default function Friends() {
             )}
             {incoming.map((req) => (
               <div key={req.id} className="friend-row">
-                <Avatar name={req.fromName} color={req.avatarColor} size={42} />
+                <Avatar name={req.fromName} color={req.avatarColor} size={42} role={req.fromRole} />
                 <div className="friend-row-info">
                   <b>@{req.fromName}</b>
                   <small>Wants to be your rival</small>

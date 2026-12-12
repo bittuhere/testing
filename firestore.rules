@@ -1,5 +1,5 @@
 rules_version = '2';
-// Arcade Hub - Firestore security rules (v7; Render-authenticated direct messages + categorized Pac-Man boards)
+// Arcade Hub - Firestore security rules (v8; pair-locked friend requests + atomic acceptance)
 // Deploy: Firebase Console -> Firestore Database -> Rules -> paste -> Publish.
 // Run the Firebase Emulator rule tests before publishing any security-rule changes.
 //
@@ -55,6 +55,25 @@ service cloud.firestore {
       );
     }
 
+    function validLeaderboardWrite(gameId, uid) {
+      let data = request.resource.data;
+      return isOwner(uid)
+        && data.best is number
+        && data.best >= 0
+        && data.best <= 10000000
+        && data.plays is number
+        && data.plays >= 1
+        && data.plays <= 100000000
+        && data.ts is number
+        && data.username is string
+        && data.username.size() <= 20
+        && data.avatarColor is string
+        && data.avatarColor.size() <= 16
+        // Older rows may omit role; when present, only the trusted current role is accepted.
+        && (!data.keys().hasAny(['role']) || data.role == userRole(uid))
+        && validPacmanLeaderboardEntry(gameId);
+    }
+
     function profilePath(uid) {
       return /databases/$(database)/documents/users/$(uid);
     }
@@ -85,14 +104,213 @@ service cloud.firestore {
     function isAdmin() { return signedIn() && roleRank(callerRole()) >= 2; }
     function isViewer() { return signedIn() && roleRank(callerRole()) >= 1; }
 
-    // Symmetric friendIds maintenance: an impostor may only add/remove THEMSELVES
-    // in the other user's friendIds - never arbitrary uids.
+    // Friend requests use a symmetric pair-lock path rather than random IDs.
+    // This serializes opposite-direction sends and is also the proof that lets
+    // an acceptance update both profiles atomically.
+    function friendPairPath(a, b) {
+      return a < b
+        ? /databases/$(database)/documents/friendRequestPairs/$(a)/partners/$(b)
+        : /databases/$(database)/documents/friendRequestPairs/$(b)/partners/$(a);
+    }
+
+    function friendRequestPath(requestId) {
+      return /databases/$(database)/documents/friendRequests/$(requestId);
+    }
+
+    function pairEndpointsMatch(lower, upper, a, b) {
+      return a != b
+        && ((a == lower && b == upper) || (a == upper && b == lower));
+    }
+
     function onlyMeChangedFriends() {
       let before = resource.data.get('friendIds', []);
       let after = request.resource.data.get('friendIds', []);
       let added = after.removeAll(before);
       let removed = before.removeAll(after);
       return added.hasOnly([request.auth.uid]) && removed.hasOnly([request.auth.uid]);
+    }
+
+    function usersLinkedAfter(uidA, uidB) {
+      return existsAfter(profilePath(uidA))
+        && existsAfter(profilePath(uidB))
+        && uidB in getAfter(profilePath(uidA)).data.get('friendIds', [])
+        && uidA in getAfter(profilePath(uidB)).data.get('friendIds', []);
+    }
+
+    function validPendingFriendRequestCreate(id) {
+      let data = request.resource.data;
+      let pairPath = friendPairPath(data.from, data.to);
+      return signedIn()
+        && data.keys().hasAll(['from', 'fromName', 'fromRole', 'avatarColor', 'to', 'toName', 'toRole', 'status', 'ts'])
+        && data.keys().hasOnly(['from', 'fromName', 'fromRole', 'avatarColor', 'to', 'toName', 'toRole', 'status', 'ts'])
+        && data.from == request.auth.uid
+        && data.to is string
+        && data.to != request.auth.uid
+        && exists(profilePath(data.to))
+        && data.fromRole == userRole(request.auth.uid)
+        && data.toRole == userRole(data.to)
+        && data.status == 'pending'
+        && data.ts is number
+        && existsAfter(pairPath)
+        && getAfter(pairPath).data.from == data.from
+        && getAfter(pairPath).data.to == data.to
+        && getAfter(pairPath).data.status == 'pending'
+        && getAfter(pairPath).data.requestId == id;
+    }
+
+    function validFriendRequestResolution(id) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let pairPath = friendPairPath(before.from, before.to);
+      return signedIn()
+        && before.status == 'pending'
+        && before.to == request.auth.uid
+        && after.status in ['accepted', 'declined']
+        && after.resolvedAt is number
+        && after.diff(before).affectedKeys().hasOnly(['status', 'resolvedAt'])
+        && existsAfter(pairPath)
+        && getAfter(pairPath).data.from == before.from
+        && getAfter(pairPath).data.to == before.to
+        && getAfter(pairPath).data.status == after.status
+        && getAfter(pairPath).data.requestId == id
+        && existsAfter(friendRequestPath(id))
+        && getAfter(friendRequestPath(id)).data.from == before.from
+        && getAfter(friendRequestPath(id)).data.to == before.to
+        && getAfter(friendRequestPath(id)).data.status == after.status
+        && (after.status == 'declined' || usersLinkedAfter(before.from, before.to));
+    }
+
+    function validPendingPairCreate(lower, upper) {
+      let data = request.resource.data;
+      let requestPath = friendRequestPath(data.requestId);
+      return signedIn()
+        && lower < upper
+        && pairEndpointsMatch(lower, upper, data.from, data.to)
+        && data.from == request.auth.uid
+        && data.status == 'pending'
+        && data.requestId is string
+        && data.ts is number
+        && data.keys().hasOnly(['from', 'to', 'status', 'requestId', 'ts'])
+        && existsAfter(requestPath)
+        && getAfter(requestPath).data.from == data.from
+        && getAfter(requestPath).data.to == data.to
+        && getAfter(requestPath).data.status == 'pending';
+    }
+
+    function validLegacyPairResolutionCreate(lower, upper) {
+      let data = request.resource.data;
+      let requestPath = friendRequestPath(data.requestId);
+      return signedIn()
+        && lower < upper
+        && pairEndpointsMatch(lower, upper, data.from, data.to)
+        && data.to == request.auth.uid
+        && data.status in ['accepted', 'declined']
+        && data.requestId is string
+        && data.ts is number
+        && data.resolvedAt is number
+        && data.keys().hasOnly(['from', 'to', 'status', 'requestId', 'ts', 'resolvedAt'])
+        && exists(requestPath)
+        && get(requestPath).data.from == data.from
+        && get(requestPath).data.to == data.to
+        && get(requestPath).data.status == 'pending'
+        && getAfter(requestPath).data.status == data.status
+        && (data.status == 'declined' || usersLinkedAfter(data.from, data.to));
+    }
+
+    function validPairResolutionUpdate(lower, upper) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let requestPath = friendRequestPath(before.requestId);
+      return signedIn()
+        && lower < upper
+        && before.status == 'pending'
+        && after.from == before.from
+        && after.to == before.to
+        && pairEndpointsMatch(lower, upper, after.from, after.to)
+        && after.to == request.auth.uid
+        && after.status in ['accepted', 'declined']
+        && after.requestId == before.requestId
+        && after.resolvedAt is number
+        && after.diff(before).affectedKeys().hasOnly(['status', 'resolvedAt'])
+        && get(requestPath).data.status == 'pending'
+        && getAfter(requestPath).data.from == before.from
+        && getAfter(requestPath).data.to == before.to
+        && getAfter(requestPath).data.status == after.status
+        && (after.status == 'declined' || usersLinkedAfter(after.from, after.to));
+    }
+
+    function validLegacyPairResolutionUpdate(lower, upper) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let requestPath = friendRequestPath(after.requestId);
+      return signedIn()
+        && lower < upper
+        && before.status in ['accepted', 'declined']
+        && pairEndpointsMatch(lower, upper, after.from, after.to)
+        && after.to == request.auth.uid
+        && after.status in ['accepted', 'declined']
+        && after.requestId is string
+        && after.requestId != before.requestId
+        && after.ts is number
+        && after.resolvedAt is number
+        && after.diff(before).affectedKeys().hasOnly(['from', 'to', 'status', 'requestId', 'ts', 'resolvedAt'])
+        && exists(requestPath)
+        && get(requestPath).data.from == after.from
+        && get(requestPath).data.to == after.to
+        && get(requestPath).data.status == 'pending'
+        && getAfter(requestPath).data.status == after.status
+        && (after.status == 'declined' || usersLinkedAfter(after.from, after.to));
+    }
+
+    function validPendingPairReopen(lower, upper) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let requestPath = friendRequestPath(after.requestId);
+      return signedIn()
+        && lower < upper
+        && before.status in ['accepted', 'declined']
+        && pairEndpointsMatch(lower, upper, after.from, after.to)
+        && after.from == request.auth.uid
+        && after.status == 'pending'
+        && after.requestId is string
+        && after.requestId != before.requestId
+        && after.ts is number
+        && after.diff(before).affectedKeys().hasOnly(['from', 'to', 'status', 'requestId', 'ts', 'resolvedAt'])
+        && existsAfter(requestPath)
+        && getAfter(requestPath).data.from == after.from
+        && getAfter(requestPath).data.to == after.to
+        && getAfter(requestPath).data.status == 'pending';
+    }
+
+    function acceptedFriendPairRequest(uid, peer) {
+      let pairPath = friendPairPath(uid, peer);
+      let requestId = getAfter(pairPath).data.requestId;
+      let requestPath = friendRequestPath(requestId);
+      return signedIn()
+        && existsAfter(pairPath)
+        && getAfter(pairPath).data.status == 'accepted'
+        && getAfter(pairPath).data.to == request.auth.uid
+        && ((getAfter(pairPath).data.from == uid && getAfter(pairPath).data.to == peer)
+          || (getAfter(pairPath).data.from == peer && getAfter(pairPath).data.to == uid))
+        && requestId is string
+        && exists(requestPath)
+        && get(requestPath).data.from == getAfter(pairPath).data.from
+        && get(requestPath).data.to == getAfter(pairPath).data.to
+        && get(requestPath).data.status == 'pending'
+        && getAfter(requestPath).data.status == 'accepted';
+    }
+
+    function validAcceptedFriendLink(uid) {
+      let before = resource.data.get('friendIds', []);
+      let after = request.resource.data.get('friendIds', []);
+      let added = after.removeAll(before);
+      let peer = added.size() == 1 ? added[0] : '';
+      let removed = before.removeAll(after);
+      return added.size() == 1
+        && peer is string
+        && peer != uid
+        && removed.size() == 0
+        && acceptedFriendPairRequest(uid, peer);
     }
 
     // ?? Public handle registry (availability checks + search) ??
@@ -125,7 +343,7 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bio', 'favoriteGame', 'avatarColor', 'displayName', 'stats']))
         || (signedIn()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendIds'])
-            && onlyMeChangedFriends());
+            && (onlyMeChangedFriends() || validAcceptedFriendLink(uid)));
       // Account deletion is performed by the server so it can enforce target-rank
       // checks and preserve at least one active operator atomically.
       allow delete: if false;
@@ -135,34 +353,39 @@ service cloud.firestore {
     match /leaderboards/{gameId}/entries/{uid} {
       // The old unclassified Pac-Man collection is not exposed as a board.
       allow read: if gameId != 'pacman';
-      allow create, update: if gameId != 'pacman'
-        && isOwner(uid)
-        && request.resource.data.best is number
-        && request.resource.data.best >= 0
-        && request.resource.data.best <= 10000000
-        && request.resource.data.plays is number
-        && request.resource.data.plays >= 0
-        && request.resource.data.username is string
-        && request.resource.data.username.size() <= 20
-        && request.resource.data.avatarColor is string
-        && request.resource.data.avatarColor.size() <= 16
-        && validPacmanLeaderboardEntry(gameId);
+      // The client records ranked runs transactionally: new rows begin at one
+      // play, while updates must add exactly one play and never lower a best.
+      allow create: if gameId != 'pacman'
+        && validLeaderboardWrite(gameId, uid)
+        && request.resource.data.best > 0
+        && request.resource.data.plays == 1;
+      allow update: if gameId != 'pacman'
+        && validLeaderboardWrite(gameId, uid)
+        && request.resource.data.best >= resource.data.best
+        && request.resource.data.plays == resource.data.plays + 1;
       allow delete: if isOperator();
     }
 
-    // ?? Friend requests ??
+    // Pair locks serialize sends in either direction; reads remain participant-only.
+    match /friendRequestPairs/{lower}/partners/{upper} {
+      allow read: if signedIn() && (request.auth.uid == lower || request.auth.uid == upper);
+      allow create: if validPendingPairCreate(lower, upper)
+        || validLegacyPairResolutionCreate(lower, upper);
+      allow update: if validPairResolutionUpdate(lower, upper)
+        || validLegacyPairResolutionUpdate(lower, upper)
+        || validPendingPairReopen(lower, upper);
+      allow delete: if false;
+    }
+
+    // Friend-request records remain queryable by their sender or recipient.
+    // Every create/resolve must commit together with its pair lock; acceptance
+    // additionally requires both reciprocal profile links in the same commit.
     match /friendRequests/{id} {
-      allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.from == request.auth.uid
-        && request.resource.data.to is string
-        && request.resource.data.to != request.auth.uid;
-      allow update: if isOperator()
-        || (signedIn()
-            && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt']));
-      allow delete: if isOperator()
-        || (signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid));
+      allow read: if signedIn()
+        && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if validPendingFriendRequestCreate(id);
+      allow update: if validFriendRequestResolution(id);
+      allow delete: if isOperator();
     }
 
     // Direct-chat documents and message history are server-only. Render verifies

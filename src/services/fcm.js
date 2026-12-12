@@ -50,6 +50,31 @@ export async function listenForForegroundPush() {
   })
 }
 
+async function waitForPushWorker(registration, timeoutMs = 15_000) {
+  if (registration?.active?.state === 'activated') return registration
+  const worker = registration?.installing || registration?.waiting
+  if (!worker) throw new Error('The push service worker did not start installing.')
+  await new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      worker.removeEventListener('statechange', inspect)
+      error ? reject(error) : resolve()
+    }
+    const inspect = () => {
+      if (registration.active?.state === 'activated' || worker.state === 'activated') finish()
+      else if (worker.state === 'redundant') finish(new Error('The push service worker became redundant before activation.'))
+    }
+    const timer = setTimeout(() => finish(new Error('The push service worker took too long to activate.')), timeoutMs)
+    worker.addEventListener('statechange', inspect)
+    inspect()
+  })
+  if (registration.active?.state !== 'activated') throw new Error('The push service worker is not active.')
+  return registration
+}
+
 /** Ask permission, register the SW, mint a token, save it against the user. */
 export async function enablePushNotifications() {
   if (!pushSupported()) {
@@ -70,9 +95,12 @@ export async function enablePushNotifications() {
     if (!app) return { ok: false, reason: 'Firebase is not configured.' }
 
     const registration = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}firebase-messaging-sw.js`)
+    // Wait on this exact registration; navigator.serviceWorker.ready can resolve
+    // to a nested game worker (for example, Pac-Man's scoped offline worker).
+    const activeRegistration = await waitForPushWorker(registration)
     const token = await getToken(getMessaging(app), {
       vapidKey: CONFIG.firebase.vapidKey,
-      serviceWorkerRegistration: registration,
+      serviceWorkerRegistration: activeRegistration,
     })
     if (!token) return { ok: false, reason: 'No push token was issued. Check the VAPID key and try again.' }
     const saved = await saveFcmToken(token)
