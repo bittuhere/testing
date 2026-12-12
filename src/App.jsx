@@ -43,7 +43,7 @@ export default function App() {
         <Route path="/chat/*" element={<Navigate to="/messages" replace />} />
         <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
         <Route path="/player/:uid" element={<RequireAuth><PlayerProfile /></RequireAuth>} />
-        <Route path="/admin" element={<RequireAuth operator><Admin /></RequireAuth>} />
+        <Route path="/admin" element={<RequireAuth minimumRole="viewer"><Admin /></RequireAuth>} />
         <Route path="/contact" element={<Contact />} />
         <Route path="/about" element={<About />} />
         <Route path="/privacy" element={<Privacy />} />

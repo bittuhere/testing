@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 
 export default function CompleteProfile() {
-  const { completeGoogleProfile, profile, usernameAvailable } = useAuth()
+  const { completeGoogleProfile, profile, usernameAvailable, registrationBootstrapStatus } = useAuth()
   const { toast } = useUI()
   const navigate = useNavigate()
 
@@ -22,15 +22,24 @@ export default function CompleteProfile() {
   const [showPassword, setShowPassword] = useState(false)
   const [usernameState, setUsernameState] = useState('idle')
   const [busy, setBusy] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const [error, setError] = useState('')
+  const [operatorCode, setOperatorCode] = useState('')
+  const [bootstrapStatus, setBootstrapStatus] = useState(null)
 
   const strength = useMemo(() => passwordStrength(password), [password])
   const usernameCheck = useMemo(() => validateUsername(username), [username])
 
+  useEffect(() => {
+    let active = true
+    registrationBootstrapStatus().then((result) => { if (active) setBootstrapStatus(result) })
+    return () => { active = false }
+  }, [registrationBootstrapStatus])
+
   // If the user already has a profile, there's nothing to complete
   useEffect(() => {
-    if (profile) navigate('/', { replace: true })
-  }, [profile, navigate])
+    if (profile && !completing) navigate('/', { replace: true })
+  }, [profile, completing, navigate])
 
   // Debounced availability
   useEffect(() => {
@@ -55,9 +64,12 @@ export default function CompleteProfile() {
     const vPass = validatePassword(password)
     if (!vPass.ok) return setError(vPass.error)
     if (password !== confirmPassword) return setError('Passwords do not match.')
+    if (bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) return setError('First-account setup is not configured on the server. Contact the operator before continuing.')
+    if (bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) return setError('The first Arcade Hub profile needs the operator setup code.')
     setBusy(true)
+    setCompleting(true)
     try {
-      const result = await completeGoogleProfile({ username: vUser.value, password })
+      const result = await completeGoogleProfile({ username: vUser.value, password, operatorCode })
       sfx.win()
       if (result?.passwordLinked === false) {
         toast('Profile complete! Heads up: your password couldn’t be set on this Google account — sign in with “Continue with Google” (or try setting the password again later).', 'info')
@@ -69,6 +81,7 @@ export default function CompleteProfile() {
       setError(err?.userMessage || 'Could not complete your profile. Please try again.')
     } finally {
       setBusy(false)
+      setCompleting(false)
     }
   }
 
@@ -112,6 +125,13 @@ export default function CompleteProfile() {
           {usernameState === 'ok' && <p className="field-ok-text">@{username} is available.</p>}
           {usernameState === 'taken' && <p className="field-error-text">That username is already taken.</p>}
           {usernameState === 'invalid' && username && <p className="field-error-text">{usernameCheck.error}</p>}
+          {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
+            <>
+              <label className="field-label" htmlFor="complete-bootstrap-code">First-account operator setup code</label>
+              <input id="complete-bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
+              <p className="field-hint">The first profile becomes the operator. This code is checked server-side and is never stored with your profile.</p>
+            </>
+          )}
 
           <label className="field-label" htmlFor="cp-password">Password <span className="req">*</span></label>
           <div className="password-wrap">

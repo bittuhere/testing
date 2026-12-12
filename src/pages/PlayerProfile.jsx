@@ -131,7 +131,7 @@ export default function PlayerProfile() {
             <h2>@{player.username}</h2>
             <div className="player-profile-badges">
               <span className={`player-status-pill${player.online === true ? ' online' : ''}`}>{presence}</span>
-              {player.role === 'operator' && <span className="player-operator-pill"><ShieldCheck size={13} /> Operator</span>}
+              {player.role && player.role !== 'member' && <span className="player-operator-pill"><ShieldCheck size={13} /> {player.role[0].toUpperCase() + player.role.slice(1)}</span>}
             </div>
           </div>
         </div>

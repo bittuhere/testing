@@ -51,6 +51,8 @@ const { RateLimiterMemory } = require('rate-limiter-flexible')
 const { filterChatText } = require('./chat-filter')
 const { createDirectMessageService } = require('./direct-messages')
 const { createDirectMessageRetentionSweep } = require('./direct-message-retention')
+const { createAdminControl, AdminControlError } = require('./admin-control')
+const { sha1Hex, sha256Hex, isRecentPasswordAuth, migrateSha1AfterPasswordLogin, storePasswordResetHash } = require('./password-hash')
 const crypto = require('crypto')
 
 const PORT = process.env.PORT || 3001
@@ -106,6 +108,8 @@ try {
   console.warn('[Arcade Hub] Continuing in DEV MODE without token verification.')
   admin = null
 }
+
+const adminControl = admin ? createAdminControl({ admin }) : null
 
 // Server-side filter/sanitizer is authoritative. The browser applies the same
 // package before emit for immediate feedback, but every socket input is checked again.
@@ -313,9 +317,7 @@ app.use((req, res, next) => {
 
 let directMessageService = null
 
-// ── Password gate (legacy SHA-1 → SHA-256 transparent migration) ───────────
-const sha1Hex = (s) => crypto.createHash('sha1').update(String(s), 'utf8').digest('hex')
-const sha256Hex = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex')
+// ── Password gate (legacy SHA-1 → SHA-256 migration after Auth success) ──
 const vpBuckets = new Map() // ip → { count, resetAt } (brute-force throttle)
 
 function vpAllow(ip) {
@@ -375,9 +377,10 @@ app.post('/verify-password', async (req, res) => {
     const sha256 = sha256Hex(password)
     if (appHash === sha256) return res.json({ ok: true, email, providers: await providersFor(email) })
     if (appHash === sha1Hex(password)) {
-      await secretRef.set({ appHash: sha256, migratedFrom: 'sha1' }, { merge: true })
-      console.log(`[verify-password] migrated SHA-1 → SHA-256 for uid ${uid}`)
-      return res.json({ ok: true, email, migrated: true, providers: await providersFor(email) })
+      // Defer migration until Firebase Auth has also accepted the password. This
+      // prevents a valid legacy app hash paired with a failed Auth login from
+      // being treated as a successful sign-in.
+      return res.json({ ok: true, email, migrationRequired: true, providers: await providersFor(email) })
     }
     return res.json({ ok: false, error: 'Incorrect password. Please try again.' })
   } catch (err) {
@@ -650,8 +653,404 @@ async function requireUser(req) {
   const header = String(req.headers.authorization || '')
   const m = header.match(/^Bearer\s+(.+)$/i)
   if (!m) return null
-  try { return await admin.auth().verifyIdToken(m[1]) } catch { return null }
+  try { return await admin.auth().verifyIdToken(m[1], true) } catch { return null }
 }
+
+const passwordMigrationLimiter = new RateLimiterMemory({ points: 8, duration: 60, keyPrefix: 'sha1-migration' })
+const passwordResetHashLimiter = new RateLimiterMemory({ points: 5, duration: 60, keyPrefix: 'password-reset-hash' })
+
+async function requireRecentPasswordAuth(req, res) {
+  const decoded = await requireUser(req)
+  if (!decoded) {
+    res.status(401).json({ ok: false, error: 'Sign in again to finish password setup.' })
+    return null
+  }
+  if (decoded.firebase?.sign_in_provider !== 'password') {
+    res.status(403).json({ ok: false, error: 'A successful email/password sign-in is required.' })
+    return null
+  }
+  try {
+    const authUser = await admin.auth().getUser(decoded.uid)
+    if (!(authUser.providerData || []).some((provider) => provider.providerId === 'password')) {
+      res.status(403).json({ ok: false, error: 'This Firebase account does not have a password provider.' })
+      return null
+    }
+    if (!isRecentPasswordAuth(decoded, authUser)) {
+      res.status(401).json({ ok: false, error: 'Sign in with the current password to finish password setup.' })
+      return null
+    }
+    return decoded
+  } catch (error) {
+    console.error('[password/auth-check] failed:', error?.code || error?.message)
+    res.status(401).json({ ok: false, error: 'Could not verify the current password session.' })
+    return null
+  }
+}
+
+app.post('/password/migrate', async (req, res) => {
+  if (!admin) return res.status(503).json({ ok: false, error: 'Password migration is unavailable.' })
+  const user = await requireRecentPasswordAuth(req, res)
+  if (!user) return
+  const password = String(req.body?.password || '')
+  if (!password || password.length > 128) return res.status(400).json({ ok: false, error: 'Invalid password migration request.' })
+  try { await passwordMigrationLimiter.consume(String(user.uid).slice(0, 128)) }
+  catch { return res.status(429).json({ ok: false, error: 'Too many migration requests. Try again later.' }) }
+  try {
+    const result = await migrateSha1AfterPasswordLogin({ store: admin.firestore(), uid: user.uid, password })
+    if (result.reason === 'hash-mismatch') return res.status(403).json({ ok: false, error: 'The legacy password hash did not match.' })
+    if (result.migrated) console.log(`[password/migrate] migrated legacy hash after Firebase Auth login for uid ${user.uid}`)
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    console.error('[password/migrate] failed:', error?.code || error?.message)
+    return res.status(500).json({ ok: false, error: 'Could not finish password migration.' })
+  }
+})
+
+app.post('/password/reset-finish', async (req, res) => {
+  if (!admin) return res.status(503).json({ ok: false, error: 'Password setup is unavailable.' })
+  const user = await requireRecentPasswordAuth(req, res)
+  if (!user) return
+  const password = String(req.body?.password || '')
+  if (!password || password.length > 128) return res.status(400).json({ ok: false, error: 'Invalid password setup request.' })
+  try { await passwordResetHashLimiter.consume(String(user.uid).slice(0, 128)) }
+  catch { return res.status(429).json({ ok: false, error: 'Too many password setup requests. Try again later.' }) }
+  try {
+    const result = await storePasswordResetHash({ store: admin.firestore(), uid: user.uid, password })
+    console.log(`[password/reset-finish] stored password digest after Firebase reset for uid ${user.uid}`)
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    console.error('[password/reset-finish] failed:', error?.code || error?.message)
+    return res.status(500).json({ ok: false, error: 'Could not finish password setup.' })
+  }
+})
+
+function controlError(res, error, tag) {
+  if (error instanceof AdminControlError) {
+    return res.status(error.status).json({ ok: false, code: error.code, error: error.message })
+  }
+  console.error(`[${tag}]`, error?.code || error?.message || error)
+  return res.status(500).json({ ok: false, error: 'The requested operation could not be completed.' })
+}
+
+async function adminActor(req, res, minimumRole = 'viewer') {
+  if (!admin || !adminControl) {
+    res.status(503).json({ ok: false, error: 'The authenticated Arcade Hub server is not configured.' })
+    return null
+  }
+  const decoded = await requireUser(req)
+  if (!decoded) {
+    res.status(401).json({ ok: false, error: 'Sign in again to continue.' })
+    return null
+  }
+  try {
+    const actor = await adminControl.requireRole(decoded.uid, minimumRole)
+    return { decoded, ...actor }
+  } catch (error) {
+    controlError(res, error, 'admin-auth')
+    return null
+  }
+}
+
+const bootstrapAttemptLimiter = new RateLimiterMemory({ points: 10, duration: 15 * 60, keyPrefix: 'first-profile-code' })
+const ADMIN_BOARD_IDS = [
+  'flappy', 'snake', 'dino',
+  'pacman-campaign-easy', 'pacman-campaign-normal', 'pacman-campaign-hard', 'pacman-campaign-hardcore',
+  'pacman-endless-easy', 'pacman-endless-normal', 'pacman-endless-hard', 'pacman-endless-hardcore',
+]
+const validAdminBoard = (id) => ADMIN_BOARD_IDS.includes(String(id || ''))
+
+app.get('/registration/status', async (_req, res) => {
+  if (!adminControl) return res.status(503).json({ ok: false, error: 'Account setup is not available on this server.' })
+  try { return res.json({ ok: true, ...(await adminControl.registrationStatus()) }) }
+  catch (error) { return controlError(res, error, 'registration/status') }
+})
+
+app.post('/registration/complete', async (req, res) => {
+  if (!adminControl) return res.status(503).json({ ok: false, error: 'Account setup is not available on this server.' })
+  const decoded = await requireUser(req)
+  if (!decoded) return res.status(401).json({ ok: false, error: 'Sign in again to finish account setup.' })
+  try {
+    const status = await adminControl.registrationStatus()
+    if (status.needsOperatorCode) {
+      const key = `${String(req.ip || 'unknown').slice(0, 80)}:${decoded.uid}`
+      try { await bootstrapAttemptLimiter.consume(key) }
+      catch (limit) {
+        const retry = Math.max(1, Math.ceil(Number(limit?.msBeforeNext || 60_000) / 1000))
+        res.set('Retry-After', String(retry))
+        return res.status(429).json({ ok: false, error: 'Too many first-account code attempts. Please wait before trying again.' })
+      }
+    }
+    const result = await adminControl.completeRegistration({
+      uid: decoded.uid,
+      email: decoded.email,
+      username: req.body?.username,
+      provider: req.body?.provider,
+      operatorCode: req.body?.operatorCode,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'registration/complete') }
+})
+
+app.get('/admin/users', async (req, res) => {
+  const actor = await adminActor(req, res, 'viewer')
+  if (!actor) return
+  const search = String(req.query.search || '').trim().toLowerCase().slice(0, 254)
+  const max = Math.max(1, Math.min(100, Number(req.query.max) || 80))
+  try {
+    const store = admin.firestore()
+    let profiles = []
+    if (search && !search.includes('@')) {
+      const handles = await store.collection('usernames')
+        .where('__name__', '>=', search).where('__name__', '<=', `${search}\uf8ff`).limit(max).get()
+      const found = await Promise.all(handles.docs.map(async (handle) => {
+        const uid = String(handle.data()?.uid || '')
+        const snap = uid ? await store.doc(`users/${uid}`).get() : null
+        return snap?.exists ? { uid: snap.id, ...snap.data() } : null
+      }))
+      profiles = found.filter(Boolean)
+    } else if (search) {
+      const exact = await store.collection('users').where('email', '==', search).limit(max).get()
+      profiles = exact.docs.map((item) => ({ uid: item.id, ...item.data() }))
+    } else {
+      const snap = await store.collection('users').limit(max).get()
+      profiles = snap.docs.map((item) => ({ uid: item.id, ...item.data() }))
+    }
+    profiles.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+    return res.json({ ok: true, users: profiles.slice(0, max).map((profile) => ({
+      uid: profile.uid,
+      username: String(profile.username || 'player'),
+      email: String(profile.email || ''),
+      avatarColor: String(profile.avatarColor || '#3BD6FF'),
+      createdAt: Number(profile.createdAt || 0),
+      role: adminControl.roleOf(profile),
+      banned: profile.banned === true,
+      online: profile.online === true,
+    })) })
+  } catch (error) { return controlError(res, error, 'admin/users') }
+})
+
+app.get('/admin/leaderboards', async (req, res) => {
+  const actor = await adminActor(req, res, 'viewer')
+  if (!actor) return
+  try {
+    const out = {}
+    await Promise.all(ADMIN_BOARD_IDS.map(async (boardId) => {
+      const snap = await admin.firestore().collection('leaderboards').doc(boardId).collection('entries').get()
+      const entries = snap.docs.map((item) => item.data()).filter((item) => Number(item.best) > 0)
+      out[boardId] = {
+        entries: entries.length,
+        plays: entries.reduce((sum, item) => sum + (Number(item.plays) || 0), 0),
+        top: entries.reduce((max, item) => Math.max(max, Number(item.best) || 0), 0),
+      }
+    }))
+    return res.json({ ok: true, boards: out })
+  } catch (error) { return controlError(res, error, 'admin/leaderboards') }
+})
+
+app.get('/admin/stats', async (req, res) => {
+  const actor = await adminActor(req, res, 'viewer')
+  if (!actor) return
+  try {
+    const store = admin.firestore()
+    const [userSnap, contactSnap] = await Promise.all([
+      store.collection('users').limit(500).get(),
+      store.collection('contactMessages').limit(100).get(),
+    ])
+    const users = userSnap.docs.map((item) => item.data())
+    const lb = {}
+    await Promise.all(ADMIN_BOARD_IDS.map(async (boardId) => {
+      const snap = await store.collection('leaderboards').doc(boardId).collection('entries').get()
+      const entries = snap.docs.map((item) => item.data()).filter((item) => Number(item.best) > 0)
+      lb[boardId] = {
+        entries: entries.length,
+        plays: entries.reduce((sum, item) => sum + (Number(item.plays) || 0), 0),
+        top: entries.reduce((max, item) => Math.max(max, Number(item.best) || 0), 0),
+      }
+    }))
+    return res.json({ ok: true, stats: {
+      users: users.length,
+      online: users.filter((item) => item.online === true).length,
+      banned: users.filter((item) => item.banned === true).length,
+      plays: Object.values(lb).reduce((sum, item) => sum + item.plays, 0),
+      scoreEntries: Object.values(lb).reduce((sum, item) => sum + item.entries, 0),
+      contact: contactSnap.size,
+    }, boards: lb })
+  } catch (error) { return controlError(res, error, 'admin/stats') }
+})
+
+app.get('/admin/contact', async (req, res) => {
+  const actor = await adminActor(req, res, 'viewer')
+  if (!actor) return
+  const max = Math.max(1, Math.min(100, Number(req.query.max) || 40))
+  try {
+    const snap = await admin.firestore().collection('contactMessages').limit(max).get()
+    const messages = snap.docs.map((item) => ({ id: item.id, ...item.data() }))
+      .sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0))
+    return res.json({ ok: true, messages })
+  } catch (error) { return controlError(res, error, 'admin/contact') }
+})
+
+app.get('/admin/notifications', async (req, res) => {
+  const actor = await adminActor(req, res, 'viewer')
+  if (!actor) return
+  try {
+    const result = await adminControl.listNotifications({
+      actorUid: actor.decoded.uid,
+      limit: req.query.limit,
+      cursor: req.query.cursor,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/notifications') }
+})
+
+app.patch('/admin/notifications/:id/timestamp', async (req, res) => {
+  const actor = await adminActor(req, res, 'admin')
+  if (!actor) return
+  try {
+    const result = await adminControl.updateNotificationTimestamp({
+      actorUid: actor.decoded.uid,
+      notificationId: req.params.id,
+      ts: req.body?.ts,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/notifications/timestamp') }
+})
+
+app.post('/admin/notifications/global', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  const title = String(req.body?.title || '').trim().slice(0, 120)
+  const body = String(req.body?.body || '').trim().slice(0, 500)
+  if (!title || !body) return res.status(400).json({ ok: false, error: 'Title and message are both required.' })
+  try {
+    const createdAt = Date.now()
+    const ref = await admin.firestore().collection('notifications').add({
+      scope: 'global', targets: [], type: 'global', title, body,
+      createdBy: String(actor.profile.username || ''), createdByUid: actor.decoded.uid,
+      ts: createdAt, createdAt, readBy: [],
+    })
+    return res.json({ ok: true, id: ref.id, push: { ok: true, queued: false } })
+  } catch (error) { return controlError(res, error, 'admin/notifications/global') }
+})
+
+app.post('/admin/notifications/private', async (req, res) => {
+  const actor = await adminActor(req, res, 'admin')
+  if (!actor) return
+  const targets = [...new Set((Array.isArray(req.body?.targetUids) ? req.body.targetUids : []).map((value) => String(value || '').trim()).filter(Boolean))].slice(0, 100)
+  const title = String(req.body?.title || '').trim().slice(0, 120)
+  const body = String(req.body?.body || '').trim().slice(0, 500)
+  if (!targets.length || !title || !body) return res.status(400).json({ ok: false, error: 'Choose at least one player and provide a title and message.' })
+  try {
+    const store = admin.firestore()
+    const targetSnaps = await Promise.all(targets.map((uid) => store.doc(`users/${uid}`).get()))
+    if (targetSnaps.some((snap) => !snap.exists)) return res.status(404).json({ ok: false, error: 'One or more selected players could not be found.' })
+    if (actor.role !== 'operator' && targetSnaps.some((snap) => ['admin', 'operator'].includes(adminControl.roleOf(snap.data())))) {
+      return res.status(403).json({ ok: false, error: 'Admins may send private notifications to members and viewers only.' })
+    }
+    const createdAt = Date.now()
+    const ref = await store.collection('notifications').add({
+      scope: 'private', targets, type: 'private', title, body,
+      createdBy: String(actor.profile.username || ''), createdByUid: actor.decoded.uid,
+      ts: createdAt, createdAt, readBy: [],
+    })
+    return res.json({ ok: true, id: ref.id })
+  } catch (error) { return controlError(res, error, 'admin/notifications/private') }
+})
+
+app.patch('/admin/users/:targetUid/role', async (req, res) => {
+  const actor = await adminActor(req, res, 'admin')
+  if (!actor) return
+  try {
+    const result = await adminControl.setRole({
+      actorUid: actor.decoded.uid,
+      targetUid: req.params.targetUid,
+      role: req.body?.role,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/users/role') }
+})
+
+app.patch('/admin/users/:targetUid/ban', async (req, res) => {
+  const actor = await adminActor(req, res, 'admin')
+  if (!actor) return
+  try {
+    const result = await adminControl.setBanned({
+      actorUid: actor.decoded.uid,
+      targetUid: req.params.targetUid,
+      banned: req.body?.banned,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/users/ban') }
+})
+
+app.delete('/admin/users/:targetUid', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  try {
+    const result = await adminControl.deleteUser({ actorUid: actor.decoded.uid, targetUid: req.params.targetUid })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/users/delete') }
+})
+
+app.post('/admin/legacy-restore', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  try {
+    const result = await adminControl.restoreOldAccount({
+      actorUid: actor.decoded.uid,
+      username: req.body?.username,
+      email: req.body?.email,
+      createdAt: req.body?.createdAt,
+      lastSeen: req.body?.lastSeen,
+      sha1Hash: req.body?.sha1Hash,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/legacy-restore') }
+})
+
+app.patch('/admin/settings', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  const incoming = req.body && typeof req.body === 'object' ? req.body : {}
+  const keys = Object.keys(incoming)
+  if (!keys.length || keys.some((key) => !['maintenance', 'announcement'].includes(key))) {
+    return res.status(400).json({ ok: false, error: 'Only maintenance and announcement settings can be changed here.' })
+  }
+  if ('maintenance' in incoming && typeof incoming.maintenance !== 'boolean') return res.status(400).json({ ok: false, error: 'Maintenance must be true or false.' })
+  if ('announcement' in incoming && (typeof incoming.announcement !== 'string' || incoming.announcement.length > 220)) return res.status(400).json({ ok: false, error: 'Announcement must be 220 characters or fewer.' })
+  try {
+    await admin.firestore().doc('settings/global').set({ ...incoming, updatedAt: Date.now(), updatedByUid: actor.decoded.uid }, { merge: true })
+    const snap = await admin.firestore().doc('settings/global').get()
+    return res.json({ ok: true, settings: snap.exists ? snap.data() : {} })
+  } catch (error) { return controlError(res, error, 'admin/settings') }
+})
+
+app.delete('/admin/leaderboards/:gameId/entries/:targetUid', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  const { gameId, targetUid } = req.params
+  if (!validAdminBoard(gameId) || !targetUid || targetUid.length > 128) return res.status(400).json({ ok: false, error: 'Invalid leaderboard entry.' })
+  try {
+    await admin.firestore().doc(`leaderboards/${gameId}/entries/${targetUid}`).delete()
+    return res.json({ ok: true })
+  } catch (error) { return controlError(res, error, 'admin/leaderboards/entry-delete') }
+})
+
+app.delete('/admin/leaderboards/:gameId', async (req, res) => {
+  const actor = await adminActor(req, res, 'operator')
+  if (!actor) return
+  const { gameId } = req.params
+  if (!validAdminBoard(gameId)) return res.status(400).json({ ok: false, error: 'Invalid leaderboard.' })
+  try {
+    const snap = await admin.firestore().collection('leaderboards').doc(gameId).collection('entries').get()
+    for (let offset = 0; offset < snap.docs.length; offset += 400) {
+      const batch = admin.firestore().batch()
+      snap.docs.slice(offset, offset + 400).forEach((item) => batch.delete(item.ref))
+      await batch.commit()
+    }
+    return res.json({ ok: true, deleted: snap.size })
+  } catch (error) { return controlError(res, error, 'admin/leaderboards/clear') }
+})
 
 // ── Authenticated FCM delivery ───────────────────────────────────────────
 // Limits are persisted in Firestore, so restarts/parallel server instances do
@@ -665,7 +1064,6 @@ const PUSH_TARGET_PER_DAY = 24
 const PUSH_GLOBAL_BASE_PER_DAY = 300
 const PUSH_GLOBAL_MAX_PER_DAY = 5_000
 const DIRECT_MESSAGE_RETENTION_MS = 15 * 24 * 60 * 60_000
-const PUSH_OPERATOR_USERNAMES = new Set(['anurag', 'bittuhere'])
 
 async function reservePush(targetUid, eventId, requestedGlobalLimit = PUSH_GLOBAL_BASE_PER_DAY) {
   const store = admin.firestore()
@@ -887,12 +1285,19 @@ app.post('/push/global-notification', async (req, res) => {
     const note = noteSnap.data()
     const operatorProfile = operatorSnap.data()
     const username = String(operatorProfile.username || '').toLowerCase()
-    // Never trust a mutable Firestore profile.role value for operator push auth.
-    const isOperator = PUSH_OPERATOR_USERNAMES.has(username)
-    if (!isOperator || note.scope !== 'global' || String(note.createdBy || '').toLowerCase() !== username) {
+    // Resolve operator status through the trusted role service (including the
+    // one-time bootstrap operator); never trust a client-supplied role.
+    const isOperator = adminControl?.roleOf(operatorProfile) === 'operator'
+    const createdByMatches = note.createdByUid
+      ? String(note.createdByUid) === String(operator.uid)
+      : String(note.createdBy || '').toLowerCase() === username
+    if (!isOperator || note.scope !== 'global' || !createdByMatches) {
       return res.status(403).json({ ok: false, error: 'Only the operator who created a global notification can push it.' })
     }
-    const age = Date.now() - Number(note.ts || 0)
+    // `ts` is editable for display/order. Push safety uses immutable creation
+    // time, with the legacy `ts` fallback for pre-migration notifications.
+    const deliveryAt = Number(note.createdAt || note.ts || 0)
+    const age = Date.now() - deliveryAt
     if (age < -60_000 || age > 30 * 60_000) return res.status(410).json({ ok: false, error: 'This broadcast is outside the push-delivery window.' })
 
     const tokensSnap = await store.collection('pushTokens').get()

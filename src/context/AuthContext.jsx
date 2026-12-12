@@ -91,12 +91,20 @@ export function AuthProvider({ children }) {
     closeSocket()
   }, [])
 
-  const isOperator = profile?.role === 'operator'
+  const role = profile?.role || 'member'
+  const isOperator = role === 'operator'
+  const isAdmin = role === 'admin' || isOperator
+  const isViewer = ['viewer', 'admin', 'operator'].includes(role)
+  const canAccessAdmin = isViewer
   const value = {
     profile,
+    role,
     loading,
     authReady: !loading,
     isOperator,
+    isAdmin,
+    isViewer,
+    canAccessAdmin,
     mode: api.mode,
     unreadNotif,
     settings,
@@ -104,6 +112,7 @@ export function AuthProvider({ children }) {
     refreshSettings,
     logout,
     signUpWithEmail: api.signUpWithEmail,
+    registrationBootstrapStatus: api.registrationBootstrapStatus,
     signInWithIdentifier: api.signInWithIdentifier,
     signInWithGoogle: api.signInWithGoogle,
     completeGoogleProfile: api.completeGoogleProfile,

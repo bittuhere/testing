@@ -1,0 +1,208 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { createAdminControl } = require('../admin-control')
+
+class Snapshot {
+  constructor(ref, data) { this.ref = ref; this.id = ref.id; this.exists = data !== undefined; this._data = data }
+  data() { return this._data }
+}
+
+class FakeQuery {
+  constructor(store, collectionPath, filters = [], max = Infinity, sort = null, afterId = null) {
+    Object.assign(this, { store, collectionPath, filters, max, sort, afterId })
+  }
+  where(field, op, value) { return new FakeQuery(this.store, this.collectionPath, [...this.filters, [field, op, value]], this.max, this.sort, this.afterId) }
+  limit(max) { return new FakeQuery(this.store, this.collectionPath, this.filters, max, this.sort, this.afterId) }
+  orderBy(field, direction = 'asc') { return new FakeQuery(this.store, this.collectionPath, this.filters, this.max, [field, direction], this.afterId) }
+  startAfter(snapshot) { return new FakeQuery(this.store, this.collectionPath, this.filters, this.max, this.sort, snapshot?.id || null) }
+  async get() {
+    const prefix = `${this.collectionPath}/`
+    const depth = this.collectionPath.split('/').length + 1
+    let rows = [...this.store.docs.entries()]
+      .filter(([id]) => id.startsWith(prefix) && id.split('/').length === depth)
+      .map(([id, data]) => ({ id, data, ref: this.store.doc(id) }))
+    for (const [field, op, value] of this.filters) {
+      rows = rows.filter((row) => {
+        const actual = field === '__name__' ? row.id.split('/').at(-1) : row.data?.[field]
+        if (op === '==') return actual === value
+        if (op === '>=') return actual >= value
+        if (op === '<=') return actual <= value
+        if (op === 'array-contains') return Array.isArray(actual) && actual.includes(value)
+        return false
+      })
+    }
+    if (this.sort) {
+      const [field, direction] = this.sort
+      rows.sort((a, b) => (Number(a.data?.[field] || 0) - Number(b.data?.[field] || 0)) * (direction === 'desc' ? -1 : 1))
+    }
+    if (this.afterId) {
+      const index = rows.findIndex((row) => row.id.split('/').at(-1) === this.afterId)
+      if (index >= 0) rows = rows.slice(index + 1)
+    }
+    rows = rows.slice(0, this.max)
+    const docs = rows.map((row) => new Snapshot(row.ref, structuredClone(row.data)))
+    return { docs, size: docs.length, empty: docs.length === 0 }
+  }
+}
+
+class FakeRef {
+  constructor(store, path) { this.store = store; this.path = path; this.id = path.split('/').at(-1) }
+  async get() { const value = this.store.docs.get(this.path); return new Snapshot(this, value === undefined ? undefined : structuredClone(value)) }
+  async set(data, options = {}) {
+    const previous = this.store.docs.get(this.path) || {}
+    this.store.docs.set(this.path, options.merge ? { ...previous, ...structuredClone(data) } : structuredClone(data))
+  }
+  async delete() { this.store.docs.delete(this.path) }
+}
+
+class FakeCollection extends FakeQuery {
+  constructor(store, path) { super(store, path) }
+  doc(id) { return this.store.doc(`${this.collectionPath}/${id}`) }
+}
+
+class FakeStore {
+  constructor() { this.docs = new Map(); this.tail = Promise.resolve() }
+  doc(path) { return new FakeRef(this, path) }
+  collection(path) { return new FakeCollection(this, path) }
+  async runTransaction(callback) {
+    let release
+    const prior = this.tail
+    this.tail = new Promise((resolve) => { release = resolve })
+    await prior
+    const writes = []
+    const tx = {
+      get: (ref) => ref.get(),
+      create: (ref, data) => writes.push({ type: 'create', ref, data }),
+      set: (ref, data, options) => writes.push({ type: 'set', ref, data, options }),
+      delete: (ref) => writes.push({ type: 'delete', ref }),
+    }
+    try {
+      const result = await callback(tx)
+      for (const write of writes) {
+        if (write.type === 'create') {
+          if (this.docs.has(write.ref.path)) throw Object.assign(new Error('already exists'), { code: 'already-exists' })
+          this.docs.set(write.ref.path, structuredClone(write.data))
+        } else if (write.type === 'set') {
+          const priorData = this.docs.get(write.ref.path) || {}
+          this.docs.set(write.ref.path, write.options?.merge ? { ...priorData, ...structuredClone(write.data) } : structuredClone(write.data))
+        } else this.docs.delete(write.ref.path)
+      }
+      return result
+    } finally { release() }
+  }
+  batch() {
+    const deletions = []
+    return {
+      delete: (ref) => deletions.push(ref),
+      commit: async () => { for (const ref of deletions) this.docs.delete(ref.path) },
+    }
+  }
+}
+
+function fixture({ operatorCode = 'exact-secret-code' } = {}) {
+  const store = new FakeStore()
+  const authUsers = new Map()
+  let generated = 0
+  const auth = {
+    async getUser(uid) { const user = authUsers.get(uid); if (!user) throw Object.assign(new Error('missing'), { code: 'auth/user-not-found' }); return user },
+    async getUserByEmail(email) {
+      const user = [...authUsers.values()].find((item) => item.email.toLowerCase() === email.toLowerCase())
+      if (!user) throw Object.assign(new Error('missing'), { code: 'auth/user-not-found' })
+      return user
+    },
+    async createUser(input) {
+      const user = { uid: `generated-${++generated}`, providerData: [], ...input }
+      authUsers.set(user.uid, user)
+      return user
+    },
+    async deleteUser(uid) { authUsers.delete(uid) },
+  }
+  const admin = { firestore: () => store, auth: () => auth }
+  const control = createAdminControl({ admin, operatorCode, now: () => 1_800_000_000_000 })
+  return { store, auth, authUsers, control }
+}
+
+async function rejectsCode(promise, code) {
+  await assert.rejects(promise, (error) => error.code === code, `expected error code ${code}`)
+}
+
+async function main() {
+  // Orphan Auth users do not count; Firestore profile documents decide the gate.
+  const gate = fixture()
+  gate.authUsers.set('orphan-auth', { uid: 'orphan-auth', email: 'orphan@example.com', emailVerified: true })
+  assert.deepEqual(await gate.control.registrationStatus(), { needsOperatorCode: true, operatorCodeConfigured: true })
+  await rejectsCode(gate.control.completeRegistration({ uid: 'orphan-auth', email: 'orphan@example.com', username: 'first_player', operatorCode: 'wrong' }), 'invalid-operator-code')
+  assert.equal(gate.store.docs.has('users/orphan-auth'), false)
+  const first = await gate.control.completeRegistration({ uid: 'orphan-auth', email: 'orphan@example.com', username: 'first_player', operatorCode: 'exact-secret-code' })
+  assert.equal(first.role, 'operator')
+  assert.equal(gate.store.docs.get('users/orphan-auth').role, 'operator')
+  assert.equal(JSON.stringify(first).includes('exact-secret-code'), false)
+
+  gate.authUsers.set('second-auth', { uid: 'second-auth', email: 'second@example.com', emailVerified: true })
+  const second = await gate.control.completeRegistration({ uid: 'second-auth', email: 'second@example.com', username: 'second_player', operatorCode: '' })
+  assert.equal(second.role, 'member')
+
+  // Two simultaneous profile creations produce at most one bootstrap operator.
+  const concurrent = fixture()
+  concurrent.authUsers.set('race-a', { uid: 'race-a', email: 'a@example.com' })
+  concurrent.authUsers.set('race-b', { uid: 'race-b', email: 'b@example.com' })
+  const race = await Promise.allSettled([
+    concurrent.control.completeRegistration({ uid: 'race-a', email: 'a@example.com', username: 'racer_one', operatorCode: 'exact-secret-code' }),
+    concurrent.control.completeRegistration({ uid: 'race-b', email: 'b@example.com', username: 'racer_two', operatorCode: '' }),
+  ])
+  assert.equal([...concurrent.store.docs.entries()].filter(([key, value]) => key.startsWith('users/') && value.role === 'operator').length, 1)
+  assert.ok(race.some((result) => result.status === 'fulfilled'))
+
+  // Admin rank: can moderate/assign lower roles, cannot control peer or higher roles.
+  const roles = fixture()
+  roles.store.docs.set('users/op', { uid: 'op', username: 'root_operator', role: 'operator' })
+  roles.store.docs.set('users/admin', { uid: 'admin', username: 'console_admin', role: 'admin' })
+  roles.store.docs.set('users/viewer', { uid: 'viewer', username: 'observer', role: 'viewer' })
+  roles.store.docs.set('users/member', { uid: 'member', username: 'player_one', role: 'member' })
+  roles.store.docs.set('users/peer-admin', { uid: 'peer-admin', username: 'other_admin', role: 'admin' })
+  roles.store.docs.set('usernames/root_operator', { uid: 'op' })
+  const promoted = await roles.control.setRole({ actorUid: 'admin', targetUid: 'member', role: 'viewer' })
+  assert.equal(promoted.role, 'viewer')
+  await rejectsCode(roles.control.setRole({ actorUid: 'admin', targetUid: 'member', role: 'admin' }), 'role-hierarchy')
+  await rejectsCode(roles.control.setRole({ actorUid: 'admin', targetUid: 'peer-admin', role: 'member' }), 'role-hierarchy')
+  await rejectsCode(roles.control.setBanned({ actorUid: 'admin', targetUid: 'peer-admin', banned: true }), 'role-hierarchy')
+  await rejectsCode(roles.control.setRole({ actorUid: 'op', targetUid: 'op', role: 'member' }), 'last-operator-guard')
+  await rejectsCode(roles.control.deleteUser({ actorUid: 'op', targetUid: 'op' }), 'last-operator-guard')
+
+  // Timestamp edits change visible ts, while immutable createdAt and read receipts remain intact.
+  roles.store.docs.set('notifications/n1', { scope: 'private', targets: ['member'], ts: 2000, createdAt: 1000, expiresAt: 9000, deliveryAgeAnchor: 1000, readBy: ['member'] })
+  const edited = await roles.control.updateNotificationTimestamp({ actorUid: 'admin', notificationId: 'n1', ts: 9_999_999 })
+  const after = roles.store.docs.get('notifications/n1')
+  assert.equal(edited.ts, 9_999_999)
+  assert.equal(after.createdAt, 1000)
+  assert.equal(after.expiresAt, 9000)
+  assert.equal(after.deliveryAgeAnchor, 1000)
+  assert.deepEqual(after.readBy, ['member'])
+
+  // Restore resolves the Auth record by email, stores the SHA-1 only in server-only secrets,
+  // and creates a new UID only when no Auth record exists (without recovering plaintext).
+  roles.authUsers.set('legacy-uid', { uid: 'legacy-uid', email: 'legacy@example.com', emailVerified: true, providerData: [{ providerId: 'password' }] })
+  const sha1 = 'a'.repeat(40)
+  const restored = await roles.control.restoreOldAccount({ actorUid: 'op', username: 'legacy_player', email: 'legacy@example.com', createdAt: 1234, lastSeen: 5678, sha1Hash: sha1 })
+  assert.equal(restored.uid, 'legacy-uid')
+  assert.equal(roles.store.docs.get('secrets/legacy-uid').appHash, sha1)
+  assert.equal(roles.store.docs.get('users/legacy-uid').createdAt, 1234, 'legacy join time must be preserved')
+  assert.equal(roles.store.docs.get('users/legacy-uid').lastSeen, 5678, 'legacy last-seen time must be preserved')
+  assert.equal(JSON.stringify(restored).includes(sha1), false, 'the hash must not be returned to the client')
+  const generated = await roles.control.restoreOldAccount({ actorUid: 'op', username: 'lostauth_player', email: 'lost@example.com', createdAt: 1234, lastSeen: 0, sha1Hash: sha1 })
+  assert.equal(generated.authAccountCreated, true)
+  assert.equal(generated.passwordResetRequired, true)
+  assert.equal(generated.uid.startsWith('generated-'), true)
+
+  // Static policy checks ensure sensitive client paths stay closed.
+  const rules = fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8')
+  assert.match(rules, /match \/secrets\/\{uid\}[\s\S]*?allow read, write: if false/)
+  assert.match(rules, /match \/users\/\{uid\}[\s\S]*?allow create: if false/)
+  assert.match(rules, /function roleRank\(role\)/)
+  console.log('Admin-control smoke passed: bootstrap gate, concurrent first profile, rank checks, operator guard, immutable notification time, legacy restore, and sensitive-rule guards.')
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })

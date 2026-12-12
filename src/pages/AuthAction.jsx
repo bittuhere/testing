@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   applyActionCode, verifyPasswordResetCode, confirmPasswordReset, sendPasswordResetEmail,
+  signInWithEmailAndPassword, signOut,
 } from 'firebase/auth'
 import { auth } from '../firebase.js'
 import { isFirebaseConfigured } from '../config.js'
@@ -13,6 +14,7 @@ import CONFIG from '../config.js'
 import SEO from '../components/SEO.jsx'
 import { sfx } from '../services/sfx.js'
 import { validateEmail } from '../utils/validation.js'
+import { finishPasswordReset } from '../services/db.js'
 import {
   BadgeCheck, KeyRound, Loader2, AlertTriangle, MailCheck, ArrowRight, ShieldCheck, Eye, EyeOff, Sparkles,
 } from 'lucide-react'
@@ -93,6 +95,8 @@ export default function AuthAction() {
   const [showPw, setShowPw] = useState(false)
   const [pwBusy, setPwBusy] = useState(false)
   const [pwError, setPwError] = useState('')
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncError, setSyncError] = useState('')
   const applied = useRef(false)
 
   useEffect(() => {
@@ -122,19 +126,53 @@ export default function AuthAction() {
     return undefined
   }, [mode, oobCode])
 
+  const syncResetPasswordHash = async () => {
+    if (!accountEmail || !password) throw new Error('The reset email or password is missing. Request a fresh reset link and try again.')
+    if (auth.currentUser) await signOut(auth)
+    await signInWithEmailAndPassword(auth, accountEmail, password)
+    const result = await finishPasswordReset(password)
+    if (!result?.synced) throw new Error('Firebase accepted the password, but Arcade Hub did not confirm the secure hash sync.')
+    await signOut(auth).catch(() => {})
+  }
+
   const submitNewPassword = async (e) => {
     e.preventDefault()
     setPwError('')
+    setSyncError('')
     if (password.length < 8) { setPwError('Use at least 8 characters.'); return }
     setPwBusy(true)
+    let resetAccepted = false
     try {
       await confirmPasswordReset(auth, oobCode, password)
+      resetAccepted = true
+      await syncResetPasswordHash()
       setStatus('success')
+      setPassword('')
       sfx.coin()
     } catch (err) {
-      setPwError(friendlyAuthError(err).body)
+      if (resetAccepted) {
+        setSyncError(err?.userMessage || 'Firebase accepted the new password, but the secure server-side sync failed. Retry the sync before signing in.')
+        setStatus('sync-error')
+      } else {
+        setPwError(friendlyAuthError(err).body)
+      }
     } finally {
       setPwBusy(false)
+    }
+  }
+
+  const retryPasswordSync = async () => {
+    setSyncBusy(true)
+    setSyncError('')
+    try {
+      await syncResetPasswordHash()
+      setStatus('success')
+      setPassword('')
+      sfx.coin()
+    } catch (err) {
+      setSyncError(err?.userMessage || 'Secure password sync is still unavailable. Retry when the Arcade Hub server is online.')
+    } finally {
+      setSyncBusy(false)
     }
   }
 
@@ -169,6 +207,19 @@ export default function AuthAction() {
           </>
         )}
 
+        {status === 'sync-error' && (
+          <>
+            <div className="auth-action-error-icon"><AlertTriangle size={40} strokeWidth={1.6} /></div>
+            <h1 className="auth-action-title">Password saved — sync pending</h1>
+            <p className="auth-action-sub">Firebase accepted your new password, but Arcade Hub could not confirm the matching server-side SHA-256 digest. Keep this page open and retry the sync before signing in; your legacy SHA-1 record is not changed unless the server confirms the update.</p>
+            {syncError && <p className="form-status error" role="alert">{syncError}</p>}
+            <button type="button" className="btn btn-primary btn-lg btn-block" onClick={retryPasswordSync} disabled={syncBusy}>
+              {syncBusy ? <><Loader2 size={18} className="spin" /> Syncing…</> : <><ShieldCheck size={18} /> Retry secure sync</>}
+            </button>
+            <Link className="auth-action-ghost" to="/contact">Need help? Contact the operator</Link>
+          </>
+        )}
+
         {status === 'form' && (
           <>
             <h1 className="auth-action-title">Choose a new password</h1>
@@ -186,7 +237,7 @@ export default function AuthAction() {
                 {pwBusy ? <><Loader2 size={18} className="spin" /> Saving…</> : <><ShieldCheck size={18} /> Save new password</>}
               </button>
             </form>
-            <p className="auth-footnote" style={{ marginTop: 14 }}><ShieldCheck size={13} /> 8+ characters. We never see or store your password — Firebase keeps a one-way hash.</p>
+            <p className="auth-footnote" style={{ marginTop: 14 }}><ShieldCheck size={13} /> 8+ characters. Your password travels over HTTPS to Firebase Auth and the trusted server; the server stores only a SHA-256 digest, never the plaintext.</p>
           </>
         )}
 

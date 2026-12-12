@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 
 export default function Signup() {
-  const { signUpWithEmail, signInWithGoogle, usernameAvailable } = useAuth()
+  const { signUpWithEmail, signInWithGoogle, usernameAvailable, registrationBootstrapStatus } = useAuth()
   const { toast } = useUI()
   const navigate = useNavigate()
 
@@ -33,11 +33,19 @@ export default function Signup() {
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
   const [codeError, setCodeError] = useState('')
+  const [operatorCode, setOperatorCode] = useState('')
+  const [bootstrapStatus, setBootstrapStatus] = useState(null)
   const [resendCooldown, setResendCooldown] = useState(0)
   const availabilityTimer = useRef(null)
 
   const strength = useMemo(() => passwordStrength(password), [password])
   const usernameCheck = useMemo(() => validateUsername(username), [username])
+
+  useEffect(() => {
+    let active = true
+    registrationBootstrapStatus().then((result) => { if (active) setBootstrapStatus(result) })
+    return () => { active = false }
+  }, [registrationBootstrapStatus])
 
   // Debounced username availability + validity check
   useEffect(() => {
@@ -72,13 +80,15 @@ export default function Signup() {
     const vPass = validatePassword(password)
     if (!vPass.ok) return setError(vPass.error)
     if (password !== confirmPassword) return setError('Passwords do not match.')
+    if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) return setError('First-account setup is not configured on the server. Contact the operator before registering.')
+    if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) return setError('The first Arcade Hub profile needs the operator setup code.')
     if (!agree) return setError('You must accept the Terms of Use and Privacy Policy.')
 
     setBusy(true)
     try {
       if (!isFirebaseConfigured) {
         // Local demo mode — email codes are skipped
-        await signUpWithEmail({ username: vUser.value, email: vEmail.value, password })
+        await signUpWithEmail({ username: vUser.value, email: vEmail.value, password, operatorCode })
         sfx.coin()
         toast('Account created (demo mode — data stays in this browser).', 'success')
         navigate('/', { replace: true })
@@ -105,7 +115,17 @@ export default function Signup() {
     setBusy(true)
     try {
       await verifyEmailCode(email, cleaned)
-      await signUpWithEmail({ username: normalizeUsername(username), email: email.trim().toLowerCase(), password })
+      if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) {
+        setCodeError('First-account setup is not configured on the server. Contact the operator.')
+        setBusy(false)
+        return
+      }
+      if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) {
+        setCodeError('Enter the first-account operator setup code to finish registration.')
+        setBusy(false)
+        return
+      }
+      await signUpWithEmail({ username: normalizeUsername(username), email: email.trim().toLowerCase(), password, operatorCode })
       sfx.win()
       toast('Welcome to Arcade Hub — account verified and ready!', 'success')
       navigate('/', { replace: true })
@@ -174,6 +194,13 @@ export default function Signup() {
               onChange={(e) => { setCode(e.target.value.replace(/\D/g, '').slice(0, 6)); setCodeError('') }}
             />
             {codeError && <p className="field-error-text" role="alert">{codeError}</p>}
+            {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
+              <>
+                <label className="field-label" htmlFor="bootstrap-code">First-account operator setup code</label>
+                <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
+                <p className="field-hint">This code is checked only by the authenticated server and is never saved in the profile.</p>
+              </>
+            )}
 
             <div className="code-sent-note"><ShieldCheck size={17} /> Never share this code. Arcade Hub staff will never ask for it — not even “for verification”.</div>
 
@@ -259,6 +286,13 @@ export default function Signup() {
             />
           </div>
           <p className="field-hint">Only used to send your one-time verification code. Never shown publicly.</p>
+          {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
+            <>
+              <label className="field-label" htmlFor="bootstrap-code">First-account operator setup code</label>
+              <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
+              <p className="field-hint">The first profile becomes the operator. The setup code is verified server-side and never stored in your profile.</p>
+            </>
+          )}
 
           {/* Password */}
           <label className="field-label" htmlFor="signup-password">Password <span className="req">*</span></label>

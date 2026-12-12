@@ -4,7 +4,7 @@ A complete free online arcade — Flappy Bird, Pac-Man, Snake, Chrome Dino, Rock
 Minecraft 26.3 (Eaglercraft, embedded), online multiplayer Tic-Tac-Toe and RPS with private room
 codes, one-to-one private messaging between accepted friends, global leaderboards, profiles, friends
 and private game-invite notifications, a members-only **Fair Copies** PDF library
-(until April 2027), and an operator admin panel.
+(until April 2027), and a role-aware admin panel for viewers, admins and operators.
 
 **Stack:** React 19 · Vite 8 · HashRouter · Firebase (Auth + Firestore) with a Local Demo Mode ·
 Node.js + Socket.IO multiplayer backend (deploy to Render) · Google Apps Script (email codes) ·
@@ -38,18 +38,21 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
 
 1. **Firebase** — create a project, enable Email/Password + Google sign-in, and create Firestore.
    Paste the web-app config into `src/config.js` (or `.env` as `VITE_FIREBASE_*`).
-2. **Firestore rules + indexes** — publish `firestore.rules` in Firestore → Rules, and deploy the
-   collection-group index in `firestore.indexes.json` with
+2. **Firestore rules + indexes** — publish `firestore.rules` in Firestore → Rules and deploy the
+   indexes in `firestore.indexes.json` with
    `firebase deploy --only firestore:indexes --project=PROJECT_ID`. Password hashes and private push
    records are server-only; browser clients cannot read or write `directChats` or its `messages`
    subcollections. Render verifies Firebase ID tokens and checks mutual friendship, membership and
    bans before chat history, writes, typing or presence. The server writes 15-day message expiries;
-   the Admin cleanup sweep deletes expired records on Spark. Private notifications remain
-   recipient-only (global broadcasts are operator-only), and the retired public-chat collection and
-   unclassified Pac-Man board are unavailable. Profile creation and updates cannot forge role, ban,
-   verification or online-presence fields. Pac-Man leaderboard writes must match one of eight
-   mode/difficulty categories and declare a Stage 1, non-revived ranked run. Score metadata checks
-   do not prove gameplay; browser-reported scores are not cheat-proof.
+   the Admin cleanup sweep deletes expired records on Spark. Regular members read only their targeted
+   private notices; viewer-and-higher roles can inspect admin history, admins may message members and
+   viewers, and only operators can broadcast globally. Profile creation is atomic through the server:
+   the first Firestore profile requires the server-only `OPERATOR_CODE`, and client writes cannot
+   forge roles, bans, verification or online-presence fields. Server admin routes enforce the role
+   hierarchy and last-operator guard. The retired public-chat collection and unclassified Pac-Man
+   board are unavailable. Pac-Man leaderboard writes must match one of eight mode/difficulty
+   categories and declare a Stage 1, non-revived ranked run. Score metadata checks do not prove
+   gameplay; browser-reported scores are not cheat-proof.
 3. **Apps Script** — deploy `apps-script/Code.gs` as a Web App and set `VITE_APPS_SCRIPT_URL`.
 4. **Drive API** — restrict the Fair Copies API key to your origin; the root folder is preset.
 5. **Multiplayer, friend chat + push dispatcher** — deploy `server/` to Render and set
@@ -57,8 +60,12 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
    Firebase ID tokens and serves DM list/history/send, typing and friend presence over authenticated
    Socket.IO; without Admin credentials, Firebase-mode DMs/presence are deliberately unavailable.
    The same service account verifies legacy passwords (`POST /verify-password`) without exposing
-   `secrets`, and sends opted-in FCM friend-message, operator-broadcast and game-invite pushes.
-   Persistent per-player/global push caps add cooldown during bursts. The bounded DM write-behind
+   `secrets`, completes profiles through `/registration/complete`, and authorizes `/admin/*` routes
+   from the current Firestore role. Set `OPERATOR_CODE` only in Render to bootstrap the first profile;
+   it is never shipped to the browser. SHA-1 migration is attempted only after Firebase Auth accepts
+   the password; reset completion likewise requires a fresh password-provider session before syncing
+   the SHA-256 digest. The server also sends opted-in FCM friend-message, operator-broadcast and
+   game-invite pushes. Persistent per-player/global push caps add cooldown during bursts. The bounded DM write-behind
    queue is tuned for Render's 512 MiB free instance: defaults are 4 MiB/400 queued messages plus a
    4 MiB/2,000-message hot cache, flushed at 25 writes or every 2.5 seconds. Firestore chunks are
    limited to 50 message documents and a conservative 900 KiB estimate; SIGTERM gets up to 20 s to
@@ -111,16 +118,19 @@ build/          production output (npm run build) — deploy to GitHub Pages
 
 ## Verification notes
 
-- The last Vite production build predates the friend-message query fix; no production output is generated in the source-only workspace.
+- The Vite production build and current server/rules smoke suites were re-run after role-aware admin, registration-gate, notification timestamp, and password-hash sync changes. Build artifacts are intentionally excluded from the source archive; no deployment or live-account import is part of this validation.
 - Browser-smoke-tested in Local Demo Mode: friend-only direct messages exchange both ways between two accepted friends, non-friend DMs are blocked, legacy `/chat` redirects to Friends Chat, and retired local lobby cache is cleared. Pac-Man Start Game, category scoring, revive exclusion, leaderboard/profile actions, and custom/later-stage practice gates are also smoke-tested. Mobile checks at 390×844 confirm the 180×180 D-pad, a viewport-fitting profile modal, and a no-overflow direct-message layout.
 - Firestore Emulator-smoke-tested the direct-message list and thread-open flow: the `members array-contains uid` inbox query succeeds for a member; the exact length-prefixed create-first flow opens a new thread and reopens it from the other member; stranger/unfiltered reads, spoofed senders, banned senders, overlength messages and post-unfriend writes are denied. Pac-Man mode/difficulty mapping, Stage 1/no-revive metadata, and rejection of unclassified historical scores also pass.
 - Fresh-seed Firebase Emulator browser smoke passed: UI sign-in as both friends, new-thread creation, message exchange and reopen across account switches, expired-message hiding, profile-card links, 390×844 mobile navigation, no Pac-Man Legacy UI, and cloud-score handling for zero/new/lower/equal-best results.
+- Role/security smoke passes: bootstrap-code gate and first-profile race, member/viewer/admin/operator rank limits, server-only role/ban mutations, viewer notification inspection, immutable notification creation/expiry age, legacy restore date/hash retention, and SHA-1 migration/reset sync.
 - Server protocol smoke-tested: TTT win/turn validation, RPS rounds/reveals/match winner,
   match-room abuse filter, invite relay, leave handling — see `server/smoke.cjs`.
 - Fair Copies viewer: streams bytes from Google Drive with a live progress bar + big
   percentage, then hands a same-origin **blob URL** to the embedded `pdfjs6` viewer
   (find tools, page nav, zoom, thumbnails). Drive CORS/key never leaks into the iframe.
-- SHA-1 legacy passwords: on first successful SHA-1 verification (performed server-side by
-  `POST /verify-password` on the Render service) the stored hash is transparently rewritten to
-  SHA-256. Hash verification never touches Firestore from the client; Firebase Auth remains the
-  credential authority for every sign-in.
+- SHA-1 legacy passwords: `POST /verify-password` verifies the legacy digest server-side but does
+  not mutate it. Only after Firebase Auth accepts the same password does the client request the
+  authenticated `POST /password/migrate` route to transactionally replace a matching SHA-1 digest
+  with SHA-256. Password-reset completion similarly reauthenticates with the new password before
+  syncing the digest. Client code never reads the `secrets` collection, and no plaintext recovery is
+  attempted.

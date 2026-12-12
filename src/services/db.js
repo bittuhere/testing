@@ -16,7 +16,7 @@ import {
   EmailAuthProvider,
 } from 'firebase/auth'
 import {
-  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc,
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot,
   query, where, orderBy, limit as qLimit, arrayUnion, runTransaction, increment, writeBatch,
 } from 'firebase/firestore'
 
@@ -40,10 +40,56 @@ const err = (userMessage, cause) => {
 // A bounded 60 s operation window accommodates Render cold starts (UptimeRobot
 // reduces them, but cannot guarantee a warm process during deploys/outages).
 const RENDER_SOCKET_ACK_TIMEOUT_MS = 60_000
+const ROLE_LEVEL = Object.freeze({ member: 0, viewer: 1, admin: 2, operator: 3 })
+const validRole = (value) => Object.hasOwn(ROLE_LEVEL, String(value || '').toLowerCase())
+const profileRole = (cur) => {
+  if (!cur) return 'member'
+  if (CONFIG.operators.includes(normalizeUsername(cur.username || ''))) return 'operator'
+  const role = String(cur.role || '').toLowerCase()
+  return validRole(role) ? role : 'member'
+}
+const roleAtLeast = (role, minimum) => (ROLE_LEVEL[role] ?? -1) >= (ROLE_LEVEL[minimum] ?? 99)
 
 /** Operator check that also honours CONFIG.operators (covers legacy accounts without role set). */
-const isOperatorProfile = (cur) =>
-  !!cur && (cur.role === 'operator' || CONFIG.operators.includes(normalizeUsername(cur.username || '')))
+const isOperatorProfile = (cur) => !!cur && profileRole(cur) === 'operator'
+
+/** Authenticated HTTP bridge to the trusted Arcade Hub server. */
+async function requestArcadeServer(path, { method = 'GET', body, authRequired = true } = {}) {
+  const base = String(CONFIG.socketUrl || '').replace(/\/+$/, '')
+  if (!/^https?:\/\//i.test(base)) throw err('The authenticated Arcade Hub server is not configured.')
+  const headers = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (authRequired) {
+    const user = auth?.currentUser
+    if (!user) throw err('Sign in again to continue.')
+    try { headers.Authorization = `Bearer ${await user.getIdToken()}` }
+    catch (error) { throw err('Your sign-in could not be verified. Sign in again and retry.', error) }
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), RENDER_SOCKET_ACK_TIMEOUT_MS)
+  let response
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError') throw err('The Arcade Hub server took too long to respond. Please retry in a moment.', error)
+    throw err('Could not reach the Arcade Hub server. Please retry in a moment.', error)
+  } finally {
+    clearTimeout(timer)
+  }
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || data?.ok === false) {
+    const failure = err(String(data?.error || `The server request failed (${response.status}).`))
+    failure.status = response.status
+    failure.code = data?.code || ''
+    throw failure
+  }
+  return data
+}
 
 export const mode = isFirebaseConfigured ? 'firebase' : 'local'
 
@@ -83,6 +129,14 @@ const lsSecrets = () => lsRead(LS.secrets, {})
 const lsUsernames = () => lsRead(LS.usernames, {})
 const uid = () => 'u_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8)
 const now = () => Date.now()
+const timestampValue = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (value && typeof value.toMillis === 'function') return value.toMillis()
+  if (value instanceof Date) return value.getTime()
+  return 0
+}
+const notificationCreatedAt = (note) => timestampValue(note?.createdAt) || timestampValue(note?.ts) || 0
+const notificationDisplayAt = (note) => timestampValue(note?.ts) || notificationCreatedAt(note)
 
 // ════════════════════════════════════════════════════════════════════════════
 // AUTH & PROFILES
@@ -94,7 +148,7 @@ function publicProfile(p) {
   const username = normalizeUsername(rest.username || '')
   return {
     ...rest,
-    role: CONFIG.operators.includes(username) ? 'operator' : 'user',
+    role: profileRole({ ...rest, username }),
     banned: rest.banned === true,
     verified: rest.verified !== false,
     online: rest.online === true,
@@ -162,7 +216,7 @@ function buildProfile({ uid: uid_, username, email, provider }) {
   // intentionally omit role, ban, verification and presence fields: those may
   // only be derived from trusted policy or written by the authenticated server.
   if (!isFirebaseConfigured) Object.assign(profile, {
-    role: CONFIG.operators.includes(profile.username) ? 'operator' : 'user',
+    role: CONFIG.operators.includes(profile.username) ? 'operator' : 'member',
     banned: false,
     verified: true,
     online: false,
@@ -171,7 +225,16 @@ function buildProfile({ uid: uid_, username, email, provider }) {
   return profile
 }
 
-export async function signUpWithEmail({ username, email, password }) {
+export async function registrationBootstrapStatus() {
+  if (!isFirebaseConfigured) return { needsOperatorCode: false, operatorCodeConfigured: false, available: true }
+  try {
+    return { ...(await requestArcadeServer('/registration/status', { authRequired: false })), available: true }
+  } catch (error) {
+    return { needsOperatorCode: false, operatorCodeConfigured: false, available: false, error: error?.userMessage || 'Registration service unavailable.' }
+  }
+}
+
+export async function signUpWithEmail({ username, email, password, operatorCode = '' }) {
   const u = normalizeUsername(username)
   const em = String(email || '').trim().toLowerCase()
   if (!(await usernameAvailable(u))) throw err('That username is already taken. Try another one.')
@@ -193,7 +256,8 @@ export async function signUpWithEmail({ username, email, password }) {
     return publicProfile(profile)
   }
 
-  // Real signup — Firebase Auth creates the account, we add our own records
+  // Firebase Auth owns credentials; the authenticated server atomically creates
+  // the profile and username, enforcing the first-profile OPERATOR_CODE gate.
   let cred
   try {
     cred = await createUserWithEmailAndPassword(auth, em, password)
@@ -204,27 +268,29 @@ export async function signUpWithEmail({ username, email, password }) {
     throw err(e?.message || 'Could not create your account. Please try again.', e)
   }
   const profile = buildProfile({ uid: cred.user.uid, username: u, email: em, provider: 'password' })
+  let registration
   try {
-    await setDoc(doc(db, 'users', cred.user.uid), profile)
-    // No client-side password hash — Firebase Auth is the credential store.
-    // Legacy appHash (SHA-1) records are verified/migrated server-side only.
-    await setDoc(doc(db, 'usernames', u), { uid: cred.user.uid, createdAt: now() })
-    // emailIndex is server-side only — the Render server resolves identifiers via users.email (admin).
-  } catch (e) {
-    // Roll back the auth account so a dangling auth user doesn't block retries
-    try { await cred.user.delete() } catch { /* best effort */ }
-    throw err('Could not finish setting up your account (profile write failed). Please try again.', e)
+    registration = await requestArcadeServer('/registration/complete', {
+      method: 'POST',
+      body: { username: u, email: em, provider: 'password', operatorCode: String(operatorCode || '') },
+    })
+  } catch (error) {
+    // Avoid leaving a dangling Auth account if the profile/bootstrap transaction
+    // was rejected. This does not touch any legacy account or password digest.
+    try { await cred.user.delete() } catch { try { await signOut(auth) } catch { /* best effort */ } }
+    throw error?.userMessage ? error : err('Could not finish setting up your account. Please try again.', error)
   }
-  return publicProfile(profile)
+  return (await getProfile(cred.user.uid).catch(() => null))
+    || publicProfile({ ...profile, role: registration.role || 'member' })
 }
 
 /**
  * Resolve an identifier (username or email) to { profile, email } without
  * ever creating or probing accounts. Returns null when unknown.
  */
-/** Ask the trusted multiplayer server to resolve the identifier and verify the
- * app-level hash (transparently upgrading SHA-1 → SHA-256 on success).
- * The client never reads the secrets collection directly. */
+/** Ask the trusted server to resolve the identifier and verify the app hash.
+ * SHA-1 migration is requested only after Firebase Auth accepts the password;
+ * the client never reads the server-only secrets collection. */
 async function verifyPasswordGate(id, password) {
   if (!CONFIG.socketUrl) return { denied: false, email: null }
   try {
@@ -240,6 +306,7 @@ async function verifyPasswordGate(id, password) {
       denied: false,
       email: typeof data?.email === 'string' ? data.email : null,
       providers: Array.isArray(data?.providers) ? data.providers : null,
+      migrationRequired: data?.migrationRequired === true,
     }
   } catch {
     return { denied: false, email: null, providers: null } // unreachable — Firebase decides
@@ -272,8 +339,8 @@ export async function signInWithIdentifier(identifier, password) {
   }
 
   // Legacy hash gate: the server resolves the identifier and verifies the
-  // app-level SHA-1/SHA-256 hash (migrating SHA-1 → SHA-256 transparently),
-  // returning the account's email for Firebase Auth. Secrets stay server-side.
+  // app-level SHA-1/SHA-256 hash, returning the account's email for Firebase Auth.
+  // The migration request below runs only after Firebase Auth also succeeds.
   const gate = await verifyPasswordGate(id, password)
   if (gate.denied) throw err('Incorrect password. Please try again.')
 
@@ -283,6 +350,16 @@ export async function signInWithIdentifier(identifier, password) {
   }
   try {
     const cred = await signInWithEmailAndPassword(auth, emailToUse, password)
+    if (gate.migrationRequired) {
+      // Only migrate after Firebase Auth has accepted the same password. If the
+      // server is temporarily offline, keep the login successful and retry on a
+      // later password login; never mutate the legacy digest from the client.
+      try {
+        await requestArcadeServer('/password/migrate', { method: 'POST', body: { password } })
+      } catch (migrationError) {
+        console.warn('[auth] legacy password hash migration deferred:', migrationError?.code || migrationError?.status || 'server-unavailable')
+      }
+    }
     const profile = await getProfile(cred.user.uid)
     if (!profile) {
       try { await signOut(auth) } catch { /* ignore */ }
@@ -311,6 +388,18 @@ export async function signInWithIdentifier(identifier, password) {
   }
 }
 
+/** Complete the server-side SHA-256 app-hash update after Firebase accepts a reset. */
+export async function finishPasswordReset(password) {
+  if (!isFirebaseConfigured) throw err('Password sync requires the authenticated Arcade Hub server.')
+  const clean = String(password || '')
+  if (!clean || clean.length > 128) throw err('The new password is invalid.')
+  const result = await requestArcadeServer('/password/reset-finish', {
+    method: 'POST',
+    body: { password: clean },
+  })
+  return { ...result, synced: result?.ok === true && result?.stored === true }
+}
+
 export async function signInWithGoogle() {
   if (!isFirebaseConfigured) {
     // Local demo: simulate a Google session that must still pick a username+password
@@ -333,7 +422,7 @@ export async function signInWithGoogle() {
 }
 
 /** After any first-time Google sign-in, the user must still pick a username + password. */
-export async function completeGoogleProfile({ username, password }) {
+export async function completeGoogleProfile({ username, password, operatorCode = '' }) {
   const u = normalizeUsername(username)
   if (!(await usernameAvailable(u))) throw err('That username is already taken. Try another one.')
 
@@ -354,14 +443,12 @@ export async function completeGoogleProfile({ username, password }) {
   if (!user) throw err('Your Google session expired. Please sign in again.')
   const email = (user.email || '').toLowerCase()
   const profile = buildProfile({ uid: user.uid, username: u, email, provider: 'google' })
-  try {
-    await setDoc(doc(db, 'users', user.uid), profile)
-    await setDoc(doc(db, 'usernames', u), { uid: user.uid, createdAt: now() })
-    // emailIndex is server-side only — the Render server resolves identifiers via users.email (admin).
-    // Password is linked into Firebase Auth below (linkWithCredential) — nothing else to store.
-  } catch (e) {
-    throw err('Could not create your profile. Please try again.', e)
-  }
+  const registration = await requestArcadeServer('/registration/complete', {
+    method: 'POST',
+    body: { username: u, email, provider: 'google', operatorCode: String(operatorCode || '') },
+  })
+  const savedProfile = (await getProfile(user.uid).catch(() => null))
+    || publicProfile({ ...profile, role: registration.role || 'member' })
   let passwordLinked = true
   try {
     await linkWithCredential(user, EmailAuthProvider.credential(email, password))
@@ -380,7 +467,7 @@ export async function completeGoogleProfile({ username, password }) {
       console.warn('[auth] Password linking failed:', code, e)
     }
   }
-  return { ...publicProfile(profile), passwordLinked }
+  return { ...savedProfile, passwordLinked }
 }
 
 export async function signOutUser() {
@@ -418,10 +505,19 @@ export function subscribeAuth(cb) {
       window.removeEventListener('storage', handler)
     }
   }
-  return onAuthStateChanged(auth, async (user) => {
-    if (!user) return cb(null)
-    try { cb(await getProfile(user.uid)) } catch (e) { console.error('[auth] could not load profile:', e); cb(null) }
+  let stopProfile = null
+  const stopAuth = onAuthStateChanged(auth, (user) => {
+    stopProfile?.()
+    stopProfile = null
+    if (!user) { cb(null); return }
+    stopProfile = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+      cb(snap.exists() ? publicProfile({ ...snap.data(), uid: snap.id }) : null)
+    }, (error) => {
+      console.error('[auth] could not subscribe to profile:', error)
+      cb(null)
+    })
   })
+  return () => { stopProfile?.(); stopAuth() }
 }
 
 export function getCurrentProfileAsync() { return thisGetCurrent() }
@@ -1167,9 +1263,10 @@ export async function sendDirectMessage(friendUid, rawText) {
 export async function sendGlobalNotification({ title, body }) {
   const cur = await thisGetCurrent()
   if (!isOperatorProfile(cur)) throw err('Only the operator can broadcast global notifications.')
+  const createdAt = now()
   const note = {
-    scope: 'global', targets: [], title: String(title).slice(0, 120), body: String(body).slice(0, 500),
-    createdBy: cur.username, ts: now(), readBy: [],
+    scope: 'global', type: 'global', targets: [], title: String(title).slice(0, 120), body: String(body).slice(0, 500),
+    createdBy: cur.username, createdByUid: cur.uid, ts: createdAt, createdAt, readBy: [],
   }
   if (!isFirebaseConfigured) {
     const id = uid()
@@ -1179,19 +1276,21 @@ export async function sendGlobalNotification({ title, body }) {
     window.dispatchEvent(new Event('ah:notifications'))
     return { id, push: { ok: false, reason: 'local-demo' } }
   }
-  const ref = await addDoc(collection(db, 'notifications'), note)
-  const push = await dispatchGlobalNotificationPush({ notificationId: ref.id })
-  return { id: ref.id, push }
+  const saved = await requestArcadeServer('/admin/notifications/global', { method: 'POST', body: { title: note.title, body: note.body } })
+  const push = await dispatchGlobalNotificationPush({ notificationId: saved.id })
+  return { id: saved.id, push }
 }
 
 export async function sendPrivateNotification({ targetUids, title, body, type = 'private' }) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in required.')
-  const targets = [...new Set(targetUids)].filter(Boolean)
+  if (!roleAtLeast(profileRole(cur), 'admin')) throw err('Admins may send private notifications only.')
+  const targets = [...new Set((targetUids || []).filter(Boolean))]
   if (!targets.length) throw err('Pick at least one player.')
+  const createdAt = now()
   const note = {
     scope: 'private', targets, type, title: String(title).slice(0, 120), body: String(body).slice(0, 500),
-    createdBy: cur.username, ts: now(), readBy: [],
+    createdBy: cur.username, createdByUid: cur.uid, ts: createdAt, createdAt, readBy: [],
   }
   if (!isFirebaseConfigured) {
     const all = lsRead(LS.notifications, [])
@@ -1200,19 +1299,23 @@ export async function sendPrivateNotification({ targetUids, title, body, type = 
     window.dispatchEvent(new Event('ah:notifications'))
     return
   }
-  await addDoc(collection(db, 'notifications'), note)
+  await requestArcadeServer('/admin/notifications/private', {
+    method: 'POST',
+    body: { targetUids: targets, title: note.title, body: note.body },
+  })
 }
 
 /** Game invite notification — sent from the Friends page. */
 export async function sendGameInvite({ targetUid, gameId, gameName, roomCode }) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to invite players.')
+  const createdAt = now()
   const note = {
     scope: 'private', targets: [targetUid], type: 'invite',
     title: `${cur.username} invited you to play ${gameName}`,
     body: roomCode ? `Tap to join the match. Room code: ${roomCode}` : `Tap to open ${gameName} and create a room to play together.`,
     roomCode: roomCode || null, gameId,
-    createdBy: cur.username, ts: now(), readBy: [],
+    createdBy: cur.username, createdByUid: cur.uid, ts: createdAt, createdAt, readBy: [],
   }
   if (!isFirebaseConfigured) {
     const all = lsRead(LS.notifications, [])
@@ -1227,23 +1330,29 @@ export async function sendGameInvite({ targetUid, gameId, gameName, roomCode }) 
 export async function listMyNotifications(max = 60) {
   const cur = await thisGetCurrent()
   if (!cur) return { global: [], private: [] }
+  const safeMax = Math.max(1, Math.min(100, Number(max) || 60))
   const cutoff = now() - 90 * 24 * 60 * 60 * 1000
   if (!isFirebaseConfigured) {
-    const all = lsRead(LS.notifications, []).filter((n) => n.ts >= cutoff)
+    const all = lsRead(LS.notifications, [])
+      .filter((n) => notificationCreatedAt(n) >= cutoff)
+      .map((n) => ({ ...n, ts: notificationDisplayAt(n), createdAt: notificationCreatedAt(n) }))
     return {
-      global: all.filter((n) => n.scope === 'global').sort((a, b) => b.ts - a.ts).slice(0, max),
-      private: all.filter((n) => n.scope === 'private' && (n.targets || []).includes(cur.uid)).sort((a, b) => b.ts - a.ts).slice(0, max),
+      global: all.filter((n) => n.scope === 'global').sort((a, b) => b.ts - a.ts).slice(0, safeMax),
+      private: all.filter((n) => n.scope === 'private' && (n.targets || []).includes(cur.uid)).sort((a, b) => b.ts - a.ts).slice(0, safeMax),
     }
   }
   const col = collection(db, 'notifications')
   const [g, p] = await Promise.all([
-    getDocs(query(col, where('scope', '==', 'global'), qLimit(max))),
-    getDocs(query(col, where('targets', 'array-contains', cur.uid), qLimit(max))),
+    getDocs(query(col, where('scope', '==', 'global'), orderBy('ts', 'desc'), qLimit(safeMax))),
+    getDocs(query(col, where('targets', 'array-contains', cur.uid), orderBy('ts', 'desc'), qLimit(safeMax))),
   ])
-  const norm = (d) => ({ id: d.id, ...d.data() })
+  const norm = (d) => {
+    const data = d.data()
+    return { id: d.id, ...data, ts: notificationDisplayAt(data), createdAt: notificationCreatedAt(data) }
+  }
   return {
-    global: g.docs.map(norm).filter((n) => n.ts >= cutoff).sort((a, b) => b.ts - a.ts),
-    private: p.docs.map(norm).filter((n) => n.ts >= cutoff).sort((a, b) => b.ts - a.ts),
+    global: g.docs.map(norm).filter((n) => n.createdAt >= cutoff).sort((a, b) => b.ts - a.ts),
+    private: p.docs.map(norm).filter((n) => n.createdAt >= cutoff).sort((a, b) => b.ts - a.ts),
   }
 }
 
@@ -1339,12 +1448,12 @@ export async function unreadNotificationCount() {
   const col = collection(db, 'notifications')
   const cutoff = nowTs - 90 * 24 * 3600 * 1000
   const [g, p] = await Promise.all([
-    getDocs(query(col, where('scope', '==', 'global'), qLimit(25))),
-    getDocs(query(col, where('targets', 'array-contains', cur.uid), qLimit(25))),
+    getDocs(query(col, where('scope', '==', 'global'), orderBy('ts', 'desc'), qLimit(25))),
+    getDocs(query(col, where('targets', 'array-contains', cur.uid), orderBy('ts', 'desc'), qLimit(25))),
   ])
   const count = [...g.docs, ...p.docs].filter((d) => {
     const data = d.data()
-    return (data.ts || 0) >= cutoff && !(data.readBy || []).includes(cur.uid)
+    return notificationCreatedAt(data) >= cutoff && !(data.readBy || []).includes(cur.uid)
   }).length
   badgeCache = { uid: cur.uid, at: nowTs, value: count }
   return count
@@ -1363,16 +1472,15 @@ export async function getSiteSettings() {
 }
 
 export async function setSiteSettings(partial) {
-  const cur = await thisGetCurrent()
-  if (!isOperatorProfile(cur)) throw err('Only the operator can change site settings.')
+  await requireOperator()
   if (!isFirebaseConfigured) {
     const next = { ...lsRead(LS.settings, {}), ...partial, updatedAt: now() }
     lsWrite(LS.settings, next)
     window.dispatchEvent(new Event('ah:settings'))
     return next
   }
-  await setDoc(doc(db, 'settings', 'global'), { ...partial, updatedAt: now() }, { merge: true })
-  return getSiteSettings()
+  const result = await requestArcadeServer('/admin/settings', { method: 'PATCH', body: partial })
+  return result.settings || getSiteSettings()
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1397,39 +1505,78 @@ export async function saveContactMessage({ name, email, subject, message }) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// ADMIN (operator only — enforced by UI + Firestore rules)
+// ADMIN (server-authorized role endpoints; local demo mirrors the role checks)
 // ════════════════════════════════════════════════════════════════════════════
-async function requireOperator() {
+async function requireAdminRole(minimumRole = 'viewer') {
   const cur = await thisGetCurrent()
-  if (!isOperatorProfile(cur)) throw err('This area is restricted to the operator.')
+  if (!cur || !roleAtLeast(profileRole(cur), minimumRole)) {
+    throw err(`${minimumRole[0].toUpperCase()}${minimumRole.slice(1)} role or higher is required for this action.`)
+  }
   return cur
 }
 
+async function requireOperator() { return requireAdminRole('operator') }
+
 export async function adminListUsers({ search = '', max = 60 } = {}) {
-  await requireOperator()
+  await requireAdminRole('viewer')
   const qtext = String(search || '').trim().toLowerCase()
+  const safeMax = Math.max(1, Math.min(100, Number(max) || 60))
   if (!isFirebaseConfigured) {
     let users = Object.values(lsUsers()).map(publicProfile)
     if (qtext) users = users.filter((u) => u.username.includes(qtext) || (u.email || '').includes(qtext))
-    return users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, max)
+    return users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, safeMax)
   }
-  if (qtext) {
-    const snap = await getDocs(query(collection(db, 'usernames'), where('__name__', '>=', qtext), where('__name__', '<=', qtext + ''), qLimit(max)))
-    const out = []
-    for (const d of snap.docs) { const p = await getProfile(d.data().uid); if (p) out.push(p) }
-    return out
+  const params = new URLSearchParams({ max: String(safeMax) })
+  if (qtext) params.set('search', qtext)
+  const result = await requestArcadeServer(`/admin/users?${params}`)
+  return Array.isArray(result.users) ? result.users : []
+}
+
+export async function adminSetRole(uid_, requestedRole) {
+  const actor = await requireAdminRole('admin')
+  const role = String(requestedRole || '').toLowerCase()
+  if (!validRole(role)) throw err('Choose member, viewer, admin, or operator.')
+  if (!isFirebaseConfigured) {
+    const users = lsUsers()
+    const target = users[uid_]
+    if (!target) throw err('That player profile was not found.')
+    const actorRole = profileRole(actor)
+    const targetRole = profileRole(target)
+    if (actorRole !== 'operator' && (!roleAtLeast(actorRole, 'admin') || ROLE_LEVEL[targetRole] >= ROLE_LEVEL.admin || ROLE_LEVEL[role] >= ROLE_LEVEL.admin)) {
+      throw err('Admins can assign member or viewer only to members and viewers.')
+    }
+    if (actor.uid === uid_ && targetRole === 'operator' && role !== 'operator') throw err('You cannot remove your own operator access here.')
+    target.role = role
+    target.roleUpdatedAt = now()
+    target.roleUpdatedBy = actor.uid
+    lsWrite(LS.users, users)
+    window.dispatchEvent(new Event('ah:auth'))
+    return { uid: uid_, role }
   }
-  const snap = await getDocs(query(collection(db, 'users'), qLimit(max)))
-  return snap.docs.map((d) => ({ uid: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  const result = await requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}/role`, { method: 'PATCH', body: { role } })
+  return { uid: result.uid, role: result.role }
 }
 
 export async function adminSetBanned(uid_, banned) {
-  await requireOperator()
+  const actor = await requireAdminRole('admin')
   if (!isFirebaseConfigured) {
-    const users = lsUsers(); if (users[uid_]) { users[uid_].banned = !!banned; users[uid_].online = !banned }
-    lsWrite(LS.users, users); return
+    const users = lsUsers()
+    const target = users[uid_]
+    if (!target) throw err('That player profile was not found.')
+    if (actor.uid === uid_) throw err('You cannot ban your own account.')
+    const actorRole = profileRole(actor)
+    const targetRole = profileRole(target)
+    if (actorRole !== 'operator' && (!roleAtLeast(actorRole, 'admin') || ROLE_LEVEL[targetRole] >= ROLE_LEVEL.admin)) {
+      throw err('Admins can manage only members and viewers.')
+    }
+    target.banned = banned === true
+    if (target.banned) { target.online = false; target.lastSeen = now() }
+    target.moderationUpdatedAt = now()
+    target.moderationUpdatedBy = actor.uid
+    lsWrite(LS.users, users)
+    return { uid: uid_, banned: target.banned }
   }
-  await updateDoc(doc(db, 'users', uid_), { banned: !!banned })
+  return requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}/ban`, { method: 'PATCH', body: { banned: banned === true } })
 }
 
 export async function adminDeleteUser(uid_) {
@@ -1441,15 +1588,11 @@ export async function adminDeleteUser(uid_) {
     const secrets = lsSecrets(); delete secrets[uid_]; lsWrite(LS.secrets, secrets)
     return
   }
-  const profile = await getProfile(uid_)
-  await deleteDoc(doc(db, 'users', uid_))
-  await deleteDoc(doc(db, 'secrets', uid_)).catch(() => {}) // needs service account — handled by server on next login; harmless no-op if denied
-  if (profile?.username) await deleteDoc(doc(db, 'usernames', profile.username)).catch(() => {})
-  return { note: 'Firestore records deleted. Delete the Firebase Auth user (and any secrets doc) from the Firebase Console, or via the Render service account.' }
+  return requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}`, { method: 'DELETE' })
 }
 
 export async function adminLeaderboardSnapshot() {
-  await requireOperator()
+  await requireAdminRole('viewer')
   const boardIds = ['flappy', 'snake', 'dino', ...PACMAN_LEADERBOARDS.map((board) => board.id)]
   const out = {}
   if (!isFirebaseConfigured) {
@@ -1464,16 +1607,8 @@ export async function adminLeaderboardSnapshot() {
     }
     return out
   }
-  for (const boardId of boardIds) {
-    const snap = await getDocs(collection(db, 'leaderboards', boardId, 'entries'))
-    const entries = snap.docs.map((item) => item.data()).filter((item) => Number(item.best) > 0)
-    out[boardId] = {
-      entries: entries.length,
-      plays: entries.reduce((sum, item) => sum + (Number(item.plays) || 0), 0),
-      top: entries.reduce((max, item) => Math.max(max, Number(item.best) || 0), 0),
-    }
-  }
-  return out
+  const result = await requestArcadeServer('/admin/leaderboards')
+  return result.boards || out
 }
 
 export async function adminDeleteLeaderboardEntry(gameId, uid_) {
@@ -1483,7 +1618,7 @@ export async function adminDeleteLeaderboardEntry(gameId, uid_) {
     lsWrite(LS.scores, lsRead(LS.scores, []).filter((s) => !(s.gameId === gameId && s.uid === uid_)))
     return
   }
-  await deleteDoc(doc(db, 'leaderboards', gameId, 'entries', uid_))
+  await requestArcadeServer(`/admin/leaderboards/${encodeURIComponent(gameId)}/entries/${encodeURIComponent(uid_)}`, { method: 'DELETE' })
 }
 
 export async function adminClearLeaderboard(gameId) {
@@ -1493,44 +1628,87 @@ export async function adminClearLeaderboard(gameId) {
     lsWrite(LS.scores, lsRead(LS.scores, []).filter((s) => s.gameId !== gameId))
     return
   }
-  const snap = await getDocs(collection(db, 'leaderboards', gameId, 'entries'))
-  const batch = writeBatch(db)
-  snap.docs.forEach((d) => batch.delete(d.ref))
-  await batch.commit()
+  await requestArcadeServer(`/admin/leaderboards/${encodeURIComponent(gameId)}`, { method: 'DELETE' })
 }
 
 export async function adminContactMessages(max = 30) {
-  await requireOperator()
-  if (!isFirebaseConfigured) return lsRead(LS.contact, []).slice(0, max)
-  const snap = await getDocs(query(collection(db, 'contactMessages'), qLimit(max)))
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts).slice(0, max)
+  await requireAdminRole('viewer')
+  const safeMax = Math.max(1, Math.min(100, Number(max) || 30))
+  if (!isFirebaseConfigured) return lsRead(LS.contact, []).slice(0, safeMax)
+  const result = await requestArcadeServer(`/admin/contact?max=${safeMax}`)
+  return Array.isArray(result.messages) ? result.messages : []
 }
 
-export async function adminStats() {
+export async function adminListNotifications({ limit = 60, cursor = '' } = {}) {
+  await requireAdminRole('viewer')
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 60))
+  if (!isFirebaseConfigured) {
+    const all = lsRead(LS.notifications, [])
+      .map((note) => ({ ...note, ts: notificationDisplayAt(note), createdAt: notificationCreatedAt(note) }))
+      .sort((a, b) => b.ts - a.ts)
+    const offset = Math.max(0, Number(cursor) || 0)
+    const items = all.slice(offset, offset + safeLimit)
+    return { items, nextCursor: offset + items.length < all.length ? String(offset + items.length) : null }
+  }
+  const params = new URLSearchParams({ limit: String(safeLimit) })
+  if (cursor) params.set('cursor', cursor)
+  const result = await requestArcadeServer(`/admin/notifications?${params}`)
+  return { items: Array.isArray(result.items) ? result.items : [], nextCursor: result.nextCursor || null }
+}
+
+export async function adminUpdateNotificationTimestamp(notificationId, ts) {
+  const actor = await requireAdminRole('admin')
+  const value = Number(ts)
+  if (!Number.isFinite(value) || Math.abs(value) > 8.64e15) throw err('Choose a valid date and time.')
+  if (!isFirebaseConfigured) {
+    const all = lsRead(LS.notifications, [])
+    const note = all.find((item) => item.id === notificationId)
+    if (!note) throw err('That notification no longer exists.')
+    if (note.createdAt == null) note.createdAt = notificationCreatedAt(note) || now()
+    note.ts = Math.trunc(value)
+    note.editedAt = now()
+    note.editedByUid = actor.uid
+    lsWrite(LS.notifications, all)
+    window.dispatchEvent(new Event('ah:notifications'))
+    return { id: notificationId, ts: note.ts, createdAt: note.createdAt }
+  }
+  const result = await requestArcadeServer(`/admin/notifications/${encodeURIComponent(notificationId)}/timestamp`, {
+    method: 'PATCH',
+    body: { ts: Math.trunc(value) },
+  })
+  return result
+}
+
+export async function adminRestoreLegacyAccount(payload) {
   await requireOperator()
+  if (!isFirebaseConfigured) throw err('Legacy account restoration requires Firebase Authentication and the trusted server.')
+  return requestArcadeServer('/admin/legacy-restore', { method: 'POST', body: payload })
+}
+
+export async function adminDashboard() {
+  await requireAdminRole('viewer')
   if (!isFirebaseConfigured) {
     const users = Object.values(lsUsers())
     const scores = lsRead(LS.scores, []).filter((item) => item?.gameId !== 'pacman' && Number(item.best) > 0)
+    const boards = await adminLeaderboardSnapshot()
     return {
-      users: users.length,
-      online: users.filter((u) => u.online).length,
-      banned: users.filter((u) => u.banned).length,
-      plays: scores.reduce((a, s) => a + (s.plays || 0), 0),
-      scoreEntries: scores.length,
-      contact: lsRead(LS.contact, []).length,
+      stats: {
+        users: users.length,
+        online: users.filter((u) => u.online).length,
+        banned: users.filter((u) => u.banned).length,
+        plays: scores.reduce((a, s) => a + (s.plays || 0), 0),
+        scoreEntries: scores.length,
+        contact: lsRead(LS.contact, []).length,
+      },
+      boards,
     }
   }
-  const usersSnap = await getDocs(query(collection(db, 'users'), qLimit(500)))
-  const users = usersSnap.docs.map((d) => d.data())
-  const lb = await adminLeaderboardSnapshot()
-  return {
-    users: users.length,
-    online: users.filter((u) => u.online).length,
-    banned: users.filter((u) => u.banned).length,
-    plays: Object.values(lb).reduce((a, g) => a + g.plays, 0),
-    scoreEntries: Object.values(lb).reduce((a, g) => a + g.entries, 0),
-    contact: (await adminContactMessages(100)).length,
-  }
+  const result = await requestArcadeServer('/admin/stats')
+  return { stats: result.stats || {}, boards: result.boards || {} }
+}
+
+export async function adminStats() {
+  return (await adminDashboard()).stats
 }
 
 export { isFirebaseConfigured }

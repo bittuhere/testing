@@ -51,7 +51,7 @@ function BottomNav({ profile }) {
 }
 
 export default function Layout({ children }) {
-  const { profile, isOperator, logout, unreadNotif, settings, mode } = useAuth()
+  const { profile, role, isOperator, canAccessAdmin, logout, unreadNotif, settings, mode } = useAuth()
   const { coins } = useArc()
   const { confirm } = useUI()
   const { authReady } = useAuth()
@@ -173,7 +173,7 @@ export default function Layout({ children }) {
                         <Avatar name={profile.username} color={profile.avatarColor} size={44} />
                         <div>
                           <strong>@{profile.username}</strong>
-                          {isOperator && <span className="operator-pill"><ShieldCheck size={11} /> Operator</span>}
+                          {role !== 'member' && <span className="operator-pill"><ShieldCheck size={11} /> {role[0].toUpperCase() + role.slice(1)}</span>}
                         </div>
                       </div>
                       {CONFIG.ads?.h5Ads && <button role="menuitem" onClick={() => navigate('/arc')}><Coins size={17} /> ArcCoins · {coins}</button>}
@@ -181,7 +181,7 @@ export default function Layout({ children }) {
                       <button role="menuitem" onClick={() => navigate('/notifications')}><Bell size={17} /> Notifications</button>
                       <button role="menuitem" onClick={() => navigate('/messages')}><MessageCircle size={17} /> Friend Messages</button>
                       <button role="menuitem" onClick={() => navigate('/friends')}><Users size={17} /> Friends</button>
-                      {isOperator && <button role="menuitem" className="menu-admin" onClick={() => navigate('/admin')}><ShieldCheck size={17} /> Admin Panel</button>}
+                      {canAccessAdmin && <button role="menuitem" className="menu-admin" onClick={() => navigate('/admin')}><ShieldCheck size={17} /> Admin Panel</button>}
                       <button role="menuitem" className="menu-danger" onClick={handleLogout}><LogOut size={17} /> Log out</button>
                     </div>
                   )}
@@ -209,7 +209,7 @@ export default function Layout({ children }) {
                 <Link to="/messages"><MessageCircle size={17} /> Friend Messages</Link>
                 {CONFIG.ads?.h5Ads && <Link to="/arc"><Coins size={17} /> ArcCoins · {coins}</Link>}
                 <Link to="/profile"><UserRound size={17} /> My Profile</Link>
-                {isOperator && <Link to="/admin"><ShieldCheck size={17} /> Admin Panel</Link>}
+                {canAccessAdmin && <Link to="/admin"><ShieldCheck size={17} /> Admin Panel</Link>}
                 <button className="mobile-logout" onClick={handleLogout}><LogOut size={17} /> Log out</button>
               </>
             ) : (
