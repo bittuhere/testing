@@ -12,6 +12,7 @@ import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
 import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
+import { enterLandscapeMode, exitLandscapeMode } from '../utils/immersive.js'
 import { sfx } from '../services/sfx.js'
 
 import FlappyBird from '../games/FlappyBird.jsx'
@@ -24,7 +25,7 @@ import RPSOnline from '../games/RPSOnline.jsx'
 
 import {
   Trophy, Volume2, VolumeX, RotateCcw, LogIn, ChevronRight, ListOrdered,
-  Maximize2, Minimize2, Gamepad2, ShieldCheck, ExternalLink, Sparkles, AlertTriangle, RefreshCw,
+  Maximize2, Gamepad2, ShieldCheck, ExternalLink, Sparkles, AlertTriangle, RefreshCw,
 } from 'lucide-react'
 
 const CANVAS_GAMES = { flappy: FlappyBird, snake: SnakeGame, dino: DinoGame, pacman: PacMan }
@@ -56,6 +57,8 @@ export default function GamePlayer() {
   const [reviveNonce, setReviveNonce] = useState(0)
   const [reviveIndex, setReviveIndex] = useState(0)
   const [reviveDismissed, setReviveDismissed] = useState(false)
+  const [orientationMessage, setOrientationMessage] = useState('')
+  const orientationSessionRef = useRef(null)
   const isPacMan = gameId === 'pacman'
   const [focus, setFocus] = useState(false)
   const isCanvas = !!CANVAS_GAMES[gameId]
@@ -225,13 +228,43 @@ export default function GamePlayer() {
     if (sfx.muted !== value) sfx.toggle()
     setSfxMuted(value)
   }, [])
+  const exitMinecraft = useCallback(() => {
+    setFocus(false)
+    navigate('/games')
+  }, [navigate])
+
+  const enterDinoFocus = useCallback(async () => {
+    const mobileOrTouch = window.matchMedia('(max-width: 860px), (pointer: coarse)').matches
+    const session = await enterLandscapeMode(stagePanelRef.current, { lockOrientation: mobileOrTouch })
+    orientationSessionRef.current = session
+    setOrientationMessage(session.orientationError || session.fullscreenError || '')
+    setFocus(true)
+    return session
+  }, [])
+
+  const leaveDinoFocus = useCallback(async () => {
+    const session = orientationSessionRef.current
+    orientationSessionRef.current = null
+    await exitLandscapeMode(session)
+    setOrientationMessage('')
+    setFocus(false)
+  }, [])
+
   const startCanvasGame = useCallback(() => {
     setReviveIndex(0)
     setReviveNonce(0)
     setReviveDismissed(false)
-    if (gameId === 'dino' || gameId === 'pacman') setStartNonce((n) => n + 1)
+    if (gameId === 'dino') {
+      void (async () => {
+        await enterDinoFocus()
+        setStartNonce((nonce) => nonce + 1)
+        setPhase('playing')
+      })()
+      return
+    }
+    if (gameId === 'pacman') setStartNonce((nonce) => nonce + 1)
     setPhase('playing')
-  }, [gameId])
+  }, [gameId, enterDinoFocus])
 
   useEffect(() => {
     if (phase !== 'idle' || gameId !== 'dino') return undefined
@@ -244,23 +277,44 @@ export default function GamePlayer() {
     return () => window.removeEventListener('keydown', onStartKey)
   }, [gameId, phase, startCanvasGame])
 
-  // Immersive focus mode: once a game starts, the stage takes over the viewport
-  const exitFocus = useCallback(() => { setFocus(false) }, [])
-  const toggleFocus = useCallback(() => setFocus((f) => !f), [])
+  // Immersive focus mode: Dino requests native fullscreen from the same user
+  // gesture that starts the run; browsers then rotate the actual screen.
+  const exitFocus = useCallback(() => {
+    if (gameId === 'dino') { void leaveDinoFocus(); return }
+    setFocus(false)
+  }, [gameId, leaveDinoFocus])
+  const toggleFocus = useCallback(() => {
+    if (gameId !== 'dino') { setFocus((current) => !current); return }
+    if (focus) void leaveDinoFocus()
+    else void enterDinoFocus()
+  }, [gameId, focus, enterDinoFocus, leaveDinoFocus])
   useEffect(() => {
     if (phase === 'playing') setFocus(true)
     else if (gameId === 'pacman' && phase === 'idle') setFocus(false)
   }, [gameId, phase])
 
   useEffect(() => {
-    if (gameId !== 'dino' || !focus || phase !== 'playing' || !window.matchMedia('(max-width: 860px)').matches) return undefined
-    const orientation = window.screen?.orientation
-    orientation?.lock?.('landscape').catch?.(() => {})
-    return () => { orientation?.unlock?.() }
-  }, [gameId, focus, phase])
+    if (gameId !== 'dino') return undefined
+    const onFullscreenChange = () => {
+      const session = orientationSessionRef.current
+      if (session && document.fullscreenElement !== stagePanelRef.current) {
+        orientationSessionRef.current = null
+        void exitLandscapeMode(session)
+        setOrientationMessage('')
+        setFocus(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [gameId])
+  useEffect(() => () => {
+    const session = orientationSessionRef.current
+    orientationSessionRef.current = null
+    void exitLandscapeMode(session)
+  }, [])
   useEffect(() => {
     if (!focus) return undefined
-    const onKey = (e) => { if (e.code === 'Escape') exitFocus() }
+    const onKey = (event) => { if (event.code === 'Escape') exitFocus() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [focus, exitFocus])
@@ -291,8 +345,8 @@ export default function GamePlayer() {
 
       <div className={`game-page${focus ? ' game-focus' : ''}`}>
         {/* ── Stage ── */}
-        <div className={`game-stage-panel${focus ? ' focus-active' : ''}${gameId === 'dino' ? ' dino-stage' : ''}`} ref={stagePanelRef}>
-          <div className="game-stage-head">
+        <div className={`game-stage-panel${focus ? ' focus-active' : ''}${gameId === 'dino' ? ' dino-stage' : ''}${gameId === 'minecraft' ? ' minecraft-game-stage' : ''}`} ref={stagePanelRef}>
+          {gameId !== 'minecraft' && <div className="game-stage-head">
             <div className="game-stage-title">
               <Gamepad2 size={19} />
               <strong>{game.name}</strong>
@@ -317,11 +371,12 @@ export default function GamePlayer() {
                 <button className="icon-btn small focus-toggle" onClick={toggleFocus} aria-label="Enter focus mode" title="Focus mode"><Maximize2 size={17} /></button>
               )}
             </div>
-          </div>
+          </div>}
+          {gameId === 'dino' && orientationMessage && <p className="landscape-mode-note" role="status">{orientationMessage}</p>}
 
           {/* Minecraft embed */}
           {gameId === 'minecraft' ? (
-            <MinecraftEmbed />
+            <MinecraftEmbed fullscreenElementRef={stagePanelRef} onExit={exitMinecraft} onImmersiveChange={setFocus} />
           ) : InlineGame ? (
             <div className="inline-game-wrap"><InlineGame /></div>
           ) : (
@@ -487,9 +542,10 @@ function formatMB(bytes) {
   return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`
 }
 
-function MinecraftEmbed() {
+function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
   const wrapRef = useRef(null)
   const iframeRef = useRef(null)
+  const orientationSessionRef = useRef(null)
   const [phase, setPhase] = useState('loading') // loading | launching | ready | error
   const [progress, setProgress] = useState(0)
   const [bytes, setBytes] = useState(0)
@@ -500,6 +556,7 @@ function MinecraftEmbed() {
   const [fromCache, setFromCache] = useState(false)
   const [bootStatus, setBootStatus] = useState('')
   const [errorReason, setErrorReason] = useState('download')
+  const [entered, setEntered] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenError, setFullscreenError] = useState('')
   const src = `${import.meta.env.BASE_URL}games/minecraft/index.html`
@@ -517,39 +574,47 @@ function MinecraftEmbed() {
     if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
     if (readyPollRef.current) clearTimeout(readyPollRef.current)
     if (blobRef.current) URL.revokeObjectURL(blobRef.current)
+    const session = orientationSessionRef.current
+    orientationSessionRef.current = null
+    void exitLandscapeMode(session)
   }, [])
 
   useEffect(() => {
     const syncFullscreen = () => {
-      const active = document.fullscreenElement === wrapRef.current
+      const element = fullscreenElementRef?.current || wrapRef.current
+      const active = document.fullscreenElement === element
       setIsFullscreen(active)
-      if (!active) {
-        try { window.screen?.orientation?.unlock?.() } catch { /* optional on desktop */ }
+      onImmersiveChange?.(active)
+      if (!active && orientationSessionRef.current) {
+        const session = orientationSessionRef.current
+        orientationSessionRef.current = null
+        void exitLandscapeMode(session)
       }
     }
     document.addEventListener('fullscreenchange', syncFullscreen)
     return () => document.removeEventListener('fullscreenchange', syncFullscreen)
-  }, [])
+  }, [fullscreenElementRef, onImmersiveChange])
 
-  const toggleFullscreen = useCallback(async () => {
-    const wrapper = wrapRef.current
-    if (!wrapper) return
+  const enterMinecraft = useCallback(async () => {
     setFullscreenError('')
-    try {
-      if (document.fullscreenElement === wrapper) {
-        await document.exitFullscreen()
-        return
-      }
-      if (!wrapper.requestFullscreen) {
-        setFullscreenError('Fullscreen is not supported by this browser. Try opening Minecraft in a new tab.')
-        return
-      }
-      await wrapper.requestFullscreen()
-      try { await window.screen?.orientation?.lock?.('landscape') } catch { /* rotate manually if this browser cannot lock orientation */ }
-    } catch {
-      setFullscreenError('Fullscreen was blocked by this browser. Try opening Minecraft in a new tab.')
-    }
-  }, [])
+    const element = fullscreenElementRef?.current || wrapRef.current
+    const mobileOrTouch = window.matchMedia('(max-width: 860px), (pointer: coarse)').matches
+    const session = await enterLandscapeMode(element, { lockOrientation: mobileOrTouch })
+    orientationSessionRef.current = session
+    setIsFullscreen(session.fullscreen)
+    onImmersiveChange?.(session.fullscreen)
+    setFullscreenError(session.orientationError || session.fullscreenError || '')
+    setEntered(true)
+  }, [fullscreenElementRef, onImmersiveChange])
+
+  const exitMinecraft = useCallback(async () => {
+    const session = orientationSessionRef.current
+    orientationSessionRef.current = null
+    await exitLandscapeMode(session)
+    setIsFullscreen(false)
+    onImmersiveChange?.(false)
+    onExit?.()
+  }, [onExit, onImmersiveChange])
 
   const handleFrameLoad = useCallback(() => {
     if (readyPollRef.current) clearTimeout(readyPollRef.current)
@@ -679,16 +744,10 @@ function MinecraftEmbed() {
 
   return (
     <div className="minecraft-wrap" ref={wrapRef}>
-      <div className="minecraft-topbar">
-        <span className="chip chip-single"><span className="dot-live" /> Minecraft 26.3 · Eaglercraft</span>
-        <div className="minecraft-actions">
-          <button type="button" className="icon-btn small" onClick={toggleFullscreen} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}>
-            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-          </button>
-          <a className="icon-btn small" href={src} target="_blank" rel="noreferrer" aria-label="Open in new tab" title="Open in new tab"><ExternalLink size={17} /></a>
-        </div>
-      </div>
-      {fullscreenError && <p className="mc-fullscreen-error" role="status">{fullscreenError}</p>}
+      <button type="button" className="mc-exit-float" onClick={exitMinecraft} aria-label="Exit Minecraft and return to Games" title="Exit Minecraft">
+        <span className="mc-exit-x" aria-hidden="true">×</span><span>EXIT</span>
+      </button>
+      {entered && fullscreenError && <p className="mc-fullscreen-error" role="status">{fullscreenError}</p>}
 
       <div className="minecraft-stage">
         {iframeSrc && (
@@ -749,6 +808,19 @@ function MinecraftEmbed() {
             <div className="mc-error-actions">
               <button className="btn btn-primary btn-lg" onClick={loadGame}><RefreshCw size={18} /> {errorReason === 'download' ? 'Retry download' : 'Retry client'}</button>
               <a className="btn btn-ghost" href={src} target="_blank" rel="noreferrer">Open directly <ExternalLink size={15} /></a>
+            </div>
+          </div>
+        )}
+        {!entered && phase !== 'error' && (
+          <div className="mc-entry-prompt" role="region" aria-label="Start Minecraft in landscape fullscreen">
+            <div className="mc-entry-card">
+              <span className="mc-entry-kicker">MINECRAFT · EAGLERCRAFT</span>
+              <h2>Ready to explore?</h2>
+              <p>Enter fullscreen for the world. On phones, Arcade Hub will switch to landscape when your browser allows it.</p>
+              <button type="button" className="btn btn-primary btn-lg" onClick={enterMinecraft}>
+                {isFullscreen ? 'RESUME MINECRAFT' : 'PLAY FULLSCREEN'}
+              </button>
+              {fullscreenError && <p className="mc-entry-note" role="status">{fullscreenError}</p>}
             </div>
           </div>
         )}

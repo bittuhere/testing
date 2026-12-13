@@ -195,6 +195,16 @@ try {
     tx.update(senderRef, { friendIds: firebase.firestore.FieldValue.arrayUnion('private_target') })
   }))
 
+  // Public/Admin leaderboard role hydration reads current role profiles in
+  // document-ID batches (the same query shape used by getLeaderboard).
+  const roleBatch = await member.collection('users')
+    .where(firebase.firestore.FieldPath.documentId(), 'in', ['member', 'admin', 'viewer'])
+    .get()
+  const currentRoles = new Map(roleBatch.docs.map((profile) => [profile.id, profile.data().role]))
+  assert.equal(currentRoles.get('member'), 'member')
+  assert.equal(currentRoles.get('admin'), 'admin')
+  assert.equal(currentRoles.get('viewer'), 'viewer')
+
   // Score writes must follow the app's transactional counter model, preserve or
   // improve best scores, and use the caller's actual role snapshot.
   const memberFlappy = doc(member, 'leaderboards', 'flappy', 'entries', 'member')
@@ -288,7 +298,7 @@ try {
   await assertSucceeds(updateDoc(doc(operator, 'settings', 'global'), { maintenance: true }))
   await assertFails(deleteDoc(doc(admin, 'leaderboards', 'flappy', 'entries', 'member')))
 
-  console.log('Firestore rules smoke passed: participant-only friend requests, pair-lock duplicate prevention and atomic reciprocal acceptance (including legacy requests), trusted role snapshots, monotonic ranked scores, read-only viewers, rank-aware moderation, notification privacy/timestamp safety, and operator-only settings/deletes.')
+  console.log('Firestore rules smoke passed: participant-only friend requests, pair-lock duplicate prevention and atomic reciprocal acceptance (including legacy requests), trusted snapshots plus batched current-role leaderboard hydration, monotonic ranked scores, read-only viewers, rank-aware moderation, notification privacy/timestamp safety, and operator-only settings/deletes.')
 } finally {
   await Promise.all(testApps.map((app) => app.delete().catch(() => {})))
   await env.cleanup()

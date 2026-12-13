@@ -1,16 +1,26 @@
 // Exercise the demo-mode (localStorage) data layer end-to-end in Node.
 process.env.VITE_FIREBASE_API_KEY = 'YOUR_TEST_KEY'
-import { JSDOM } from 'jsdom'
 
-const dom = new JSDOM('', { url: 'http://localhost/' })
+const makeStorage = () => {
+  const values = new Map()
+  return {
+    get length() { return values.size },
+    key(index) { return [...values.keys()][index] ?? null },
+    getItem(key) { return values.get(String(key)) ?? null },
+    setItem(key, value) { values.set(String(key), String(value)) },
+    removeItem(key) { values.delete(String(key)) },
+    clear() { values.clear() },
+  }
+}
 const g = globalThis
-g.window = dom.window
-g.localStorage = dom.window.localStorage
-g.sessionStorage = dom.window.sessionStorage
-g.document = dom.window.document
-g.navigator = dom.window.navigator
+const windowTarget = new EventTarget()
+g.window = windowTarget
+g.localStorage = makeStorage()
+g.sessionStorage = makeStorage()
 g.dispatchEvent = () => {}
-dom.window.dispatchEvent = () => {}
+windowTarget.localStorage = g.localStorage
+windowTarget.sessionStorage = g.sessionStorage
+windowTarget.location = { origin: 'http://localhost', href: 'http://localhost/' }
 
 const db = await import('../src/services/db.js')
 
@@ -33,12 +43,22 @@ await db.signOutUser()
 const s1b = await db.signInWithIdentifier('anurag@example.com', 'hunter2')
 assert(s1b.username === 'anurag', 'sign-in by email')
 
-// ── leaderboard: submit + read back ──
-await db.submitScore('pacman', 1234)
-const lb = await db.getLeaderboard('pacman', 10)
-assert(lb.length === 1 && lb[0].best === 1234 && lb[0].username === 'anurag', 'leaderboard entry written')
-const mine = await db.getMyGameStat('pacman')
-assert(mine.best === 1234 && mine.plays === 1, 'getMyGameStat')
+// ── leaderboard: ranked Pac-Man categories and accumulated run state ──
+const campaignBoard = 'pacman-campaign-normal'
+const campaignMeta = { mode: 'campaign', difficulty: 'normal', startStage: 1, revived: false, ranked: true, result: 'gameover', levelReached: 4 }
+await db.submitScore(campaignBoard, 1234, campaignMeta)
+const lb = await db.getLeaderboard(campaignBoard, 10)
+assert(lb.length === 1 && lb[0].best === 1234 && lb[0].username === 'anurag', 'ranked Pac-Man category entry written')
+const firstPacmanStat = await db.getMyGameStat(campaignBoard)
+assert(firstPacmanStat.best === 1234 && firstPacmanStat.plays === 1, 'Pac-Man category stat loaded')
+await db.submitScore(campaignBoard, 900, { ...campaignMeta, result: 'victory', levelReached: 5 })
+const campaignStat = await db.getMyGameStat(campaignBoard)
+assert(campaignStat.best === 1234 && campaignStat.plays === 2, 'lower subsequent run preserves the personal best and increments plays')
+assert(campaignStat.maxLevelReached === 5 && campaignStat.campaignClears === 1, 'lower subsequent victory still accumulates achievement progress')
+const endlessBoard = 'pacman-endless-hardcore'
+await db.submitScore(endlessBoard, 3000, { mode: 'endless', difficulty: 'hardcore', startStage: 1, revived: false, ranked: true, result: 'gameover', levelReached: 7 })
+const endlessStat = await db.getMyGameStat(endlessBoard)
+assert(endlessStat.maxLevelReached === 7 && endlessStat.difficulty === 'hardcore', 'Endless stage and Hardcore category state persists')
 
 // ── friends ──
 await db.signOutUser()
@@ -72,16 +92,16 @@ const users = await db.adminListUsers({ search: '' })
 assert(users.length === 2, 'admin list users')
 const stats = await db.adminStats()
 assert(stats.users === 2, 'admin stats')
-const cleared = await errMsg(db.adminClearLeaderboard('pacman')) // operator → should succeed (returns undefined)
-assert(cleared === null || cleared === undefined, 'operator can clear leaderboard')
-const lbAfter = await db.getLeaderboard('pacman', 10)
-assert(lbAfter.length === 0, 'leaderboard cleared by operator')
+const cleared = await errMsg(db.adminClearLeaderboard(campaignBoard)) // operator → should succeed (returns undefined)
+assert(cleared === null || cleared === undefined, 'operator can clear a ranked Pac-Man board')
+const lbAfter = await db.getLeaderboard(campaignBoard, 10)
+assert(lbAfter.length === 0, 'ranked Pac-Man board cleared by operator')
 
 // ── ban blocks scoring ──
 await db.adminSetBanned(friends[0].uid, true)
 await db.signOutUser()
 await db.signInWithIdentifier('alice_01', 'alicepw')
-const banErr = await errMsg(db.submitScore('pacman', 99))
+const banErr = await errMsg(db.submitScore(campaignBoard, 99, campaignMeta))
 assert(banErr && /banned/i.test(banErr), 'banned user cannot submit score')
 await db.signOutUser()
 await db.signInWithIdentifier('anurag', 'hunter2')

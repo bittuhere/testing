@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
+import CustomSelect from '../components/CustomSelect.jsx'
 import { normalizeUsername, validateUsername } from '../utils/validation.js'
 import { sfx } from '../services/sfx.js'
 import {
@@ -293,10 +294,14 @@ export default function Friends() {
               <button type="button" className="icon-btn small friend-challenge-close" onClick={() => { setChallengeFriend(null); setChallengeError('') }} disabled={challengeBusy} aria-label="Close challenge dialog"><X size={16} /></button>
             </div>
             <div className="dialog-body">
-              <label className="field-label" htmlFor="friend-challenge-game">Game</label>
-              <select id="friend-challenge-game" className="field-input" value={challengeGameId} onChange={(event) => { setChallengeGameId(event.target.value); setChallengeError('') }}>
-                {MULTIPLAYER_GAMES.map((game) => <option key={game.id} value={game.id}>{game.name}</option>)}
-              </select>
+              <label className="field-label" id="friend-challenge-game-label" htmlFor="friend-challenge-game">Game</label>
+              <CustomSelect
+                id="friend-challenge-game"
+                value={challengeGameId}
+                onChange={(value) => { setChallengeGameId(value); setChallengeError('') }}
+                options={MULTIPLAYER_GAMES.map((game) => ({ value: game.id, label: game.name }))}
+                ariaLabelledBy="friend-challenge-game-label"
+              />
               {!isSocketConfigured && <p className="field-hint" role="status">The multiplayer server is unavailable, so a private invite can&apos;t be sent right now.</p>}
               {challengeError && <p className="field-error-text" role="alert">{challengeError}</p>}
             </div>

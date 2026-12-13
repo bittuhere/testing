@@ -6,6 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import { saveContactMessage } from '../services/db.js'
 import { Mail, Send, Loader2, CheckCircle2, MessageSquareWarning, LifeBuoy, Bug } from 'lucide-react'
 import CONFIG from '../config.js'
+import CustomSelect from '../components/CustomSelect.jsx'
 
 const SUBJECTS = ['General question', 'Bug report', 'Fair Copies / content issue', 'Account & login problem', 'Leaderboard dispute', 'Business / ads', 'Other']
 
@@ -96,10 +97,14 @@ export default function Contact() {
               <input id="c-email" type="email" className="field-input" value={form.email} onChange={update('email')} placeholder="you@example.com" required />
             </div>
           </div>
-          <label className="field-label" htmlFor="c-subject">What&apos;s this about?</label>
-          <select id="c-subject" className="field-input" value={form.subject} onChange={update('subject')}>
-            {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <label className="field-label" id="c-subject-label" htmlFor="c-subject">What&apos;s this about?</label>
+          <CustomSelect
+            id="c-subject"
+            value={form.subject}
+            onChange={(subject) => setForm((current) => ({ ...current, subject }))}
+            options={SUBJECTS.map((subject) => ({ value: subject, label: subject }))}
+            ariaLabelledBy="c-subject-label"
+          />
           <label className="field-label" htmlFor="c-message">Message <span className="req">*</span></label>
           <textarea id="c-message" className="field-input" rows={6} maxLength={2000} value={form.message} onChange={update('message')} placeholder="Tell us everything — steps to reproduce bugs, file names for Fair Copies requests, score disputes with dates…" required />
           <div className="char-count">{form.message.length}/2000</div>

@@ -8,6 +8,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
+    "test:db": "node tools/db-smoke.mjs",
     "test:firestore-rules": "node tools/firestore-rules-smoke.mjs"
   },
   "dependencies": {

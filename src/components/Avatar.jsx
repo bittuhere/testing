@@ -2,11 +2,13 @@
 import { ShieldCheck } from 'lucide-react'
 import { initialsOf } from '../utils/validation.js'
 
-const PUBLIC_ROLES = new Set(['viewer', 'admin', 'operator'])
+const ELEVATED_ROLES = new Set(['viewer', 'admin', 'operator'])
+const KNOWN_ROLES = new Set(['member', ...ELEVATED_ROLES])
 
-export default function Avatar({ name, color, size = 40, className = '', role }) {
-  const normalizedRole = String(role || '').toLowerCase()
-  const showRole = PUBLIC_ROLES.has(normalizedRole)
+export default function Avatar({ name, color, size = 40, className = '', role, showMemberRole = false }) {
+  const rawRole = String(role || '').toLowerCase()
+  const normalizedRole = KNOWN_ROLES.has(rawRole) ? rawRole : 'member'
+  const showRole = ELEVATED_ROLES.has(normalizedRole) || (showMemberRole && normalizedRole === 'member')
   const avatarStyle = {
     width: size,
     height: size,

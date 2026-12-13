@@ -128,7 +128,8 @@ export default function PlayerProfile() {
           </div>
           <div className="player-profile-identity">
             <span className="eyebrow">Arcade Hub player card</span>
-            <h2>@{player.username}</h2>
+            <h2>{player.displayName?.trim() || `@${player.username}`}</h2>
+            {player.displayName?.trim() && <span className="player-profile-handle">@{player.username}</span>}
             <div className="player-profile-badges">
               <span className={`player-status-pill${player.online === true ? ' online' : ''}`}>{presence}</span>
             </div>

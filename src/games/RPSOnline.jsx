@@ -6,6 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import { getSocket, emitAck, isSocketConfigured, normalizeRoomState } from '../services/socket.js'
 import { filterChatText } from '../services/profanity.js'
 import { listFriends, sendGameInvite } from '../services/db.js'
+import CustomSelect from '../components/CustomSelect.jsx'
 import { RockIcon, PaperIcon, ScissorsIcon, RpsChoice, rpsWinner } from '../components/RpsIcons.jsx'
 import { sfx } from '../services/sfx.js'
 import { Wifi, WifiOff, Users, Bot, Copy, Check, Send, DoorOpen, RefreshCcw, Hand, Swords, Crown, Loader2 } from 'lucide-react'
@@ -273,10 +274,15 @@ export default function RPSOnline() {
         <div className="lobby-box">
           <p className="lobby-waiting"><span className="lobby-pulse" /> Waiting for an opponent…</p>
           <div className="join-row">
-            <select className="field-input" value={inviteTarget} onChange={(e) => setInviteTarget(e.target.value)} aria-label="Pick a friend">
-              <option value="">Select a friend…</option>
-              {friends.map((f) => <option key={f.uid} value={f.uid}>@{f.username}</option>)}
-            </select>
+            <CustomSelect
+              value={inviteTarget}
+              onChange={setInviteTarget}
+              ariaLabel="Pick a friend"
+              placeholder={friends.length ? 'Select a friend…' : 'No friends available'}
+              disabled={!friends.length}
+              searchable={friends.length > 8}
+              options={friends.map((f) => ({ value: f.uid, label: `@${f.username}` }))}
+            />
             <button className="btn btn-secondary" onClick={inviteFriend} disabled={!inviteTarget || inviting}>{inviting ? (<><Loader2 size={15} className="spin" /> Sending…</>) : (<><Send size={15} /> Invite</>)}</button>
           </div>
         </div>

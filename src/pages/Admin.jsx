@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import Avatar from '../components/Avatar.jsx'
+import CustomSelect from '../components/CustomSelect.jsx'
 import { LEADERBOARD_GAMES } from '../data/games.js'
 import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
 import { getLeaderboard, getProfileByUsername } from '../services/db.js'
@@ -200,8 +201,8 @@ function UsersSection({ role }) {
         <button className="btn btn-ghost btn-sm" onClick={() => load(search)}>Refresh</button>
       </div>
       <div className="table-scroll">
-        <table className="data-table">
-          <thead><tr><th>Player</th><th>Role</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
+        <table className="data-table admin-users-table">
+          <thead><tr><th scope="col">Player</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Joined</th><th scope="col">Actions</th></tr></thead>
           <tbody>
             {loading && <tr><td colSpan={5}><div className="page-loading" style={{ minHeight: 80 }}><Loader2 size={22} className="spin" /></div></td></tr>}
             {!loading && users.map((u) => {
@@ -210,20 +211,25 @@ function UsersSection({ role }) {
               const canBan = canAct && u.uid !== currentProfile?.uid
               const canAssign = canAct && (isOperator || (role === 'admin' && (ROLE_LEVEL[targetRole] ?? 0) < ROLE_LEVEL.admin))
               return (
-                <tr key={u.uid} className={u.banned ? 'banned-row' : ''}>
-                  <td>
+                <tr key={u.uid} className={`admin-user-row${u.banned ? ' banned-row' : ''}`}>
+                  <td data-label="Player">
                     <span className="lb-user"><Avatar name={u.username} color={u.avatarColor} size={28} role={u.role} /><span>@{u.username}<small className="email-sub">{u.email}</small></span></span>
                   </td>
-                  <td><span className="status-pill status-active">{targetRole}</span></td>
-                  <td>{u.banned ? <span className="status-pill status-banned">banned</span> : <span className="status-pill status-active">active</span>}</td>
-                  <td>{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</td>
-                  <td>
+                  <td data-label="Role"><span className="status-pill status-active">{targetRole}</span></td>
+                  <td data-label="Status">{u.banned ? <span className="status-pill status-banned">banned</span> : <span className="status-pill status-active">active</span>}</td>
+                  <td data-label="Joined">{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</td>
+                  <td data-label="Actions">
                     <div className="row-actions" style={{ flexWrap: 'wrap' }}>
                       {canAssign && (
                         <>
-                          <select className="field-input" aria-label={`Role for @${u.username}`} style={{ width: 118, minHeight: 32, padding: '4px 8px' }} value={roleDrafts[u.uid] || targetRole} onChange={(e) => setRoleDrafts((old) => ({ ...old, [u.uid]: e.target.value }))}>
-                            {allowedRoles.map((item) => <option key={item} value={item}>{item}</option>)}
-                          </select>
+                          <CustomSelect
+                            className="admin-role-select"
+                            ariaLabel={`Role for @${u.username}`}
+                            style={{ width: 118 }}
+                            value={roleDrafts[u.uid] || targetRole}
+                            onChange={(value) => setRoleDrafts((old) => ({ ...old, [u.uid]: value }))}
+                            options={allowedRoles.map((item) => ({ value: item, label: item }))}
+                          />
                           <button className="tiny-btn" title="Save role" disabled={(roleDrafts[u.uid] || targetRole) === targetRole} onClick={() => applyRole(u)}><ShieldCheck size={13} /></button>
                         </>
                       )}
@@ -276,7 +282,7 @@ function LeaderboardsSection({ isOperator }) {
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setEntries(await getLeaderboard(game, 100)) }
+    try { setEntries(await getLeaderboard(game, 100, { includeCurrentRoles: true })) }
     catch (error) { toast(error?.userMessage || 'Could not load this leaderboard.', 'error') }
     finally { setLoading(false) }
   }, [game, toast])
@@ -333,17 +339,17 @@ function LeaderboardsSection({ isOperator }) {
         }}><Trash2 size={14} /> Clear board</button>}
       </div>
       <div className="table-scroll">
-        <table className="data-table">
-          <thead><tr><th>#</th><th>Player</th><th>Best</th><th>Plays</th><th></th></tr></thead>
+        <table className="data-table admin-board-table">
+          <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Best</th><th scope="col">Plays</th><th scope="col">Actions</th></tr></thead>
           <tbody>
             {loading && <tr><td colSpan={5}><div className="page-loading" style={{ minHeight: 60 }}><Loader2 size={20} className="spin" /></div></td></tr>}
             {!loading && entries.map((e, i) => (
-              <tr key={e.uid}>
-                <td className="lb-rank">#{i + 1}</td>
-                <td><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} role={e.uid === profile?.uid ? profile?.role : e.role} />@{e.username}</span></td>
-                <td className="lb-score" style={{ textAlign: 'left' }}>{e.best}</td>
-                <td>{e.plays ?? '—'}</td>
-                <td>{isOperator && <button className="tiny-btn danger" title="Delete entry" onClick={async () => {
+              <tr key={e.uid} className="admin-board-row">
+                <td data-label="Rank" className="lb-rank">#{i + 1}</td>
+                <td data-label="Player"><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} role={e.uid === profile?.uid ? profile?.role : e.role} showMemberRole />@{e.username}</span></td>
+                <td data-label="Best" className="lb-score" style={{ textAlign: 'left' }}>{e.best}</td>
+                <td data-label="Plays">{e.plays ?? '—'}</td>
+                <td data-label="Actions">{isOperator && <button className="tiny-btn danger" title="Delete entry" onClick={async () => {
                   try {
                     await admin.adminDeleteLeaderboardEntry(game, e.uid)
                     toast('Entry deleted.', 'success')

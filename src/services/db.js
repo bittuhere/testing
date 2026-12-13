@@ -16,7 +16,7 @@ import {
   EmailAuthProvider,
 } from 'firebase/auth'
 import {
-  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot,
+  collection, doc, documentId, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot,
   query, where, orderBy, limit as qLimit, arrayUnion, runTransaction, increment, writeBatch,
 } from 'firebase/firestore'
 
@@ -530,6 +530,7 @@ export async function updateMyProfile(partial) {
     if (partial[key] !== undefined) allowed[key] = partial[key]
   }
   if (allowed.bio !== undefined) allowed.bio = String(allowed.bio).slice(0, 160)
+  if (allowed.displayName !== undefined) allowed.displayName = String(allowed.displayName).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 32)
   if (!isFirebaseConfigured) {
     const users = lsUsers()
     users[cur.uid] = { ...users[cur.uid], ...allowed }
@@ -615,9 +616,20 @@ export async function submitScore(gameId, score, metadata = {}) {
       entry.username = cur.username
       entry.avatarColor = cur.avatarColor
       entry.role = cur.role || 'member'
+      if (isPacmanLeaderboardId(gameId)) {
+        entry.maxLevelReached = Math.max(Number(entry.maxLevelReached) || 0, Number(scoreMeta.levelReached) || 0)
+        if (scoreMeta.mode === 'campaign' && scoreMeta.result === 'victory') entry.campaignClears = (Number(entry.campaignClears) || 0) + 1
+      }
       if (saved) Object.assign(entry, { best: value, ...scoreMeta, bestTs: stamp })
     } else if (saved) {
-      scores.push({ gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, role: cur.role || 'member', best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta })
+      scores.push({
+        gameId, uid: cur.uid, username: cur.username, avatarColor: cur.avatarColor, role: cur.role || 'member',
+        best: value, plays: 1, ts: stamp, bestTs: stamp, ...scoreMeta,
+        ...(isPacmanLeaderboardId(gameId) ? {
+          maxLevelReached: Number(scoreMeta.levelReached) || 0,
+          campaignClears: scoreMeta.mode === 'campaign' && scoreMeta.result === 'victory' ? 1 : 0,
+        } : {}),
+      })
     }
     lsWrite(LS.scores, scores)
 
@@ -654,6 +666,13 @@ export async function submitScore(gameId, score, metadata = {}) {
       plays: prev ? increment(1) : 1,
       ts: stamp,
     }
+    if (isPacmanLeaderboardId(gameId)) {
+      const reached = Number(scoreMeta.levelReached) || 0
+      if (reached > 0) next.maxLevelReached = Math.max(Number(prev?.maxLevelReached) || 0, reached)
+      if (scoreMeta.mode === 'campaign' && scoreMeta.result === 'victory') {
+        next.campaignClears = prev ? increment(1) : 1
+      }
+    }
     if (saved) Object.assign(next, { best: value, ...scoreMeta, bestTs: stamp })
     if (prev || saved) tx.set(ref, next, { merge: true })
     return {
@@ -674,24 +693,60 @@ export async function submitScore(gameId, score, metadata = {}) {
   return result
 }
 
-export async function getLeaderboard(gameId, max = 100) {
+async function attachCurrentLeaderboardRoles(entries) {
+  const ids = [...new Set(entries.map((entry) => String(entry.uid || '')).filter(Boolean))]
+  const roles = new Map()
+  if (!ids.length) return entries
+
+  if (!isFirebaseConfigured) {
+    const users = lsUsers()
+    for (const id of ids) {
+      const person = users[id]
+      if (person) roles.set(id, profileRole(person))
+    }
+  } else {
+    // Firestore `in` supports up to 30 document IDs per query. Batch current
+    // profiles so old leaderboard role snapshots cannot hide a promotion.
+    const users = collection(db, 'users')
+    for (let offset = 0; offset < ids.length; offset += 30) {
+      const batch = ids.slice(offset, offset + 30)
+      const snap = await getDocs(query(users, where(documentId(), 'in', batch)))
+      for (const user of snap.docs) roles.set(user.id, profileRole(user.data()))
+    }
+  }
+
+  return entries.map((entry) => ({
+    ...entry,
+    role: roles.get(entry.uid) || profileRole({ username: entry.username, role: entry.role }),
+  }))
+}
+
+export async function getLeaderboard(gameId, max = 100, { includeCurrentRoles = false } = {}) {
   const byBestThenFirstRecord = (a, b) =>
     (Number(b.best) || 0) - (Number(a.best) || 0)
     || (Number(a.bestTs || a.ts) || 0) - (Number(b.bestTs || b.ts) || 0)
   if (gameId === 'pacman') return []
+  let entries
   if (!isFirebaseConfigured) {
-    return lsRead(LS.scores, [])
+    entries = lsRead(LS.scores, [])
       .filter((s) => s.gameId === gameId && Number(s.best) > 0)
       .sort(byBestThenFirstRecord)
       .slice(0, max)
+  } else {
+    const col = collection(db, 'leaderboards', gameId, 'entries')
+    const snap = await getDocs(query(col, orderBy('best', 'desc'), qLimit(200)))
+    entries = snap.docs
+      .map((d) => ({ uid: d.id, ...d.data() }))
+      .filter((entry) => Number(entry.best) > 0)
+      .sort(byBestThenFirstRecord)
+      .slice(0, max)
   }
-  const col = collection(db, 'leaderboards', gameId, 'entries')
-  const snap = await getDocs(query(col, orderBy('best', 'desc'), qLimit(200)))
-  return snap.docs
-    .map((d) => ({ uid: d.id, ...d.data() }))
-    .filter((entry) => Number(entry.best) > 0)
-    .sort(byBestThenFirstRecord)
-    .slice(0, max)
+  if (!includeCurrentRoles) return entries
+  try { return await attachCurrentLeaderboardRoles(entries) }
+  catch (error) {
+    console.warn('[leaderboard] current player roles unavailable; using saved role snapshots:', error?.message)
+    return entries.map((entry) => ({ ...entry, role: profileRole({ username: entry.username, role: entry.role }) }))
+  }
 }
 
 /** Read one player's entry from any public leaderboard category. */
