@@ -31,7 +31,7 @@ async function requestElementFullscreen(element) {
 
 /**
  * Enter mobile fullscreen, then request landscape. Desktop intentionally returns
- * without calling either API; Dino/Minecraft can remain playable in their page stage.
+ * without either API; the caller may present its CSS-based full-screen focus view.
  */
 export async function enterLandscapeMode(element, { lockOrientation = true } = {}) {
   const orientation = window.screen?.orientation

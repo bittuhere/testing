@@ -237,7 +237,8 @@ export default function GamePlayer() {
     if (!isMobileDevice()) {
       orientationSessionRef.current = null
       setOrientationMessage('')
-      setFocus(false)
+      // Desktop uses the app's CSS focus view (like Flappy Bird), not browser fullscreen.
+      setFocus(true)
       return null
     }
     const session = await enterLandscapeMode(stagePanelRef.current, { lockOrientation: true })
@@ -288,13 +289,13 @@ export default function GamePlayer() {
     setFocus(false)
   }, [gameId, leaveDinoFocus])
   const toggleFocus = useCallback(() => {
-    if (gameId !== 'dino') { setFocus((current) => !current); return }
+    if (gameId !== 'dino' || !isMobileDevice()) { setFocus((current) => !current); return }
     if (focus) void leaveDinoFocus()
     else void enterDinoFocus()
   }, [gameId, focus, enterDinoFocus, leaveDinoFocus])
   useEffect(() => {
     if (phase === 'playing') {
-      if (gameId === 'dino') setFocus(!!orientationSessionRef.current?.fullscreen)
+      if (gameId === 'dino') setFocus(isMobileDevice() ? !!orientationSessionRef.current?.fullscreen : true)
       else setFocus(true)
     } else if (gameId === 'pacman' && phase === 'idle') setFocus(false)
   }, [gameId, phase])
@@ -373,11 +374,11 @@ export default function GamePlayer() {
               <button className="icon-btn small" onClick={toggleSfx} aria-label={sfxMuted ? 'Unmute sounds' : 'Mute sounds'}>
                 {sfxMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
               </button>
-              {(gameId !== 'dino' || isMobileDevice()) && (focus ? (
+              {focus ? (
                 <button className="focus-toggle focus-on focus-exit-text" onClick={toggleFocus} aria-label="Exit focus mode" title="Exit focus (Esc)">EXIT</button>
               ) : (
                 <button className="icon-btn small focus-toggle" onClick={toggleFocus} aria-label="Enter focus mode" title="Focus mode"><Maximize2 size={17} /></button>
-              ))}
+              )}
             </div>
           </div>}
           {gameId === 'dino' && orientationMessage && <p className="landscape-mode-note" role="status">{orientationMessage}</p>}
@@ -612,7 +613,7 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
       // Desktop launches in the embedded game stage; no fullscreen or orientation APIs.
       orientationSessionRef.current = null
       setIsFullscreen(false)
-      onImmersiveChange?.(false)
+      onImmersiveChange?.(true)
       setEntered(true)
       return
     }
@@ -830,15 +831,15 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
           </div>
         )}
         {!entered && phase !== 'error' && (
-          <div className="mc-entry-prompt" role="region" aria-label={isMobileDevice() ? 'Start Minecraft in landscape fullscreen' : 'Start Minecraft in the game stage'}>
+          <div className="mc-entry-prompt" role="region" aria-label={isMobileDevice() ? 'Start Minecraft in landscape fullscreen' : 'Start Minecraft in the full-screen game view'}>
             <div className="mc-entry-card">
               <span className="mc-entry-kicker">MINECRAFT · EAGLERCRAFT</span>
               <h2>Ready to explore?</h2>
               <p>{isMobileDevice()
                 ? 'Enter fullscreen to play. On phones, Arcade Hub will request landscape when your browser allows it.'
-                : 'Play in the game stage. Fullscreen and screen rotation are disabled on desktop.'}</p>
+                : 'Play in the full-screen game view. Desktop orientation will remain unchanged.'}</p>
               <button type="button" className="btn btn-primary btn-lg" onClick={enterMinecraft}>
-                {isFullscreen ? 'RESUME MINECRAFT' : isMobileDevice() ? 'PLAY FULLSCREEN' : 'PLAY MINECRAFT'}
+                {isFullscreen ? 'RESUME MINECRAFT' : isMobileDevice() ? 'PLAY FULLSCREEN' : 'PLAY GAME'}
               </button>
               {fullscreenError && <p className="mc-entry-note" role="status">{fullscreenError}</p>}
             </div>

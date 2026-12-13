@@ -8,14 +8,17 @@ same files have not changed). Extract and allow the listed files to overwrite.
 This patch never deletes files. It updates 21 existing files and adds
 2 new files. All unchanged GitHub files remain untouched.
 
+Behavior changes:
+- Desktop Dino/Minecraft use the app's CSS full-screen focus view; no browser
+  orientation lock or native fullscreen API is requested.
+- Mobile Dino/Minecraft request native fullscreen, then landscape lock.
+- Direct messages use native scroll chaining; member badges and fabricated game
+  card play counts are removed.
+
 Then run:
   npm ci
   npm run build
   npm run test:db
-
-Dino and Minecraft request fullscreen plus a landscape lock only on mobile.
-Desktop gameplay stays embedded. DM scrolling uses native browser scroll chaining,
-member-role badges and fabricated game-card play totals are removed.
 
 The full source tree is available in the workspace project folder. Build output
 is reproducible with npm run build and is intentionally not included here.
