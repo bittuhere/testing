@@ -6,17 +6,19 @@ https://github.com/bittuhere/testing/commit/9e791969e6aa17dbb05b849f599fd9bfbe16
 Apply at the root of a checkout of that commit (or a later version where these
 same files have not changed). Extract and allow the listed files to overwrite.
 This patch never deletes files. It updates 21 existing files and adds
-2 new modules. All unchanged GitHub files remain untouched.
+2 new files. All unchanged GitHub files remain untouched.
 
 Then run:
   npm ci
   npm run build
   npm run test:db
 
-A full source+build duplicate exceeded the workspace snapshot quota, so this
-small overlay retains the source edits while avoiding a second copy of the large
-Minecraft production asset. The full, merged source tree is also present in the
-workspace project folder; build output is reproducible with npm run build.
+Dino and Minecraft request fullscreen plus a landscape lock only on mobile.
+Desktop gameplay stays embedded. DM scrolling uses native browser scroll chaining,
+member-role badges and fabricated game-card play totals are removed.
+
+The full source tree is available in the workspace project folder. Build output
+is reproducible with npm run build and is intentionally not included here.
 
 Modified files:
 - package.json
