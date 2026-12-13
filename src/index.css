@@ -231,7 +231,7 @@ img { max-width: 100%; }
 .game-card h3 { font-size: 1.02rem; font-weight: 800; }
 .game-card p { color: var(--muted); font-size: 0.83rem; flex: 1; }
 .game-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
-.plays-count { display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: 0.75rem; font-weight: 700; }
+.game-skill { display: inline-flex; align-items: center; color: var(--faint); font-size: 0.75rem; font-weight: 700; }
 .play-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--accent); border: 2px solid var(--ink); color: var(--ink); font-weight: 800; font-size: 0.82rem; padding: 7px 15px; border-radius: 9px; box-shadow: 3px 3px 0 rgba(0,0,0,0.4); transition: all .12s; }
 .play-btn:hover { transform: translate(-1px,-1px); box-shadow: 4px 4px 0 rgba(0,0,0,0.4); }
 
@@ -794,7 +794,6 @@ body:has(.minecraft-game-stage:fullscreen) { overflow:hidden; }
 .profile-hero { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .profile-avatar-wrap { position: relative; }
 .role-badge { display:inline-flex; align-items:center; justify-content:center; gap:6px; width:max-content; padding:5px 10px; border:1px solid; border-radius:999px; font-size:.66rem; font-weight:950; letter-spacing:.09em; line-height:1; text-transform:uppercase; white-space:nowrap; vertical-align:middle; }
-.role-badge-member { color:#c3c9d7; border-color:rgba(195,201,215,.35); background:linear-gradient(120deg,rgba(195,201,215,.11),rgba(120,130,150,.04)); }
 .role-badge-viewer { color:#72e2ff; border-color:rgba(59,214,255,.48); background:linear-gradient(120deg,rgba(59,214,255,.15),rgba(59,214,255,.05)); box-shadow:0 0 14px rgba(59,214,255,.12); }
 .role-badge-admin { color:#d2a8ff; border-color:rgba(179,136,255,.55); background:linear-gradient(120deg,rgba(179,136,255,.2),rgba(117,72,194,.08)); box-shadow:0 0 14px rgba(179,136,255,.15); }
 .role-badge-operator { color:#15110a; border-color:#ffe28a; background:linear-gradient(115deg,#fff0a8,#ffbd31 58%,#ffe28a); box-shadow:0 0 18px rgba(255,190,49,.33),inset 0 1px rgba(255,255,255,.8); font-weight:1000; }
@@ -1553,7 +1552,7 @@ html { -webkit-text-size-adjust: 100%; }
 .messages-local-notice { margin: -4px 0 14px; padding: 10px 13px; border: 1px solid #5A4300; border-radius: 10px; background: #241B00; color: #FFD34D; font-size: .78rem; }
 .direct-messages-shell { display: grid; grid-template-columns: minmax(245px, 320px) minmax(0, 1fr); gap: 14px; align-items: stretch; }
 .direct-messages-sidebar, .direct-thread { min-width: 0; height: min(74vh, 780px); min-height: 540px; padding: 0; overflow: hidden; border-color: var(--border-strong); }
-.direct-messages-sidebar { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.direct-messages-sidebar { display: flex; flex-direction: column; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .direct-sidebar-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 15px; background: var(--panel-2); border-bottom: 1px solid var(--border); }
 .direct-sidebar-head > div { display: flex; flex-direction: column; gap: 2px; }
 .direct-sidebar-head strong { font-size: .88rem; }
@@ -1574,7 +1573,7 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-list-empty span { max-width: 230px; line-height: 1.45; }
 .direct-list-error { display: flex; flex-direction: column; gap: 8px; padding: 13px; color: #FFC4C4; font-size: .75rem; }
 .direct-list-error button { align-self: flex-start; padding: 5px 8px; border: 1px solid #78434b; border-radius: 7px; background: #361b20; color: #ffd0d0; font-size: .7rem; }
-.direct-thread { position: relative; display: flex; flex-direction: column; overscroll-behavior-y: auto; touch-action: pan-y; }
+.direct-thread { position: relative; display: flex; flex-direction: column; touch-action: pan-y; }
 .direct-thread-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 28px; text-align: center; }
 .direct-empty-icon { display: grid; width: 62px; height: 62px; place-items: center; border: 1px solid rgba(59,214,255,.25); border-radius: 19px; background: rgba(59,214,255,.08); color: var(--cyan); }
 .direct-thread-empty h2 { color: var(--text); font-size: 1.05rem; }
@@ -1590,7 +1589,7 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-thread-friends { color: var(--cyan); font-size: .72rem; font-weight: 800; text-decoration: none; }
 .direct-thread-notice { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid rgba(44,44,64,.7); background: rgba(9,15,26,.58); color: #b9c8dc; font-size: .69rem; }
 .direct-private-lock { color: var(--green); font-size: .67rem; text-shadow: 0 0 8px rgba(0,224,164,.65); }
-.direct-thread-feed { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 13px; padding: 17px 16px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; }
+.direct-thread-feed { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 13px; padding: 17px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; }
 .direct-thread-state { display: flex; flex: 1; min-height: 160px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: var(--muted); text-align: center; font-size: .8rem; }
 .direct-thread-state strong { color: var(--text); font-size: .87rem; }
 .direct-thread-state > span:last-child { max-width: 310px; }

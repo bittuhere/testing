@@ -45,7 +45,6 @@ export default function DirectMessages() {
   const [presenceByUid, setPresenceByUid] = useState({})
   const [retryKey, setRetryKey] = useState(0)
   const feedRef = useRef(null)
-  const shellRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
   const typingTimerRef = useRef(null)
@@ -200,44 +199,6 @@ export default function DirectMessages() {
     if (feed) feed.scrollTop = feed.scrollHeight
   }, [messages, selectedChat?.id])
 
-  // The message feed and friend list keep their own scroll behavior. On the
-  // chat chrome (header, privacy strip, composer, or shell padding), forward a
-  // wheel gesture to the document so a fixed-height panel never traps scrolling.
-  useEffect(() => {
-    const shell = shellRef.current
-    if (!shell) return undefined
-    const onWheel = (event) => {
-      if (!event.deltaY || event.defaultPrevented || event.ctrlKey) return
-      const target = event.target
-      if (!(target instanceof Element) || target.closest('.direct-thread-feed')) return
-
-      const sidebar = target.closest('.direct-messages-sidebar')
-      if (sidebar) {
-        const canScrollSidebar = sidebar.scrollHeight > sidebar.clientHeight && (
-          event.deltaY < 0
-            ? sidebar.scrollTop > 0
-            : sidebar.scrollTop + sidebar.clientHeight < sidebar.scrollHeight - 1
-        )
-        if (canScrollSidebar) return
-      }
-
-      const textarea = target.closest('textarea')
-      if (textarea && textarea.scrollHeight > textarea.clientHeight && (
-        event.deltaY < 0
-          ? textarea.scrollTop > 0
-          : textarea.scrollTop + textarea.clientHeight < textarea.scrollHeight - 1
-      )) return
-
-      event.preventDefault()
-      const scroller = document.scrollingElement || document.documentElement
-      const lineHeight = Number.parseFloat(getComputedStyle(target).lineHeight) || 16
-      const wheelScale = event.deltaMode === 1 ? lineHeight : event.deltaMode === 2 ? window.innerHeight : 1
-      scroller.scrollTo({ top: scroller.scrollTop + event.deltaY * wheelScale, behavior: 'instant' })
-    }
-    shell.addEventListener('wheel', onWheel, { passive: false })
-    return () => shell.removeEventListener('wheel', onWheel)
-  }, [])
-
   const send = useCallback(async (event) => {
     event.preventDefault()
     const text = draft.trim()
@@ -280,7 +241,7 @@ export default function DirectMessages() {
         </div>
       )}
 
-      <div ref={shellRef} className={`direct-messages-shell${friendUid ? ' has-active-chat' : ''}`}>
+      <div className={`direct-messages-shell${friendUid ? ' has-active-chat' : ''}`}>
         <aside className="direct-messages-sidebar panel" aria-label="Your friend conversations">
           <div className="direct-sidebar-head">
             <div><strong>Your friends</strong><span>{friends.length} contact{friends.length === 1 ? '' : 's'}</span></div>

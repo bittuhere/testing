@@ -346,7 +346,7 @@ function LeaderboardsSection({ isOperator }) {
             {!loading && entries.map((e, i) => (
               <tr key={e.uid} className="admin-board-row">
                 <td data-label="Rank" className="lb-rank">#{i + 1}</td>
-                <td data-label="Player"><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} role={e.uid === profile?.uid ? profile?.role : e.role} showMemberRole />@{e.username}</span></td>
+                <td data-label="Player"><span className="lb-user"><Avatar name={e.username} color={e.avatarColor} size={24} role={e.uid === profile?.uid ? profile?.role : e.role} />@{e.username}</span></td>
                 <td data-label="Best" className="lb-score" style={{ textAlign: 'left' }}>{e.best}</td>
                 <td data-label="Plays">{e.plays ?? '—'}</td>
                 <td data-label="Actions">{isOperator && <button className="tiny-btn danger" title="Delete entry" onClick={async () => {

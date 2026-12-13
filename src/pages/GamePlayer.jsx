@@ -12,7 +12,7 @@ import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
 import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
-import { enterLandscapeMode, exitLandscapeMode } from '../utils/immersive.js'
+import { enterLandscapeMode, exitLandscapeMode, isMobileDevice } from '../utils/immersive.js'
 import { sfx } from '../services/sfx.js'
 
 import FlappyBird from '../games/FlappyBird.jsx'
@@ -234,8 +234,7 @@ export default function GamePlayer() {
   }, [navigate])
 
   const enterDinoFocus = useCallback(async () => {
-    const mobileOrTouch = window.matchMedia('(max-width: 860px), (pointer: coarse)').matches
-    const session = await enterLandscapeMode(stagePanelRef.current, { lockOrientation: mobileOrTouch })
+    const session = await enterLandscapeMode(stagePanelRef.current, { lockOrientation: isMobileDevice() })
     orientationSessionRef.current = session
     setOrientationMessage(session.orientationError || session.fullscreenError || '')
     setFocus(true)
@@ -598,8 +597,7 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
   const enterMinecraft = useCallback(async () => {
     setFullscreenError('')
     const element = fullscreenElementRef?.current || wrapRef.current
-    const mobileOrTouch = window.matchMedia('(max-width: 860px), (pointer: coarse)').matches
-    const session = await enterLandscapeMode(element, { lockOrientation: mobileOrTouch })
+    const session = await enterLandscapeMode(element, { lockOrientation: isMobileDevice() })
     orientationSessionRef.current = session
     setIsFullscreen(session.fullscreen)
     onImmersiveChange?.(session.fullscreen)

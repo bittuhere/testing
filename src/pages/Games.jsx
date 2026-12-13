@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { GAMES, GAME_CATEGORIES } from '../data/games.js'
 import GameArt from '../components/GameArt.jsx'
 import SEO from '../components/SEO.jsx'
-import { Search, Play, Zap, Gamepad2, SlidersHorizontal } from 'lucide-react'
+import { Search, Play, Gamepad2, SlidersHorizontal } from 'lucide-react'
 
 export default function Games() {
   const [query, setQuery] = useState('')
@@ -83,7 +83,7 @@ export default function Games() {
                 </div>
                 <p>{game.tagline}</p>
                 <div className="game-card-foot">
-                  <span className="plays-count"><Zap size={13} /> {game.plays} plays · {game.skill}</span>
+                  <span className="game-skill">{game.skill}</span>
                   <span className="play-btn"><Play size={14} strokeWidth={3} /> Play</span>
                 </div>
               </div>

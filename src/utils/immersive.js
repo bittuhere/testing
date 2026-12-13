@@ -1,7 +1,18 @@
-// Fullscreen orientation is gesture-gated by browsers. Call enterLandscapeMode
-// directly from a tap/click handler; unlock releases the browser lock so the
-// device returns to its pre-fullscreen/native orientation when the user exits.
-export async function enterLandscapeMode(element, { lockOrientation = true } = {}) {
+// Detect actual mobile devices rather than inferring from a narrow window or
+// coarse pointer (both can also occur on desktop). Modern Chromium exposes the
+// explicit mobile bit; the UA and iPadOS touch fallback cover Safari and older browsers.
+export function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false
+  const mobileHint = navigator.userAgentData?.mobile
+  if (typeof mobileHint === 'boolean') return mobileHint
+  const ua = navigator.userAgent || ''
+  return /Android|iPhone|iPad|iPod|Mobile|Tablet|IEMobile|Windows Phone|Silk/i.test(ua)
+    || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1)
+}
+
+// Fullscreen works on both desktop and mobile; orientation locking is optional
+// and should only be requested on mobile from the user's gesture.
+export async function enterLandscapeMode(element, { lockOrientation = false } = {}) {
   const orientation = window.screen?.orientation
   const session = {
     element,
@@ -29,7 +40,7 @@ export async function enterLandscapeMode(element, { lockOrientation = true } = {
     }
   }
   session.fullscreen = document.fullscreenElement === element
-  if (!lockOrientation) return session
+  if (!lockOrientation || !isMobileDevice()) return session
 
   if (typeof orientation?.lock === 'function') {
     try {
@@ -46,16 +57,18 @@ export async function enterLandscapeMode(element, { lockOrientation = true } = {
 
 export async function exitLandscapeMode(session) {
   const orientation = window.screen?.orientation
-  // While the game is still fullscreen, ask for the exact orientation that was
-  // active before entry; then release the temporary lock so the OS/browser can
-  // resume its normal rotation policy. If the browser already exited fullscreen
-  // (for example, via its own Escape UI), this request may be rejected and the
-  // unlock below remains the best-effort restoration path.
-  if (session?.locked && session.previousOrientation && typeof orientation?.lock === 'function'
-    && document.fullscreenElement === session.element) {
-    try { await orientation.lock(session.previousOrientation) } catch { /* fall back to the platform default */ }
+  // Only touch the orientation API if this session successfully acquired a
+  // mobile orientation lock. Desktop fullscreen sessions must not lock/unlock it.
+  if (session?.locked) {
+    // While still fullscreen, best-effort restore the exact orientation active
+    // before entry, then release our temporary lock. If fullscreen already ended,
+    // the lock request may be rejected; unlock remains the fallback.
+    if (session.previousOrientation && typeof orientation?.lock === 'function'
+      && document.fullscreenElement === session.element) {
+      try { await orientation.lock(session.previousOrientation) } catch { /* fall back to platform policy */ }
+    }
+    try { orientation?.unlock?.() } catch { /* not supported in some browsers */ }
   }
-  try { orientation?.unlock?.() } catch { /* not supported in some browsers */ }
   if (session?.element && document.fullscreenElement === session.element && typeof document.exitFullscreen === 'function') {
     try { await document.exitFullscreen() } catch { /* browser may already have exited */ }
   }

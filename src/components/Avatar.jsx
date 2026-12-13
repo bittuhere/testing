@@ -5,10 +5,10 @@ import { initialsOf } from '../utils/validation.js'
 const ELEVATED_ROLES = new Set(['viewer', 'admin', 'operator'])
 const KNOWN_ROLES = new Set(['member', ...ELEVATED_ROLES])
 
-export default function Avatar({ name, color, size = 40, className = '', role, showMemberRole = false }) {
+export default function Avatar({ name, color, size = 40, className = '', role }) {
   const rawRole = String(role || '').toLowerCase()
   const normalizedRole = KNOWN_ROLES.has(rawRole) ? rawRole : 'member'
-  const showRole = ELEVATED_ROLES.has(normalizedRole) || (showMemberRole && normalizedRole === 'member')
+  const showRole = ELEVATED_ROLES.has(normalizedRole)
   const avatarStyle = {
     width: size,
     height: size,

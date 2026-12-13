@@ -6,7 +6,7 @@ import AdUnit from '../components/AdUnit.jsx'
 import GameArt from '../components/GameArt.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import {
-  Play, Trophy, Zap, ChevronRight, ShieldCheck, Users, Library,
+  Play, Trophy, ChevronRight, ShieldCheck, Users, Library,
   Gamepad2, Star, ArrowRight, Rocket,
 } from 'lucide-react'
 
@@ -72,7 +72,7 @@ export default function Home() {
                 </div>
                 <p>{game.tagline}</p>
                 <div className="game-card-foot">
-                  <span className="plays-count"><Zap size={13} /> {game.plays} plays</span>
+                  <span className="game-skill">{game.skill}</span>
                   <span className="play-btn"><Play size={14} strokeWidth={3} /> Play</span>
                 </div>
               </div>

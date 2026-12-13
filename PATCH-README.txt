@@ -1,29 +1,29 @@
 Arcade Hub — source update patch (not a full repository archive)
 
-Apply this patch on top of GitHub main commit 9e791969e6aa17dbb05b849f599fd9bfbe16053f:
+Base: GitHub main commit 9e791969e6aa17dbb05b849f599fd9bfbe16053f
 https://github.com/bittuhere/testing/commit/9e791969e6aa17dbb05b849f599fd9bfbe16053f
 
-Extract this ZIP at the repository root and allow the listed files to overwrite.
+Apply at the root of a checkout of that commit (or a later version where these
+same files have not changed). Extract and allow the listed files to overwrite.
+This patch never deletes files. It updates 21 existing files and adds
+2 new modules. All unchanged GitHub files remain untouched.
+
 Then run:
   npm ci
   npm run build
   npm run test:db
 
-This patch contains 18 modified paths and 2 new local modules.
-Unchanged files already in the GitHub base are intentionally omitted. The three
-GitHub-only files public/404.html, src/pages/Chat.jsx, and src/utils/abuse.js
-remain in the repository and are not replaced by this patch.
+A full source+build duplicate exceeded the workspace snapshot quota, so this
+small overlay retains the source edits while avoiding a second copy of the large
+Minecraft production asset. The full, merged source tree is also present in the
+workspace project folder; build output is reproducible with npm run build.
 
-The full source + build bundle exceeded the workspace snapshot budget because
-large production game assets are duplicated in source and build output. This
-small overlay preserves the edits while keeping the workspace below its limit;
-run the build after applying it to recreate production output.
-
-Patch paths:
+Modified files:
 - package.json
 - src/components/Avatar.jsx
 - src/components/GameArt.jsx
 - src/data/achievements.js
+- src/data/games.js
 - src/games/RPSOnline.jsx
 - src/games/TicTacToeOnline.jsx
 - src/index.css
@@ -32,11 +32,15 @@ Patch paths:
 - src/pages/DirectMessages.jsx
 - src/pages/Friends.jsx
 - src/pages/GamePlayer.jsx
+- src/pages/Games.jsx
+- src/pages/Home.jsx
 - src/pages/Leaderboard.jsx
 - src/pages/PlayerProfile.jsx
 - src/pages/Profile.jsx
 - src/services/db.js
 - tools/db-smoke.mjs
 - tools/firestore-rules-smoke.mjs
+
+New files:
 - src/components/CustomSelect.jsx
 - src/utils/immersive.js
