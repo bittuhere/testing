@@ -90,7 +90,7 @@ export default function Contact() {
           <div className="contact-row">
             <div>
               <label className="field-label" htmlFor="c-name">Your name <span className="req">*</span></label>
-              <input id="c-name" className="field-input" value={form.name} onChange={update('name')} placeholder="e.g. Anurag Singh" required />
+              <input id="c-name" className="field-input" value={form.name} onChange={update('name')} placeholder="e.g. Your name" required />
             </div>
             <div>
               <label className="field-label" htmlFor="c-email">Email <span className="req">*</span></label>

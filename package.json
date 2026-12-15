@@ -2,12 +2,14 @@
   "name": "arcade-hub",
   "version": "1.0.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Arcade Hub — play Flappy Bird, Pac-Man, Snake, Dino Run, online Tic-Tac-Toe and Rock-Paper-Scissors, browse Fair Copies (PDF library), add friends, and compete on global leaderboards.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
+    "test:site": "node tools/site-smoke.mjs",
     "test:db": "node tools/db-smoke.mjs",
     "test:firestore-rules": "node tools/firestore-rules-smoke.mjs"
   },

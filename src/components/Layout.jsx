@@ -256,12 +256,14 @@ export default function Layout({ children }) {
             <Link to="/contact">Contact us</Link>
             <Link to="/privacy">Privacy policy</Link>
             <Link to="/terms">Terms of use</Link>
+            <a href="./LICENSE.txt">Source license</a>
+            <a href="./THIRD_PARTY_NOTICES.txt">Third-party notices</a>
           </nav>
         </div>
         <div className="container footer-ad"><AdUnit slot="homeTop" /></div>
         <div className="footer-bottom">
           <div className="container footer-bottom-inner">
-            <span>© 2026 Arcade Hub. All rights reserved.</span>
+            <span>© 2026 bittuhere · Arcade Hub</span>
             <span>Contact: <a href="mailto:anurag670singh@gmail.com">anurag670singh@gmail.com</a></span>
           </div>
         </div>

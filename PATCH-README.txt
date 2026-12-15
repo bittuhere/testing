@@ -1,37 +1,99 @@
-Arcade Hub — source update patch (not a full repository archive)
+Arcade Hub — production source update patch (not a full repository archive)
 
 Base: GitHub main commit 9e791969e6aa17dbb05b849f599fd9bfbe16053f
 https://github.com/bittuhere/testing/commit/9e791969e6aa17dbb05b849f599fd9bfbe16053f
 
-Apply at the root of a checkout of that commit (or a later version where these
-same files have not changed). Extract and allow the listed files to overwrite.
-This patch never deletes files. It updates 21 existing files and adds
-2 new files. All unchanged GitHub files remain untouched.
+Apply this patch at the repository root of a checkout of that commit, after
+making a backup or commit. It replaces 71 existing files and adds
+12 files. It does not delete files, include the full repository, or
+contain generated build output. Do not extract this patch into `build/`.
 
-Behavior changes:
-- Desktop Dino/Minecraft use the app's CSS full-screen focus view; no browser
-  orientation lock or native fullscreen API is requested.
-- Mobile Dino/Minecraft request native fullscreen, then landscape lock.
-- Direct messages use native scroll chaining; member badges and fabricated game
-  card play counts are removed.
+Includes the earlier requested arcade and hosting work:
+- Desktop games use the app's viewport-filling CSS focus view without native
+  fullscreen/orientation APIs; mobile may request fullscreen and landscape.
+- Root canonical, Open Graph/Twitter metadata, JSON-LD, sitemap/robots, PWA
+  metadata/icons, themed 404 and security.txt.
+- PolyForm Noncommercial 1.0.0 for original Arcade Hub work plus scoped
+  third-party notices and hosting/rights checks; third-party works remain under
+  their own terms.
+- GitHub Pages workflow runs database/server smokes, builds, validates the
+  public metadata and includes hidden security files in its Pages artifact.
+- Production backend rejects wildcard CORS and fails closed without valid
+  Firebase Admin credentials.
+- Public author metadata, About credit, footer and legal attribution identify
+  the project as `bittuhere` only. Technical legacy operator IDs are retained.
+- Hosting docs target `https://bittuhere.github.io/` and explain that the root
+  requires the `bittuhere.github.io` user-site repository or a custom domain
+  mapped to the root. Project Pages use a repository-specific URL path;
+  metadata alone cannot change the actual Pages URL or remove that path.
 
-Then run:
+Asset audit and optimization:
+- The Open Graph artwork was visually reviewed and remains a 1200×630 JPEG;
+  its size is now 181,028 bytes.
+- 30 of 37 PNG/JPEG assets were reduced (27 PNGs are pixel-identical after
+  lossless re-encoding). Other raster candidates were kept unchanged where
+  lossless re-encoding would increase file size. Total raster footprint fell
+  by 292,051 bytes (about 28%). All raster files decoded successfully and all
+  83 SVGs parsed; vendor/PDF/game code and compatibility-critical static files
+  were left untouched.
+
+Checks run after the branding and asset edits in the workspace:
+- `npm run build`
+- `npm run test:site`
+- `npm run test:db`
+- `npm test --prefix server`
+- `node server/smoke.cjs` against the local development server
+- Browser smoke of the About credit, footer copyright, and author metadata
+
+The intended production URL is `https://bittuhere.github.io/`. To serve this
+root, deploy from the `bittuhere.github.io` GitHub Pages user-site repository,
+or use a custom domain explicitly mapped to the root. A project-site URL
+includes its repository-specific path. Changing canonical/social metadata or
+`VITE_SITE_URL` does not change the host's routing. Confirm repository Settings
+→ Pages shows the exact target before launch. No GitHub push or live deployment
+is included in this patch.
+
+After applying, run:
   npm ci
-  npm run build
   npm run test:db
+  npm ci --prefix server
+  npm test --prefix server
+  npm run build
+  npm run test:site
 
-The full source tree is available in the workspace project folder. Build output
-is reproducible with npm run build and is intentionally not included here.
+Read HOSTING_CHECKLIST.md and THIRD_PARTY_NOTICES.md for deployment setup,
+account configuration, and rights checks. This patch does not configure
+GitHub, Firebase, Render, Google APIs, email delivery, analytics consent, or
+advertising accounts for you.
 
 Modified files:
+- .env.example
+- .github/workflows/deploy.yml
+- README.md
+- index.html
+- package-lock.json
 - package.json
+- public/404.html
+- public/favicon.ico
+- public/manifest.webmanifest
+- public/robots.txt
+- public/sitemap.xml
+- server/.env.example
+- server/README.md
+- server/index.js
+- server/package-lock.json
+- server/package.json
 - src/components/Avatar.jsx
 - src/components/GameArt.jsx
+- src/components/Layout.jsx
+- src/components/SEO.jsx
+- src/config.js
 - src/data/achievements.js
 - src/data/games.js
 - src/games/RPSOnline.jsx
 - src/games/TicTacToeOnline.jsx
 - src/index.css
+- src/pages/About.jsx
 - src/pages/Admin.jsx
 - src/pages/Contact.jsx
 - src/pages/DirectMessages.jsx
@@ -41,11 +103,52 @@ Modified files:
 - src/pages/Home.jsx
 - src/pages/Leaderboard.jsx
 - src/pages/PlayerProfile.jsx
+- src/pages/Privacy.jsx
 - src/pages/Profile.jsx
+- src/pages/Terms.jsx
 - src/services/db.js
 - tools/db-smoke.mjs
 - tools/firestore-rules-smoke.mjs
+- public/assets/auth-cabinet.jpg
+- public/assets/hero-arcade.jpg
+- public/apple-touch-icon.png
+- public/favicon-180.png
+- public/favicon-192.png
+- public/favicon-256.png
+- public/favicon-48.png
+- public/favicon-512.png
+- public/favicon-96.png
+- public/icon-192.png
+- public/icon-512-maskable.png
+- public/icon-512.png
+- public/assets/dino/bigCactus1.png
+- public/assets/dino/bigCactus2.png
+- public/assets/dino/bigCactus3.png
+- public/assets/dino/bird1.png
+- public/assets/dino/bird2.png
+- public/assets/dino/cactus1.png
+- public/assets/dino/cactus2.png
+- public/assets/dino/cactus3.png
+- public/assets/dino/cloud.png
+- public/assets/dino/dino.png
+- public/assets/dino/dinoDead.png
+- public/assets/dino/dinoDuck1.png
+- public/assets/dino/dinoDuck2.png
+- public/assets/dino/dinoJump.png
+- public/assets/dino/dinoRun1.png
+- public/assets/dino/dinoRun2.png
+- public/assets/dino/track.png
 
 New files:
+- HOSTING_CHECKLIST.md
+- LICENSE
+- THIRD_PARTY_NOTICES.md
+- public/.nojekyll
+- public/.well-known/security.txt
+- public/LICENSE.txt
+- public/THIRD_PARTY_NOTICES.txt
+- public/assets/og-arcade-hub.jpg
+- server/tests/production-config-smoke.cjs
 - src/components/CustomSelect.jsx
 - src/utils/immersive.js
+- tools/site-smoke.mjs

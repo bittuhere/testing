@@ -213,7 +213,7 @@ export default function Profile() {
                 className="field-input"
                 value={displayName}
                 maxLength={32}
-                placeholder="e.g. Anurag Singh"
+                placeholder="e.g. Player One"
                 onChange={(event) => setDisplayName(event.target.value)}
               />
               <div className="char-count">{displayName.length}/32 · your @handle stays the same</div>

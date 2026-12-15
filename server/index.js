@@ -56,11 +56,15 @@ const { sha1Hex, sha256Hex, isRecentPasswordAuth, migrateSha1AfterPasswordLogin,
 const crypto = require('crypto')
 
 const PORT = process.env.PORT || 3001
-// Origins must be scheme://host[:port] — NEVER a path. If someone pastes
-// "https://host/path" into the dashboard we silently strip the path (and warn),
-// because an Origin header never carries one; otherwise every browser request
-// fails CORS while the server looks "healthy".
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.ARCADE_HUB_PRODUCTION === 'true'
+// Origins must be scheme://host[:port] — NEVER a path. Use a narrow default
+// allowlist; production deployments should set their exact site origin in Render.
+const DEFAULT_ALLOWED_ORIGINS = IS_PRODUCTION
+  ? 'https://bittuhere.github.io'
+  : 'https://bittuhere.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'
+// If someone pastes "https://host/path" into the dashboard, strip the path and
+// warn, because an Origin header never carries one.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS)
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean)
@@ -78,8 +82,14 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
       return entry
     }
   })
+if (IS_PRODUCTION && ALLOWED_ORIGINS.includes('*')) {
+  throw new Error('Wildcard ALLOWED_ORIGINS is forbidden in production; set the exact Arcade Hub origin.')
+}
 // Accept either name — the Render setup used FIREBASE_SERVICE_ACCOUNT.
 const SERVICE_ACCOUNT_JSON = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || process.env.FIREBASE_SERVICE_ACCOUNT || ''
+if (IS_PRODUCTION && !SERVICE_ACCOUNT_JSON) {
+  throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is required in production; refusing unauthenticated DEV MODE.')
+}
 
 // Tolerate the three ways people paste a service-account key into a dashboard
 // (raw JSON, single-line escaped JSON, base64-encoded JSON).
@@ -105,6 +115,7 @@ try {
   }
 } catch (err) {
   console.error('[Arcade Hub] Failed to initialise Firebase Admin:', err.message)
+  if (IS_PRODUCTION) throw err
   console.warn('[Arcade Hub] Continuing in DEV MODE without token verification.')
   admin = null
 }
@@ -403,11 +414,11 @@ app.post('/verify-password', async (req, res) => {
 //  Environment variables (Render → Environment):
 //    APPS_SCRIPT_URL   — the deployed GAS web app /exec URL
 //    MAIL_SECRET       — shared secret; must match GAS Script Property MAIL_SECRET
-//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.github.io/testing
+//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.github.io
 //                        (the client ALSO sends its live baseUrl; see safeBaseUrl)
 // ══════════════════════════════════════════════════════════════════════════
 
-const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.github.io/testing').trim()
+const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.github.io').trim()
 const GAS_MAIL_URL = (process.env.APPS_SCRIPT_URL || '').trim()
 const MAIL_SECRET = (process.env.MAIL_SECRET || '').trim()
 

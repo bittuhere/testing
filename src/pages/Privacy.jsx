@@ -16,7 +16,7 @@ export default function Privacy() {
           <li><strong>Gameplay data</strong> — best scores, play counts per ranked category, and leaderboard entries (your username and score are publicly visible). Pac-Man leaderboard entries display the mode and preset difficulty; custom, later-stage-start and revived runs are treated as practice rather than ranked entries.</li>
           <li><strong>Community data</strong> — friend requests, notifications, game invitations and private one-to-one messages with accepted friends. A direct message includes its text, sender, avatar color and timestamp and is readable only by the two members of that conversation. Removing a friend prevents new messages in the app but does not erase the existing conversation history; contact us to request data deletion.</li>
           <li><strong>Contact form data</strong> — name, email and message when you write to us (delivered by FormSubmit and copied to the admin inbox).</li>
-          <li><strong>Technical data</strong> — standard logs (IP address, browser, device) inherent to serving the site; Google Analytics may collect anonymised statistics if configured.</li>
+          <li><strong>Technical and analytics data</strong> — standard hosting logs (such as IP address, browser and device details). Firebase Analytics is enabled when a measurement ID is configured; one is currently present in the source defaults, so supported browsers may send usage events and technical/app-instance information to Google. Ad blockers and unsupported browsers may prevent those requests. Review analytics and consent settings for the countries you serve before launch.</li>
         </ul>
 
         <h2>2. How we use it</h2>

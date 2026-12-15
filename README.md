@@ -27,12 +27,25 @@ Drive browser and visit `/#/admin` (operator = `anurag`).
 
 ## Production deployment (GitHub Pages)
 
-The `build/` folder is a complete static site — deploy its **contents** to GitHub Pages
-(Settings → Pages → Deploy from branch, or push `build/` to `gh-pages`).
+The `build/` folder is a complete static site. The recommended GitHub Actions workflow in
+`.github/workflows/deploy.yml` runs the data/server smoke suites and production build before
+publishing it. Enable **Settings → Pages → Source → GitHub Actions**.
 
 ```bash
-npm run build     # emits ./build (already configured: base './', HashRouter, relative paths)
+npm ci
+npm run test:db
+npm ci --prefix server
+npm test --prefix server
+npm run build     # emits ./build (relative assets + HashRouter)
+npm run test:site # checks built metadata, license copies, sitemap, icons and security.txt
 ```
+
+The production target is **https://bittuhere.github.io/**. To serve this site at the root, publish
+from the `bittuhere.github.io` GitHub Pages user-site repository or configure a custom domain mapped
+to the root. Project Pages deployments use a repository-specific URL path; changing `VITE_SITE_URL`,
+canonical tags, or the sitemap changes metadata only and does not change the host's URL or routing.
+Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io/` before launch. See
+[HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) for the required deployment checks.
 
 ### Checklist before going live:
 
@@ -90,10 +103,20 @@ npm run build     # emits ./build (already configured: base './', HashRouter, re
    TTL deletes require billing and are not included in the free quota. If billing is enabled later,
    TTL on `messages.expiresAt` is an optional asynchronous backup while Render is asleep. Socket
    history, pending writes and the bounded hot cache mask/prune expired contents either way.
-8. **Canonical domain** — if your repo/site URL differs from `https://bittuhere.github.io/arcade-hub`,
-   update `siteUrl` in `src/config.js` and the canonical/OG URLs in `index.html` + `sitemap.xml`.
+8. **Canonical domain + rights review** — the intended origin is `https://bittuhere.github.io/`.
+   Confirm GitHub Pages actually serves that root, then check `HOSTING_CHECKLIST.md` and
+   `THIRD_PARTY_NOTICES.md`. In particular, the bundled Minecraft/Eaglercraft client has no local
+   license notice in this checkout; verify hosting/distribution rights before making it public.
 9. **Remove after April 2027** — the Fair Copies page (`#/fair-copies`), `public/pdfjs6/`, and the
    Drive folder key. Everything is marked `TEMPORARY` in the source.
+
+## License and third-party material
+
+Original Arcade Hub software authored for this project is offered under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). The required copyright notice identifies
+`bittuhere`. This license does not cover third-party games, assets, dependencies,
+trademarks, or hosted services; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and retain each
+component's own notices. Do not assume the complete deployed site is relicensed by the root `LICENSE`.
 
 ## Repository layout
 

@@ -26,11 +26,11 @@ export default function About() {
         <ul>
           <li><strong>Free, always.</strong> The arcade is supported by unobtrusive ads, never by paywalls on gameplay or leaderboards.</li>
           <li><strong>Fair play.</strong> Hashed credentials (with automatic SHA-1 → SHA-256 upgrades for legacy accounts) and operator review of account bans help keep the floor friendly.</li>
-          <li><strong>Privacy by default.</strong> We store the minimum needed to run your account. No selling data, no creepy trackers. See the <Link to="/privacy">Privacy Policy</Link>.</li>
+          <li><strong>Privacy matters.</strong> We do not sell personal data. Firebase and configured analytics, ads, and other service providers may process data as described in the <Link to="/privacy">Privacy Policy</Link>.</li>
         </ul>
 
         <h2>Who runs it</h2>
-        <p>Arcade Hub is operated by <strong>Anurag Singh (bittuhere)</strong>. Every admin action, broadcast and moderation decision traces back to this operator account. Reach out any time — <Link to="/contact">the contact form</Link> goes straight to the operator&apos;s inbox.</p>
+        <p>Arcade Hub is operated by <strong>bittuhere</strong>. Every admin action, broadcast and moderation decision traces back to this operator account. Reach out any time — <Link to="/contact">the contact form</Link> goes straight to the operator&apos;s inbox.</p>
 
         <h2>The road ahead</h2>
         <p>More ranked games, seasonal tournaments, richer profiles and tighter friend integrations are on the board. Ship fast, break no scores.</p>

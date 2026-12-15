@@ -7,9 +7,9 @@ const env = (key) => String(import.meta.env?.[key] ?? (typeof process !== 'undef
 
 export const CONFIG = {
   siteName: 'Arcade Hub',
-  // Derived from the LIVE origin at runtime so the same build works on the
-  // testing (/testing/) and production (/) deployments — no rebuild needed.
-  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin + (import.meta.env?.BASE_URL || '/') : 'https://bittuhere.github.io/testing')).replace(/\/+$/, ''),
+  // Canonical production origin. Set VITE_SITE_URL at build time when using a
+  // different deployment path; otherwise use the live origin (never append './').
+  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin : 'https://bittuhere.github.io')).replace(/\/+$/, ''),
   contactEmail: 'anurag670singh@gmail.com',
 
   // ── Firebase (client SDK) — Arcade Hub production project ──────────────

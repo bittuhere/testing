@@ -1,6 +1,7 @@
 {
   "name": "arcade-hub-server",
   "version": "1.0.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Arcade Hub multiplayer backend for Render — rooms, Tic-Tac-Toe, RPS online, invites, optional FCM push.",
   "main": "index.js",
   "engines": {
@@ -8,10 +9,12 @@
   },
   "scripts": {
     "start": "node index.js",
+    "test": "npm run test:admin-control && npm run test:dm-queue && npm run test:dm-retention && npm run test:password-hash && npm run test:production-config",
     "test:dm-queue": "node tests/dm-queue-smoke.cjs",
     "test:dm-retention": "node tests/dm-retention-smoke.cjs",
     "test:admin-control": "node tests/admin-control-smoke.cjs",
-    "test:password-hash": "node tests/password-hash-smoke.cjs"
+    "test:password-hash": "node tests/password-hash-smoke.cjs",
+    "test:production-config": "node tests/production-config-smoke.cjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
