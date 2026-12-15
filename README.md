@@ -112,11 +112,14 @@ Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io
 
 ## License and third-party material
 
-Original Arcade Hub software authored for this project is offered under the
-[PolyForm Noncommercial License 1.0.0](LICENSE). The required copyright notice identifies
-`bittuhere`. This license does not cover third-party games, assets, dependencies,
-trademarks, or hosted services; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and retain each
-component's own notices. Do not assume the complete deployed site is relicensed by the root `LICENSE`.
+Original Arcade Hub work authored by `bittuhere` is covered by the custom
+[proprietary personal-use-only license](LICENSE). It permits an individual to run a private copy for
+personal, non-commercial use; redistribution, modification, public hosting, and commercial use need
+prior written permission. The license applies only to original project materials—not third-party
+games, assets, dependencies, trademarks, or hosted services. Review
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and preserve each component's own terms. This is a
+custom proprietary license, not an open-source license; obtain legal advice for deployment or
+redistribution questions.
 
 ## Repository layout
 

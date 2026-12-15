@@ -1,7 +1,7 @@
 {
   "name": "arcade-hub-server",
   "version": "1.0.0",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "SEE LICENSE IN ../LICENSE",
   "description": "Arcade Hub multiplayer backend for Render — rooms, Tic-Tac-Toe, RPS online, invites, optional FCM push.",
   "main": "index.js",
   "engines": {

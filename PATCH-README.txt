@@ -13,31 +13,32 @@ Includes the earlier requested arcade and hosting work:
   fullscreen/orientation APIs; mobile may request fullscreen and landscape.
 - Root canonical, Open Graph/Twitter metadata, JSON-LD, sitemap/robots, PWA
   metadata/icons, themed 404 and security.txt.
-- PolyForm Noncommercial 1.0.0 for original Arcade Hub work plus scoped
-  third-party notices and hosting/rights checks; third-party works remain under
-  their own terms.
-- GitHub Pages workflow runs database/server smokes, builds, validates the
-  public metadata and includes hidden security files in its Pages artifact.
-- Production backend rejects wildcard CORS and fails closed without valid
-  Firebase Admin credentials.
+- Proprietary personal-use-only terms for original Arcade Hub work: private,
+  personal, non-commercial use only. Modification, redistribution, public
+  hosting and commercial use require prior written permission. Third-party
+  software, games, assets and services remain under their own licenses.
+- Package and lockfile metadata, public license copy, README, hosting checklist,
+  and third-party notice scope are aligned with the custom license.
 - Public author metadata, About credit, footer and legal attribution identify
   the project as `bittuhere` only. Technical legacy operator IDs are retained.
 - Hosting docs target `https://bittuhere.github.io/` and explain that the root
   requires the `bittuhere.github.io` user-site repository or a custom domain
   mapped to the root. Project Pages use a repository-specific URL path;
   metadata alone cannot change the actual Pages URL or remove that path.
+- GitHub Pages workflow runs database/server smokes, builds, validates public
+  metadata, and includes hidden security files. Production backend rejects
+  wildcard CORS and fails closed without valid Firebase Admin credentials.
 
 Asset audit and optimization:
 - The Open Graph artwork was visually reviewed and remains a 1200×630 JPEG;
   its size is now 181,028 bytes.
 - 30 of 37 PNG/JPEG assets were reduced (27 PNGs are pixel-identical after
-  lossless re-encoding). Other raster candidates were kept unchanged where
-  lossless re-encoding would increase file size. Total raster footprint fell
-  by 292,051 bytes (about 28%). All raster files decoded successfully and all
-  83 SVGs parsed; vendor/PDF/game code and compatibility-critical static files
-  were left untouched.
+  lossless re-encoding). Seven PNGs whose lossless candidates were larger were
+  left unchanged. Total raster footprint fell by 292,051 bytes (about 28%).
+  All 39 raster files decoded successfully and all 83 SVGs parsed. The
+  multi-resolution ICO, animated GIF, and vendor/PDF/game code were left intact.
 
-Checks run after the branding and asset edits in the workspace:
+Checks run after the current branding, asset and license edits:
 - `npm run build`
 - `npm run test:site`
 - `npm run test:db`
@@ -62,9 +63,10 @@ After applying, run:
   npm run test:site
 
 Read HOSTING_CHECKLIST.md and THIRD_PARTY_NOTICES.md for deployment setup,
-account configuration, and rights checks. This patch does not configure
-GitHub, Firebase, Render, Google APIs, email delivery, analytics consent, or
-advertising accounts for you.
+account configuration, and rights checks. The custom license is not legal
+advice; obtain professional review for enforcement or commercial permissions.
+This patch does not configure GitHub, Firebase, Render, Google APIs, email
+delivery, analytics consent, or advertising accounts for you.
 
 Modified files:
 - .env.example

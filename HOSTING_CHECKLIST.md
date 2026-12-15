@@ -9,7 +9,7 @@ This source has a GitHub Pages deployment workflow, but a successful build is no
 - [x] Canonical URL, Open Graph/Twitter metadata, JSON-LD, and a 1200×630 social-preview image.
 - [x] `robots.txt`, a sitemap for the HashRouter landing page, PWA manifest/icons, and a themed 404 page.
 - [x] `/.well-known/security.txt` contact details.
-- [x] PolyForm Noncommercial 1.0.0 license and a third-party notice inventory. These do not clear third-party material.
+- [x] Custom proprietary, personal-use-only license for original project work plus a third-party notice inventory. The license grants no rights to third-party material and is not an open-source license.
 - [x] GitHub Pages workflow runs database/server smoke suites, builds production output, and validates the deployed metadata/assets before deploy.
 - [x] Multiplayer server defaults to the production origin plus local development origins, rather than wildcard CORS; production requires Firebase Admin credentials.
 
@@ -41,7 +41,7 @@ This source is configured for the root target. Keep the canonical, Open Graph, J
 ### 4. Rights, license, privacy, and monetization
 
 - Read [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The bundled Minecraft/Eaglercraft client has no license file in this checkout; **confirm the right to host and distribute it before public launch**, or remove it. Review game names, logos, art, fonts, and audio as well.
-- [`LICENSE`](LICENSE) is PolyForm Noncommercial 1.0.0 for original project software only. It does not grant rights to third-party works. Decide whether this license matches the project's intended reuse and monetization policy; obtain legal advice if needed. The project contains optional advertising integrations, so document and review that policy before enabling ads.
+- [`LICENSE`](LICENSE) is a custom proprietary, personal-use-only license for original project work. It grants users permission only to run a private copy for personal, noncommercial use; modification, redistribution, public hosting, and commercial use require prior written permission. It does not override third-party licenses and is not legal advice; consider counsel for licensing and enforcement questions. The optional advertising integrations describe the copyright holder's possible use; users still need written permission for commercial reuse.
 - Review the Privacy Policy, Terms, Contact page, and actual data flows (Firebase, Google Analytics if enabled, FormSubmit, push notifications, third-party game content, and ads). Confirm retention, deletion, consent, and age-related obligations for the audiences and countries you serve. These pages are not legal advice.
 - `public/ads.txt` is a placeholder with no authorized seller entry. Keep ads disabled until approved, real publisher/slot IDs are configured, the correct `ads.txt` entry is published, and required consent/disclosures are ready.
 - Confirm the public contact/security email is monitored and establish a process for account/data deletion and security reports.

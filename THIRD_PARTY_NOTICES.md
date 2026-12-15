@@ -13,7 +13,7 @@ This inventory is a starting point, not a complete rights audit. Review it befor
 
 ## Items requiring a separate rights check
 
-- **Minecraft / Eaglercraft bundle** (`public/games/minecraft/index.html`): no accompanying license or third-party notice was found in this source audit. Confirm that you have permission to host and distribute this exact client and related assets before public launch. This repository's PolyForm license does not grant those rights. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
+- **Minecraft / Eaglercraft bundle** (`public/games/minecraft/index.html`): no accompanying license or third-party notice was found in this source audit. Confirm that you have permission to host and distribute this exact client and related assets before public launch. The proprietary license for original Arcade Hub work does not grant rights to the Minecraft/Eaglercraft bundle or related third-party assets. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
 - **Other game names, artwork, sound effects, fonts, and promotional images**: verify their source and reuse rights. The license of one game or asset does not cover another.
 - **Remote services and fonts**: Google Fonts, Firebase/Google APIs, FormSubmit, the multiplayer host, and any advertising provider have their own terms and privacy practices. They are not covered by the repository license.
 
