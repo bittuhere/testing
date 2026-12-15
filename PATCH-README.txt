@@ -5,7 +5,7 @@ https://github.com/bittuhere/testing/commit/9e791969e6aa17dbb05b849f599fd9bfbe16
 
 Apply this patch at the repository root of a checkout of that commit, after
 making a backup or commit. It replaces 71 existing files and adds
-12 files. It does not delete files, include the full repository, or
+13 files. It does not delete files, include the full repository, or
 contain generated build output. Do not extract this patch into `build/`.
 
 Includes the earlier requested arcade and hosting work:
@@ -13,12 +13,17 @@ Includes the earlier requested arcade and hosting work:
   fullscreen/orientation APIs; mobile may request fullscreen and landscape.
 - Root canonical, Open Graph/Twitter metadata, JSON-LD, sitemap/robots, PWA
   metadata/icons, themed 404 and security.txt.
-- Proprietary personal-use-only terms for original Arcade Hub work: private,
-  personal, non-commercial use only. Modification, redistribution, public
-  hosting and commercial use require prior written permission. Third-party
-  software, games, assets and services remain under their own licenses.
-- Package and lockfile metadata, public license copy, README, hosting checklist,
-  and third-party notice scope are aligned with the custom license.
+- Custom proprietary personal-use-only terms for original Arcade Hub work:
+  private, personal, non-commercial use only. Modification, redistribution,
+  public hosting and commercial use require prior written permission.
+  Third-party software, games, assets and services remain under their own terms.
+- Package/lockfile metadata, public license copy, README, hosting checklist,
+  and third-party notice scope are aligned with those custom terms. The
+  copyright notice says “All rights reserved”; no upstream third-party license
+  text is altered.
+- Footer copyright year updates at runtime and includes “All rights reserved.”
+  Source-license and third-party-notice links open a branded UTF-8 legal viewer
+  in a safe new tab; it displays the canonical text files and offers downloads.
 - Public author metadata, About credit, footer and legal attribution identify
   the project as `bittuhere` only. Technical legacy operator IDs are retained.
 - Hosting docs target `https://bittuhere.github.io/` and explain that the root
@@ -38,13 +43,13 @@ Asset audit and optimization:
   All 39 raster files decoded successfully and all 83 SVGs parsed. The
   multi-resolution ICO, animated GIF, and vendor/PDF/game code were left intact.
 
-Checks run after the current branding, asset and license edits:
+Checks run after the current branding, license, footer, and legal-viewer edits:
 - `npm run build`
 - `npm run test:site`
 - `npm run test:db`
 - `npm test --prefix server`
-- `node server/smoke.cjs` against the local development server
-- Browser smoke of the About credit, footer copyright, and author metadata
+- Browser smoke of dynamic copyright year, legal links opening new tabs, UTF-8
+  license/notice rendering, and plain-text downloads.
 
 The intended production URL is `https://bittuhere.github.io/`. To serve this
 root, deploy from the `bittuhere.github.io` GitHub Pages user-site repository,
@@ -154,3 +159,4 @@ New files:
 - src/components/CustomSelect.jsx
 - src/utils/immersive.js
 - tools/site-smoke.mjs
+- public/legal-document.html

@@ -13,6 +13,7 @@ const robots = read('robots.txt')
 const license = read('LICENSE.txt')
 const notices = read('THIRD_PARTY_NOTICES.txt')
 const notFound = read('404.html')
+const layoutSource = readFileSync(resolve('src/components/Layout.jsx'), 'utf8')
 const appPackage = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
 const appLock = JSON.parse(readFileSync(resolve('package-lock.json'), 'utf8'))
 const serverPackage = JSON.parse(readFileSync(resolve('server/package.json'), 'utf8'))
@@ -51,6 +52,12 @@ assert.ok(!/rel="canonical"/.test(notFound), '404 document must not canonicalize
 
 assert.ok(license.includes('Arcade Hub Proprietary License — Personal Use Only'))
 assert.ok(license.includes('Copyright (c) 2026 bittuhere'))
+assert.ok(license.includes('All rights reserved.'), 'proprietary license must state all rights reserved')
+assert.ok(layoutSource.includes('new Date().getFullYear()'), 'footer copyright year must be dynamic')
+assert.ok(layoutSource.includes('All rights reserved.'), 'footer copyright must include all-rights-reserved wording')
+assert.equal((layoutSource.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 2, 'license and third-party notices must open safely in a new tab')
+assert.ok(layoutSource.includes('./legal-document.html?doc=license'))
+assert.ok(layoutSource.includes('./legal-document.html?doc=notices'))
 assert.ok(license.includes('private, personal, non-commercial use'))
 assert.ok(license.includes('prior written permission'))
 assert.ok(license.includes('All rights not expressly granted above are reserved'))
@@ -66,9 +73,12 @@ assert.equal(notices, readFileSync(resolve('THIRD_PARTY_NOTICES.md'), 'utf8'), '
 
 for (const file of [
   'favicon.ico', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png',
-  'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', '404.html', '.nojekyll',
+  'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'legal-document.html', '404.html', '.nojekyll',
   '.well-known/security.txt', 'robots.txt', 'sitemap.xml', 'manifest.webmanifest',
 ]) exists(file)
+const legalViewer = read('legal-document.html')
+assert.ok(legalViewer.includes('<meta charset="utf-8"'), 'legal-document viewer must declare UTF-8')
+assert.ok(legalViewer.includes('fetch(selected.file)'), 'legal-document viewer must display the canonical public text files')
 const socialPath = 'assets/og-arcade-hub.jpg'
 exists(socialPath)
 const socialBytes = readFileSync(resolve(root, socialPath))
