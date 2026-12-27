@@ -130,7 +130,7 @@ assert.ok(index.includes(`<meta property="og:url" content="${siteUrl}"`), 'Open 
 assert.ok(index.includes(`<meta property="og:image" content="${siteUrl}assets/og-arcade-hub.jpg"`), 'Open Graph image must be absolute and canonical')
 assert.equal(readFileSync(resolve('.node-version'), 'utf8').trim(), '24', 'Cloudflare Pages and CI use the pinned Node 24 build runtime')
 assert.ok(viteConfigSource.includes("outDir: 'build'") && viteConfigSource.includes("base: './'"), 'Cloudflare Pages receives the configured root-hosted build directory and relative asset paths')
-assert.ok(!existsSync(resolve('.github/workflows/deploy.yml')) && !/deploy-pages|wrangler pages deploy/.test(verifyWorkflowSource), 'source CI verifies the build but contains no automatic deploy step')
+assert.ok(!existsSync(resolve('.github/workflows/deploy.yml')) && !/deploy-pages|wrangler pages deploy/.test(verifyWorkflowSource), 'remove the legacy GitHub Pages deploy workflow; CI verification must not publish the site')
 assert.ok(index.includes('<meta property="og:image:width" content="1200"'), 'Open Graph width must be set')
 assert.ok(index.includes('<meta property="og:image:height" content="630"'), 'Open Graph height must be set')
 assert.ok(index.includes('<meta name="twitter:card" content="summary_large_image"'), 'Twitter card must use a large image')
