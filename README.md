@@ -26,11 +26,24 @@ With no Firebase credentials the app runs in **Local Demo Mode** — demo data i
 create privileged roles; the admin console requires an explicitly trusted role and is not unlocked by
 a special demo username.
 
-## Production deployment (GitHub Pages)
+## Static deployment (Cloudflare Pages)
 
-The `build/` folder is a complete static site. The recommended GitHub Actions workflow in
-`.github/workflows/deploy.yml` runs the data/server smoke suites and production build before
-publishing it. Enable **Settings → Pages → Source → GitHub Actions**.
+The `build/` folder is a complete static site. Create a Cloudflare Pages project connected to this
+repository and use:
+
+| Setting | Value |
+|---|---|
+| Project name | `bittuhere` (to receive `https://bittuhere.pages.dev/`) |
+| Root directory | repository root |
+| Build command | `npm run build` |
+| Build output directory | `build` (Vite is configured to emit here, not its default `dist/`) |
+| Node.js | `24` (pinned in `.node-version`) |
+| Production `VITE_SITE_URL` | `https://bittuhere.pages.dev` |
+
+The app uses **HashRouter** (`/#/...`), so app routes stay at the site root and do not need a catch-all
+`_redirects` rule. `public/404.html` is the custom missing-file page. Cloudflare Pages' Git integration
+handles its own builds/deployments; `.github/workflows/verify.yml` runs tests and builds only, and does
+not publish anything.
 
 ```bash
 npm ci
@@ -41,12 +54,28 @@ npm run build     # emits ./build (relative assets + HashRouter)
 npm run test:site # checks built metadata, license copies, sitemap, icons and security.txt
 ```
 
-The production target is **https://bittuhere.github.io/**. To serve this site at the root, publish
-from the `bittuhere.github.io` GitHub Pages user-site repository or configure a custom domain mapped
-to the root. Project Pages deployments use a repository-specific URL path; changing `VITE_SITE_URL`,
-canonical tags, or the sitemap changes metadata only and does not change the host's URL or routing.
-Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io/` before launch. See
-[HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) for the required deployment checks.
+The intended production origin is **https://bittuhere.pages.dev/**. `VITE_SITE_URL` sets the SPA and
+root-document crawler metadata at build time; the default is the same Pages origin. If changing to a
+custom host later, also update the static origin references in `public/robots.txt`, `public/sitemap.xml`,
+`public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase, and Render.
+See [HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) for Firebase, backend, and publishing checks.
+
+### Browser configuration is public; keep secrets server-side
+
+Vite replaces every `VITE_*` value used by the app while building. Those values can be read from the
+published JavaScript and network requests, even if entered into a dashboard field called “Secret.”
+Use Cloudflare Pages **Settings → Variables and Secrets** for public build configuration in the
+Production/Preview environments, then rebuild after changes. Set `VITE_SITE_URL` as above; other
+public values are documented in `.env.example` and `src/config.js`.
+
+Firebase web-app settings, a referrer-restricted Google Drive browser API key, the Apps Script URL,
+`VITE_SOCKET_URL`, AdSense IDs, and the VAPID public key are client configuration—not private
+credentials. Restrict Google keys and enforce Firebase Auth/Firestore rules. **Never** put a Firebase
+service-account key, `MAIL_SECRET`, operator bootstrap code, mail credentials, or any other private
+server credential in a `VITE_*` variable or the static build. Keep those in the Render server's
+private environment. If backend logic is moved to Cloudflare, use a Pages Function/Worker and read an
+encrypted runtime binding there; the static browser app cannot read a secret safely. See
+[HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) before connecting a production branch.
 
 ### Checklist before going live:
 
@@ -117,10 +146,12 @@ Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io
    TTL deletes require billing and are not included in the free quota. If billing is enabled later,
    TTL on `messages.expiresAt` is an optional asynchronous backup while Render is asleep. Socket
    history, pending writes and the bounded hot cache mask/prune expired contents either way.
-8. **Canonical domain + rights review** — the intended origin is `https://bittuhere.github.io/`.
-   Confirm GitHub Pages actually serves that root, then check `HOSTING_CHECKLIST.md` and
-   `THIRD_PARTY_NOTICES.md`. In particular, the bundled Minecraft/Eaglercraft client has no local
-   license notice in this checkout; verify hosting/distribution rights before making it public.
+8. **Cloudflare Pages origin + rights review** — the intended origin is `https://bittuhere.pages.dev/`.
+   Name the Pages project `bittuhere`, add `bittuhere.pages.dev` to Firebase Authentication's
+   authorized domains, and set the Render origin allowlist/`CURRENT_URL` to the same site origin.
+   Then check `HOSTING_CHECKLIST.md` and `THIRD_PARTY_NOTICES.md`. In particular, the bundled
+   Minecraft/Eaglercraft client has no local license notice in this checkout; verify
+   hosting/distribution rights before making it public.
 9. **Remove after April 2027** — the Fair Copies page (`#/fair-copies`), `public/pdfjs6/`, and the
    Drive folder key. Everything is marked `TEMPORARY` in the source.
 
@@ -153,21 +184,22 @@ public/
 server/         Node.js + Socket.IO multiplayer backend for Render (see server/README.md)
 apps-script/    Code.gs — email verification codes (GmailApp)
 tools/          db-smoke.mjs — demo-mode data layer test (npm i --no-save jsdom first)
-build/          production output (npm run build) — deploy to GitHub Pages
+build/          production output (npm run build) — publish with Cloudflare Pages
 ```
 
 ## Verification notes
 
-- The Vite production build and current server/rules smoke suites were re-run after role-aware admin, registration-gate, notification timestamp, and password-hash sync changes. Build artifacts are intentionally excluded from the source archive; no deployment or live-account import is part of this validation.
+- The verification workflow and this source patch do not deploy the site or import live accounts. Build artifacts are intentionally excluded from the source archive.
 - Browser-smoke-tested in Local Demo Mode: friend-only direct messages exchange both ways between two accepted friends, non-friend DMs are blocked, legacy `/chat` redirects to Friends Chat, and retired local lobby cache is cleared. Pac-Man Start Game, category scoring, revive exclusion, leaderboard/profile actions, and custom/later-stage practice gates are also smoke-tested. Mobile checks at 390×844 confirm the 180×180 D-pad, a viewport-fitting profile modal, and a no-overflow direct-message layout.
 - Firestore Emulator-smoke-tested the direct-message list and thread-open flow: the `members array-contains uid` inbox query succeeds for a member; the exact length-prefixed create-first flow opens a new thread and reopens it from the other member; stranger/unfiltered reads, spoofed senders, banned senders, overlength messages and post-unfriend writes are denied. Pac-Man mode/difficulty mapping, Stage 1/no-revive metadata, and rejection of unclassified historical scores also pass.
 - Fresh-seed Firebase Emulator browser smoke passed: UI sign-in as both friends, new-thread creation, message exchange and reopen across account switches, expired-message hiding, profile-card links, 390×844 mobile navigation, no Pac-Man Legacy UI, and cloud-score handling for zero/new/lower/equal-best results.
 - Role/security smoke passes: bootstrap-code gate and first-profile race, member/viewer/admin/operator rank limits, server-only role/ban mutations, viewer notification inspection, immutable notification creation/expiry age, legacy restore date/hash retention, and SHA-1 migration/reset sync.
 - Server protocol smoke-tested: TTT win/turn validation, RPS rounds/reveals/match winner,
   match-room abuse filter, invite relay, leave handling — see `server/smoke.cjs`.
-- Fair Copies viewer: streams bytes from Google Drive with a live progress bar + big
-  percentage, then hands a same-origin **blob URL** to the embedded `pdfjs6` viewer
-  (find tools, page nav, zoom, thumbnails). Drive CORS/key never leaks into the iframe.
+- Fair Copies viewer: counts actual bytes from Google Drive and shows downloaded-versus-total
+  size; it uses an indeterminate bar when the browser or response cannot provide a real percentage.
+  The loaded PDF is handed to the embedded `pdfjs6` viewer as a same-origin **blob URL** (find tools,
+  page nav, zoom, thumbnails). Drive CORS/key never leaks into the iframe.
 - SHA-1 legacy passwords: `POST /verify-password` verifies the legacy digest server-side but does
   not mutate it. Only after Firebase Auth accepts the same password does the client request the
   authenticated `POST /password/migrate` route to transactionally replace a matching SHA-1 digest

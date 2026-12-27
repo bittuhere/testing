@@ -62,8 +62,8 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.ARCAD
 // Origins must be scheme://host[:port] — NEVER a path. Use a narrow default
 // allowlist; production deployments should set their exact site origin in Render.
 const DEFAULT_ALLOWED_ORIGINS = IS_PRODUCTION
-  ? 'https://bittuhere.github.io'
-  : 'https://bittuhere.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'
+  ? 'https://bittuhere.pages.dev'
+  : 'https://bittuhere.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'
 // If someone pastes "https://host/path" into the dashboard, strip the path and
 // warn, because an Origin header never carries one.
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS)
@@ -430,11 +430,15 @@ app.post('/verify-password', async (req, res) => {
 //  Environment variables (Render → Environment):
 //    APPS_SCRIPT_URL   — the deployed GAS web app /exec URL
 //    MAIL_SECRET       — shared secret; must match GAS Script Property MAIL_SECRET
-//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.github.io
+//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.pages.dev
 //                        (the client ALSO sends its live baseUrl; see safeBaseUrl)
 // ══════════════════════════════════════════════════════════════════════════
 
-const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.github.io').trim()
+const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.pages.dev').trim()
+const SITE_FALLBACK_HOST = (() => {
+  try { return new URL(SITE_FALLBACK).hostname.toLowerCase() }
+  catch { return 'bittuhere.pages.dev' }
+})()
 const GAS_MAIL_URL = (process.env.APPS_SCRIPT_URL || '').trim()
 const MAIL_SECRET = (process.env.MAIL_SECRET || '').trim()
 
@@ -444,14 +448,14 @@ const normalizeEmail_ = (raw) => {
   if (!/^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(email) || email.length > 320) return null
   return email
 }
-// Only github.io pages (and localhost dev) are valid bases — prevents open-redirect phishing links.
+// Only the configured Pages origin (and localhost dev) are valid bases — prevents open-redirect phishing links.
 function safeBaseUrl(input) {
   const fallback = SITE_FALLBACK.endsWith('/') ? SITE_FALLBACK : SITE_FALLBACK + '/'
   const raw = String(input || '').trim()
   if (!raw) return fallback
   try {
     const u = new URL(raw)
-    const hostOk = u.hostname === 'bittuhere.github.io' || u.hostname.endsWith('.github.io') || u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    const hostOk = u.hostname.toLowerCase() === SITE_FALLBACK_HOST || u.hostname === 'localhost' || u.hostname === '127.0.0.1'
     if ((u.protocol === 'https:' || u.protocol === 'http:') && hostOk) {
       let base = u.origin + u.pathname
       if (!base.endsWith('/')) base += '/'
@@ -505,7 +509,7 @@ function mailHtml({ kicker, title, bodyHtml, ctaText, ctaUrl, footnote }) {
       </td></tr>
       ${button}
       <tr><td style="padding:18px 32px 24px 32px;border-top:1px solid #23232F;margin-top:18px">
-        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">${footnote}<br>Arcade Hub · <a href="https://bittuhere.github.io/" style="color:#8AE0FF;text-decoration:none">bittuhere.github.io</a></p>
+        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">${footnote}<br>Arcade Hub · <a href="https://bittuhere.pages.dev/" style="color:#8AE0FF;text-decoration:none">bittuhere.pages.dev</a></p>
       </td></tr>
     </table>
   </td></tr>
@@ -1507,15 +1511,15 @@ const roomChatLimiter = new RateLimiterMemory({ points: 8, duration: 10, blockDu
 directMessageService = createDirectMessageService({
   admin,
   io,
-  isPushEnabledForFriend: async ({ senderUid, recipientUid }) => {
+  isPushEnabledForFriend: async ({ senderUid, recipientUid, includeMuted = false }) => {
     if (!admin || !senderUid || !recipientUid) return false
     const store = admin.firestore()
-    const [tokenSnap, preferenceSnap] = await Promise.all([
-      store.collection('pushTokens').where('uid', '==', String(recipientUid)).limit(1).get(),
-      store.doc(`pushPreferences/${recipientUid}`).get(),
-    ])
+    const tokenQuery = store.collection('pushTokens').where('uid', '==', String(recipientUid)).limit(1)
+    const tokenSnap = await tokenQuery.get()
     const hasToken = tokenSnap.docs.some((item) => typeof item.data()?.token === 'string' && item.data().token.trim())
-    return hasToken && !shouldSuppressPushForMute(
+    if (!hasToken || includeMuted) return hasToken
+    const preferenceSnap = await store.doc(`pushPreferences/${recipientUid}`).get()
+    return !shouldSuppressPushForMute(
       { type: 'direct-message', fromUid: String(senderUid) },
       preferenceSnap.exists ? preferenceSnap.data() : null,
     )

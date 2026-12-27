@@ -11,10 +11,10 @@ byte-for-byte). License: Apache 2.0 (`LICENSE`, CMaps © Adobe).
 - The workspace/snapshot system treats directories named `build`, `dist`,
   `out`, `target` as disposable build artifacts and DELETES them between
   sessions — which silently broke the viewer twice. Hence **`engine/`**.
-- Some static hosts/proxies mis-serve `.mjs` with a non-JS MIME type, which
-  hard-blocks module scripts. Hence **`.js`** names (`engine/pdf.js`,
-  `engine/pdf.worker.js`, `web/viewer.js`). GitHub Pages serves `.js`
-  correctly everywhere.
+- Some static hosts/proxies mis-serve `.mjs` with a non-JavaScript MIME type,
+  which hard-blocks module scripts. This bundled viewer uses **`.js`** names
+  (`engine/pdf.js`, `engine/pdf.worker.js`, `web/viewer.js`) to avoid that
+  compatibility issue.
 
 ## Modifications (documented per Apache-2.0 §4(b))
 

@@ -8,6 +8,7 @@ const RETENTION_MS = 15 * 24 * 60 * 60 * 1000
 const HISTORY_LIMIT = 50
 const CHAT_LIST_LIMIT = 100
 const MAX_TEXT_LENGTH = 500
+const MAX_REPLY_PREVIEW_LENGTH = 220
 const MAX_BATCH_MESSAGES = 50
 const MAX_BATCH_BYTES = 900 * 1024 // Leave margin beneath Firestore's 1 MiB request limit.
 const PENDING_MAX_MESSAGES = envInt('DM_PENDING_MAX_MESSAGES', 400, 50, 2000)
@@ -82,6 +83,12 @@ function normalizeMessage(id, chatId, data, now = Date.now()) {
     flagged: !!data.flagged,
     deliveryRequiresAck: data.deliveryRequiresAck === true,
     deliveredAt: toMillis(data.deliveredAt),
+    replyTo: data.replyTo && typeof data.replyTo === 'object' ? {
+      id: String(data.replyTo.id || '').slice(0, 160),
+      senderUid: String(data.replyTo.senderUid || '').slice(0, 160),
+      senderName: String(data.replyTo.senderName || 'player').slice(0, 20),
+      text: String(data.replyTo.text || '').slice(0, MAX_REPLY_PREVIEW_LENGTH),
+    } : null,
     fresh: expiresAt > now && createdAt > now - RETENTION_MS,
   }
 }
@@ -134,6 +141,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
 
   const sendLimiter = new RateLimiterMemory({ points: 8, duration: 10, blockDuration: 10, keyPrefix: 'dm-send' })
   const readLimiter = new RateLimiterMemory({ points: 30, duration: 60, blockDuration: 10, keyPrefix: 'dm-read' })
+  const infoLimiter = new RateLimiterMemory({ points: 20, duration: 60, blockDuration: 10, keyPrefix: 'dm-info' })
   const typingLimiter = new RateLimiterMemory({ points: 1, duration: 1, blockDuration: 0, keyPrefix: 'dm-typing' })
   const presenceLimiter = new RateLimiterMemory({ points: 12, duration: 60, blockDuration: 10, keyPrefix: 'presence' })
 
@@ -233,6 +241,71 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
     const friendUid = members.find((item) => item !== String(uid))
     await assertMutualFriends(uid, friendUid)
     return { id: chatId, ref: snap.ref, data, members, friendUid, chat: normalizeChat(chatId, data) }
+  }
+
+  async function loadMessageForServer(chatId, messageId, { freshRead = false } = {}) {
+    const queuedItem = pending.find((item) => item.message.chatId === chatId && item.message.id === messageId)
+    if (queuedItem) return queuedItem.message
+    if (!freshRead) {
+      const cached = hotCache.get(chatId)?.get(messageId)
+      if (cached) return normalizeMessage(messageId, chatId, cached)
+    }
+    const snap = await store.doc(`directChats/${chatId}/messages/${messageId}`).get()
+    if (!snap.exists) return null
+    return normalizeMessage(messageId, chatId, snap.data() || {})
+  }
+
+  async function resolveReplyTo(chatId, rawMessageId) {
+    const id = String(rawMessageId || '')
+    if (!id) return null
+    if (id.length > 160 || id.includes('/')) throw dmError('invalid-reply', 'Choose a valid message to reply to.')
+    const message = await loadMessageForServer(chatId, id)
+    if (!message || !message.fresh) throw dmError('reply-message-missing', 'That message is no longer available to reply to.')
+    return {
+      id: message.id,
+      senderUid: message.senderUid,
+      senderName: message.senderName,
+      text: message.text.slice(0, MAX_REPLY_PREVIEW_LENGTH),
+    }
+  }
+
+  async function messageInfo(uid, chatId, rawMessageId) {
+    const access = await assertChatAccess(uid, chatId)
+    const id = String(rawMessageId || '')
+    if (!id || id.length > 160 || id.includes('/')) throw dmError('invalid-message', 'Choose a valid message.')
+
+    // For persisted messages, bypass the sender's hot cache so the information
+    // view reflects the current Firestore receipt, not a stale local snapshot.
+    const queued = pending.find((item) => item.message.chatId === chatId && item.message.id === id)
+    const message = queued
+      ? normalizeMessage(id, chatId, queued.message)
+      : await loadMessageForServer(chatId, id, { freshRead: true })
+    if (!message || !message.fresh) throw dmError('message-missing', 'That message is no longer available.')
+    if (message.senderUid !== String(uid)) throw dmError('not-sender', 'Message info is available only for your outgoing messages.')
+
+    let pushEnabled
+    try {
+      // Message info reports whether the recipient has push enabled at all.
+      // A friend-specific mute only suppresses the notification for this sender;
+      // it must not be mislabeled as push being switched off.
+      pushEnabled = !!(await isPushEnabledForFriend({ senderUid: String(uid), recipientUid: access.friendUid, includeMuted: true }))
+    } catch (error) {
+      logger.warn('[dm] recipient push status unavailable for message info:', error?.code || error?.message || error)
+      throw dmError('push-state-unavailable', 'Recipient push status could not be checked. Please try again.')
+    }
+
+    const receipt = access.chat.readReceipts?.[access.friendUid] || null
+    const receiptMessageAt = Number(receipt?.messageAt) || 0
+    const readThrough = receipt && (String(receipt.messageId || '') === id
+      || (receiptMessageAt > 0 && message.createdAt < receiptMessageAt))
+    return {
+      chatId,
+      messageId: id,
+      createdAt: message.createdAt,
+      deliveredAt: message.deliveredAt,
+      readAt: readThrough ? Number(receipt.readAt) || 0 : 0,
+      pushEnabled,
+    }
   }
 
   function touchHot(chatId) {
@@ -471,7 +544,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
     }
   }
 
-  function queueMessage(socket, chat, profiles, textResult, callback, pushEnabled = false) {
+  function queueMessage(socket, chat, profiles, textResult, callback, pushEnabled = false, replyTo = null) {
     const uid = String(socket.data.uid)
     const now = Date.now()
     // Every message starts as sent-only. A recipient socket or the service
@@ -495,6 +568,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
       flagged: textResult.flagged,
       deliveryRequiresAck: true,
       deliveredAt: 0,
+      ...(replyTo ? { replyTo } : {}),
       ...(deliveryAckToken ? { deliveryAckToken, deliveryAckTokenHash, deliveryAckTokenExpiresAt } : {}),
       fresh: true,
     }
@@ -507,6 +581,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
       expiresAt: timestamp(message.expiresAt),
       flagged: message.flagged,
       deliveryRequiresAck: message.deliveryRequiresAck,
+      ...(replyTo ? { replyTo } : {}),
       ...(deliveryAckTokenHash ? {
         deliveryAckTokenHash,
         deliveryAckTokenExpiresAt: timestamp(deliveryAckTokenExpiresAt),
@@ -903,6 +978,15 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
       } catch (error) { await handleSocketError(socket, callback, error, 'The read receipt could not be saved. Please retry.') }
     })
 
+    socket.on('dm:info', async (payload, callback) => {
+      if (!await takeRate(infoLimiter, uid, callback, socket)) return
+      try {
+        if (!enabled) throw dmError('server-auth-unavailable', 'Private chat requires Firebase Admin authentication and a configured Render service account.')
+        const info = await messageInfo(uid, String(payload?.chatId || ''), payload?.messageId)
+        ack(socket, callback, { ok: true, info })
+      } catch (error) { await handleSocketError(socket, callback, error, 'Message information could not be loaded. Please retry.') }
+    })
+
     socket.on('dm:unsubscribe', (payload) => {
       const chatId = String(payload?.chatId || '')
       if (chatId && chatId.length <= 300 && !chatId.includes('/')) {
@@ -925,13 +1009,14 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
         if (!filtered.text) throw dmError('empty-message', 'Write a message before sending.')
         const profiles = await assertMutualFriends(uid, friendUid)
         const chat = await getOrCreateChat(uid, friendUid, profiles)
+        const replyTo = await resolveReplyTo(chat.id, payload?.replyToId)
         let pushEnabled = false
         try {
           pushEnabled = !!(await isPushEnabledForFriend({ senderUid: uid, recipientUid: friendUid }))
         } catch (error) {
           logger.warn('[dm] recipient push status unavailable; background push skipped, recipient acknowledgement still required:', error?.code || error?.message || error)
         }
-        queueMessage(socket, chat, profiles, filtered, callback, pushEnabled)
+        queueMessage(socket, chat, profiles, filtered, callback, pushEnabled, replyTo)
       } catch (error) { await handleSocketError(socket, callback, error, 'Your message could not be sent. Please retry in a moment.') }
     })
 

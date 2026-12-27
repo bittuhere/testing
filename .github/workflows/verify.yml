@@ -1,0 +1,47 @@
+# Build and verify Arcade Hub. Cloudflare Pages deploys through its own Git integration;
+# this CI workflow intentionally runs tests only and never publishes a site.
+name: Build and verify Arcade Hub
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Test local data layer
+        run: npm run test:db
+      - name: Test notification room-liveness probes
+        run: npm run test:room-liveness
+      - name: Install server dependencies
+        run: npm ci --prefix server
+      - name: Test server modules
+        run: npm test --prefix server
+
+      # The static client bundle intentionally uses the public Pages origin by default.
+      - name: Build production site
+        run: npm run build
+      - name: Validate production metadata and static assets
+        run: npm run test:site

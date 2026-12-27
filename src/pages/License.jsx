@@ -1,6 +1,6 @@
 // Arcade Hub — in-app viewer for the canonical source license.
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import licenseMarkdown from '../../LICENSE?raw'
 import SEO from '../components/SEO.jsx'
 
 function renderInline(text, keyPrefix) {
@@ -73,35 +73,16 @@ export function renderLicense(markdown) {
 }
 
 export default function License() {
-  const [markdown, setMarkdown] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let alive = true
-    fetch(`${import.meta.env.BASE_URL}LICENSE.txt`)
-      .then((response) => {
-        if (!response.ok) throw new Error(`License request failed (${response.status}).`)
-        return response.text()
-      })
-      .then((text) => { if (alive) setMarkdown(text) })
-      .catch((requestError) => { if (alive) setError(requestError.message || 'The license could not be loaded.') })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [])
-
   return (
     <div className="page container">
       <SEO title="Source License" description="The Arcade Hub source license and its personal-use terms." path="license" />
       <h1 className="page-title">Source <span className="hl">License</span></h1>
-      <p className="page-sub">Original Arcade Hub work is licensed for private personal use only. Third-party software, games, artwork and services retain their separate terms.</p>
-      <div className="prose license-page-content" aria-live="polite">
-        {loading && <p>Loading the current license…</p>}
-        {error && <p role="alert">{error} <a href="./LICENSE.txt" download>Download the plain-text license.</a></p>}
-        {!loading && !error && renderLicense(markdown)}
+      <p className="page-sub">Original Arcade Hub work is not released as a public source repository. This license applies only to original project materials that are expressly made available; third-party software, games, artwork and services retain their separate terms.</p>
+      <div className="prose license-page-content">
+        {renderLicense(licenseMarkdown)}
       </div>
       <p className="page-sub license-page-links">
-        <a href="./LICENSE.txt" download>Download plain-text copy</a>
+        <a href={`${import.meta.env.BASE_URL}LICENSE.txt`} download>Download plain-text copy</a>
         <span aria-hidden="true"> · </span>
         <Link to="/third-party-notices">Third-party notices</Link>
         <span aria-hidden="true"> · </span>

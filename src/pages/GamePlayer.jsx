@@ -70,7 +70,7 @@ export default function GamePlayer() {
     try {
       const [mine, top] = await Promise.all([
         getMyGameStat(scoreBoardId),
-        getLeaderboard(scoreBoardId, 5),
+        getLeaderboard(scoreBoardId, 5, { includeCurrentRoles: true }),
       ])
       setBest(mine?.best ?? null)
       setTopFive(top)
@@ -498,7 +498,7 @@ export default function GamePlayer() {
                 {topFive.map((entry, i) => (
                   <div className="mini-lb-row" key={entry.uid}>
                     <span className="lb-rank">#{i + 1}</span>
-                    <Avatar name={entry.username} color={entry.avatarColor} size={24} role={entry.uid === profile?.uid ? profile?.role : entry.role} />
+                    <Avatar name={entry.username} color={entry.avatarColor} size={24} role={entry.role} />
                     <span className="mini-lb-name">@{entry.username}</span>
                     <span className="mini-lb-score">{entry.best}</span>
                   </div>

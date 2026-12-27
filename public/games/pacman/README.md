@@ -55,7 +55,11 @@ sw.js                   Service worker (offline support)
 
 ## Deploy
 
-Pushes to `main` run the tests, build `dist/` and publish it to GitHub Pages via GitHub Actions. See [SECURITY.md](SECURITY.md) for how to report a security problem.
+This bundled copy lives under `public/games/pacman/` in Arcade Hub and ships
+with the parent site's static build. Deploy the parent Arcade Hub project using
+its Cloudflare Pages configuration; this directory has no independent GitHub
+Pages deployment workflow. See [SECURITY.md](SECURITY.md) for how to report a
+security problem.
 
 ## License
 

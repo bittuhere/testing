@@ -1052,7 +1052,7 @@ html:lang(ja)[data-theme] { --display-scale: 1.5; }
 .pause-audio .toggle { width: 100%; min-height: 44px; font-size: 15px; }
 .pause-audio .toggle[aria-pressed='false'] { opacity: 0.55; text-decoration: line-through; }
 
-/* 404 page (404.html, served by GitHub Pages for missing addresses) */
+/* Standalone-game 404 page (404.html) */
 .not-found {
   min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 14px;
   padding: 24px; text-align: center; color: var(--text); background: radial-gradient(circle at 50% 40%, #14204a, #060811 70%);

@@ -143,5 +143,17 @@ await db.signOutUser()
 await db.signInWithIdentifier('anurag', 'hunter2')
 await db.adminSetBanned(friends[0].uid, false)
 
+// A saved leaderboard role can lag behind a later admin promotion. The game-panel
+// preview opts into the current-role hydration path and must display the live role.
+const roleBoard = 'current-role-refresh-test'
+await db.submitScore(roleBoard, 500)
+const oldRoleSnapshot = await db.getLeaderboard(roleBoard, 5)
+assert(oldRoleSnapshot[0]?.role === 'operator', 'role-refresh fixture retains its historical operator snapshot')
+const changedProfiles = JSON.parse(localStorage.getItem('ah.local.users') || '{}')
+changedProfiles[u1.uid].role = 'admin'
+localStorage.setItem('ah.local.users', JSON.stringify(changedProfiles))
+const refreshedRoleBoard = await db.getLeaderboard(roleBoard, 5, { includeCurrentRoles: true })
+assert(refreshedRoleBoard[0]?.role === 'admin', 'current-role leaderboard hydration replaces the historical operator snapshot')
+
 console.log('\nALL DATA-LAYER SMOKE TESTS PASSED')
 process.exit(0)

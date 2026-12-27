@@ -10,9 +10,9 @@ import { t, setLang, isSupported } from './i18n.js';
 const isLocalDev = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 /**
- * GitHub Pages cannot send X-Frame-Options or a frame-ancestors header, so another site could load
- * the game in a hidden frame and trick a player into clicking (e.g. "Reset progress"). Inside a frame
- * the game does not start; it offers a link that opens it on its own page instead.
+ * The bundled static page has no game-specific X-Frame-Options or frame-ancestors response header,
+ * so another site could load the game in a hidden frame and trick a player into clicking (e.g. "Reset
+ * progress"). The game does not start in an unrelated frame; it offers a link to open on its own page.
  */
 function isFramed() {
   try {

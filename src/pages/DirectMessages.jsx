@@ -1,12 +1,14 @@
 // Arcade Hub — one-to-one messages between accepted friends.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, BellOff, BellRing, Check, CheckCheck, MessageCircle, Search, Send, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, listMutedDirectMessageSenders, setDirectMessagePushMuted } from '../services/db.js'
+import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, getDirectMessageInfo, listMutedDirectMessageSenders, setDirectMessagePushMuted } from '../services/db.js'
 import { pushSupported } from '../services/fcm.js'
 import { useUI } from '../context/UIContext.jsx'
 import Avatar from '../components/Avatar.jsx'
+import ChatMarkdown from '../components/ChatMarkdown.jsx'
+import { parseChatMarkdown } from '../utils/chat-markdown.js'
 import SEO from '../components/SEO.jsx'
 
 const MAX_MESSAGE_LENGTH = 500
@@ -14,14 +16,14 @@ const MAX_MESSAGE_LENGTH = 500
 function formatTime(value) {
   const date = new Date(value)
   return Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(date)
+    ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h12' }).format(date)
     : ''
 }
 
 function formatExactTime(value) {
   const date = new Date(value)
   return Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h12' }).format(date)
     : ''
 }
 
@@ -31,6 +33,27 @@ function formatListTime(value) {
   const today = new Date()
   if (date.toDateString() === today.toDateString()) return formatTime(value)
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+}
+
+function dayKey(value) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return 'unknown'
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+}
+
+function formatDayLabel(value) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return 'Earlier'
+  const today = new Date()
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  if (date.toDateString() === today.toDateString()) return 'Today'
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' }).format(date)
+}
+
+function hasRichPreview(text) {
+  return parseChatMarkdown(text).some((block) => block.type !== 'paragraph'
+    || block.lines?.some((line) => line.some((token) => token.type !== 'text')))
 }
 
 function browserPushEnabled(uid) {
@@ -63,7 +86,11 @@ export default function DirectMessages() {
   const [muteSettingsError, setMuteSettingsError] = useState('')
   const [muteSaving, setMuteSaving] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
-  const [timestampMessageId, setTimestampMessageId] = useState(null)
+  const [messageMenuId, setMessageMenuId] = useState(null)
+  const [swipingMessageId, setSwipingMessageId] = useState(null)
+  const [replyingTo, setReplyingTo] = useState(null)
+  const [messageInfo, setMessageInfo] = useState(null)
+  const [composerSelection, setComposerSelection] = useState(null)
   const feedRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
@@ -71,6 +98,10 @@ export default function DirectMessages() {
   const typingActiveRef = useRef(false)
   const typingChatRef = useRef(null)
   const longPressTimerRef = useRef(null)
+  const pointerGestureRef = useRef(null)
+  const selectionFrameRef = useRef(null)
+  const pendingComposerSelectionRef = useRef(null)
+  const infoRequestRef = useRef(0)
 
   useEffect(() => {
     const syncPush = () => setPushEnabled(browserPushEnabled(profile?.uid))
@@ -172,26 +203,283 @@ export default function DirectMessages() {
     typingTimerRef.current = setTimeout(() => stopTyping(chatId), 1600)
   }, [selectedChat?.id, stopTyping])
 
+  const commitDraftSelection = useCallback((value, start, end = start) => {
+    pendingComposerSelectionRef.current = { value, start, end }
+    handleDraftChange(value)
+  }, [handleDraftChange])
+
+  const updateComposerSelection = useCallback(() => {
+    if (selectionFrameRef.current) cancelAnimationFrame(selectionFrameRef.current)
+    selectionFrameRef.current = requestAnimationFrame(() => {
+      const input = inputRef.current
+      if (!input) { setComposerSelection(null); return }
+      const start = input.selectionStart || 0
+      const end = input.selectionEnd || 0
+      setComposerSelection(end > start ? { start, end } : null)
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    const pending = pendingComposerSelectionRef.current
+    if (!pending || pending.value !== draft) return
+    pendingComposerSelectionRef.current = null
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    input.setSelectionRange(pending.start, pending.end)
+    updateComposerSelection()
+  }, [draft, updateComposerSelection])
+
+  useEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    const maxHeight = window.innerWidth <= 620 ? 176 : 220
+    input.style.height = 'auto'
+    const height = Math.min(Math.max(input.scrollHeight, 46), maxHeight)
+    input.style.height = `${height}px`
+    input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden'
+  }, [draft, replyingTo])
+
+  useEffect(() => () => {
+    if (selectionFrameRef.current) cancelAnimationFrame(selectionFrameRef.current)
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
+  }, [])
+
+  const applyFormat = useCallback((kind) => {
+    const input = inputRef.current
+    const value = draft
+    const start = input?.selectionStart ?? value.length
+    const end = input?.selectionEnd ?? value.length
+    const selected = value.slice(start, end)
+    const wrappers = {
+      bold: ['*', '*'], italic: ['_', '_'], strike: ['~', '~'], inlineCode: ['`', '`'],
+      codeBlock: ['```\n', '\n```'],
+    }
+    let nextValue = value
+    let nextStart = start
+    let nextEnd = end
+
+    if (kind === 'quote' || kind === 'bullet' || kind === 'numbered') {
+      const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      const searchFrom = end > start ? end : start
+      const foundLineEnd = value.indexOf('\n', searchFrom)
+      const lineEnd = foundLineEnd < 0 ? value.length : foundLineEnd
+      const block = value.slice(lineStart, lineEnd)
+      const lines = block.split('\n')
+      const alreadyFormatted = kind === 'quote'
+        ? lines.every((line) => /^\s*>\s?/u.test(line))
+        : kind === 'bullet'
+          ? lines.every((line) => /^\s*(?:[-*])\s+/u.test(line))
+          : lines.every((line) => /^\s*\d+\.\s+/u.test(line))
+      const changed = lines.map((line, index) => {
+        if (alreadyFormatted) return line.replace(kind === 'quote' ? /^(\s*)>\s?/u : kind === 'bullet' ? /^(\s*)(?:[-*])\s+/u : /^(\s*)\d+\.\s+/u, '$1')
+        if (kind === 'quote') return `${line.match(/^\s*/u)?.[0] || ''}> ${line.trimStart()}`
+        if (kind === 'bullet') return `${line.match(/^\s*/u)?.[0] || ''}- ${line.trimStart()}`
+        return `${line.match(/^\s*/u)?.[0] || ''}${index + 1}. ${line.trimStart()}`
+      }).join('\n')
+      nextValue = value.slice(0, lineStart) + changed + value.slice(lineEnd)
+      nextStart = lineStart
+      nextEnd = lineStart + changed.length
+    } else {
+      const [before, after] = wrappers[kind] || ['', '']
+      if (before) {
+        nextValue = value.slice(0, start) + before + selected + after + value.slice(end)
+        nextStart = start + before.length
+        nextEnd = nextStart + selected.length
+      }
+    }
+
+    if (nextValue.length > MAX_MESSAGE_LENGTH) {
+      toast(`Formatting must stay within ${MAX_MESSAGE_LENGTH} characters.`, 'info')
+      return
+    }
+    commitDraftSelection(nextValue, nextStart, nextEnd)
+  }, [draft, commitDraftSelection, toast])
+
+  const handleMarkdownTrigger = useCallback((event, input) => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return false
+    const value = input.value
+    const start = input.selectionStart ?? value.length
+    const end = input.selectionEnd ?? start
+
+    // Typing a space after a freshly paired leading asterisk turns it into a
+    // normal Markdown bullet, while a leading asterisk followed by text stays
+    // an inline-bold trigger.
+    if (event.key === ' ') {
+      const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      const left = value.slice(lineStart, start)
+      const right = value.slice(start)
+      if (start === end && /^\s*\*$/u.test(left) && right.startsWith('*')
+        && (right.length === 1 || right[1] === '\n')) {
+        event.preventDefault()
+        const next = value.slice(0, start) + ' ' + value.slice(start + 1)
+        if (next.length > MAX_MESSAGE_LENGTH) return true
+        commitDraftSelection(next, start + 1)
+        return true
+      }
+      return false
+    }
+
+    const kindByDelimiter = { '*': 'bold', '_': 'italic', '~': 'strike', '`': 'inlineCode' }
+    const kind = kindByDelimiter[event.key]
+    if (!kind) return false
+    if (start !== end) {
+      event.preventDefault()
+      applyFormat(kind)
+      return true
+    }
+
+    let precedingSlashes = 0
+    for (let index = start - 1; index >= 0 && value[index] === '\\'; index -= 1) precedingSlashes += 1
+    if (precedingSlashes % 2) return false // Backslash-escaped delimiters stay literal.
+
+    // A second press over the generated closing delimiter moves the caret
+    // across it instead of creating an unnecessary nested pair.
+    if (value[start] === event.key) {
+      event.preventDefault()
+      input.setSelectionRange(start + 1, start + 1)
+      updateComposerSelection()
+      return true
+    }
+
+    // Three opening backticks at the start of a line create an empty fenced
+    // block and leave the caret on its code line. One backtick elsewhere makes
+    // an inline-code pair.
+    const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+    const linePrefix = value.slice(lineStart, start)
+    const lineSuffix = value.slice(start)
+    if (event.key === '`' && linePrefix === '``' && (lineSuffix === '' || lineSuffix.startsWith('\n'))) {
+      event.preventDefault()
+      const insertion = '`\n\n```'
+      const next = value.slice(0, start) + insertion + value.slice(start)
+      if (next.length > MAX_MESSAGE_LENGTH) return true
+      commitDraftSelection(next, start + 2)
+      return true
+    }
+
+    if (value.length + 2 > MAX_MESSAGE_LENGTH) return false
+    event.preventDefault()
+    const next = value.slice(0, start) + event.key + event.key + value.slice(end)
+    commitDraftSelection(next, start + 1)
+    return true
+  }, [applyFormat, commitDraftSelection, updateComposerSelection])
+
+  const continueMarkdownLine = useCallback((event, input) => {
+    if (event.key !== 'Enter' || event.shiftKey) return false
+    const start = input.selectionStart || 0
+    const end = input.selectionEnd || start
+    const lineStart = draft.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+    const newlineAt = draft.indexOf('\n', start)
+    const lineEnd = newlineAt < 0 ? draft.length : newlineAt
+    const line = draft.slice(lineStart, lineEnd)
+    const blankPrefix = line.match(/^(\s*)(?:[-*]\s*|\d+\.\s*|>\s*)$/u)
+    if (blankPrefix) {
+      event.preventDefault()
+      const next = draft.slice(0, lineStart) + draft.slice(lineEnd)
+      commitDraftSelection(next, lineStart)
+      return true
+    }
+    let prefix = null
+    const bullet = line.match(/^(\s*)([-*])\s+(.+)$/u)
+    const numbered = line.match(/^(\s*)(\d+)\.\s+(.+)$/u)
+    const quote = line.match(/^(\s*)>\s?(.+)$/u)
+    if (bullet) prefix = `${bullet[1]}${bullet[2]} `
+    else if (numbered) prefix = `${numbered[1]}${Number(numbered[2]) + 1}. `
+    else if (quote) prefix = `${quote[1]}> `
+    if (!prefix) return false
+    event.preventDefault()
+    const insertion = `\n${prefix}`
+    const next = draft.slice(0, start) + insertion + draft.slice(end)
+    const caret = start + insertion.length
+    commitDraftSelection(next, caret)
+    return true
+  }, [draft, commitDraftSelection])
+
+  const setReply = useCallback((message) => {
+    setMessageMenuId(null)
+    setReplyingTo({
+      id: String(message.id),
+      senderUid: String(message.senderUid || ''),
+      senderName: String(message.senderName || 'player'),
+      text: String(message.text || '').slice(0, MAX_MESSAGE_LENGTH),
+    })
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [])
+
+  const openMessageInfo = useCallback((message) => {
+    setMessageMenuId(null)
+    const requestId = ++infoRequestRef.current
+    setMessageInfo({ message, loading: true, info: null, error: '' })
+    getDirectMessageInfo(selectedChat?.id, message.id).then((info) => {
+      if (requestId === infoRequestRef.current) setMessageInfo({ message, loading: false, info, error: '' })
+    }).catch((error) => {
+      if (requestId === infoRequestRef.current) setMessageInfo({ message, loading: false, info: null, error: error?.userMessage || 'Message information could not be loaded.' })
+    })
+  }, [selectedChat?.id])
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
+    longPressTimerRef.current = null
+  }, [])
+
+  const beginMessagePointer = useCallback((event, message, own) => {
+    if (event.pointerType === 'mouse') return
+    clearLongPress()
+    pointerGestureRef.current = { id: message.id, message, x: event.clientX, y: event.clientY, dragging: false }
+    if (own) {
+      longPressTimerRef.current = setTimeout(() => {
+        if (pointerGestureRef.current?.id === message.id && !pointerGestureRef.current.dragging) setMessageMenuId(message.id)
+      }, 520)
+    }
+  }, [clearLongPress])
+
+  const moveMessagePointer = useCallback((event) => {
+    const gesture = pointerGestureRef.current
+    if (!gesture || (event.pointerId !== undefined && gesture.pointerId !== undefined && event.pointerId !== gesture.pointerId)) return
+    const dx = event.clientX - gesture.x
+    const dy = event.clientY - gesture.y
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      gesture.dragging = true
+      clearLongPress()
+      if (dx > 16) setSwipingMessageId(gesture.id)
+    } else if (Math.abs(dy) > 12) clearLongPress()
+  }, [clearLongPress])
+
+  const endMessagePointer = useCallback((event) => {
+    const gesture = pointerGestureRef.current
+    if (!gesture) return
+    const dx = event.clientX - gesture.x
+    const dy = event.clientY - gesture.y
+    clearLongPress()
+    pointerGestureRef.current = null
+    setSwipingMessageId(null)
+    if (gesture.dragging && dx >= 68 && Math.abs(dy) < 70) setReply(gesture.message)
+  }, [clearLongPress, setReply])
+
   useEffect(() => {
     setPeerTyping(false)
     return () => stopTyping()
   }, [selectedChat?.id, stopTyping])
 
   useEffect(() => {
-    if (!timestampMessageId) return undefined
+    if (!messageMenuId && !messageInfo) return undefined
     const dismissOutside = (event) => {
-      if (event.target?.closest?.('.direct-message')?.dataset?.dmMessageId !== String(timestampMessageId)) {
-        setTimestampMessageId(null)
+      if (messageMenuId && event.target?.closest?.('.direct-message')?.dataset?.dmMessageId !== String(messageMenuId)) {
+        setMessageMenuId(null)
       }
     }
-    const dismissOnEscape = (event) => { if (event.key === 'Escape') setTimestampMessageId(null) }
+    const dismissOnEscape = (event) => {
+      if (event.key !== 'Escape') return
+      setMessageMenuId(null)
+      setMessageInfo(null)
+    }
     document.addEventListener('pointerdown', dismissOutside)
     document.addEventListener('keydown', dismissOnEscape)
     return () => {
       document.removeEventListener('pointerdown', dismissOutside)
       document.removeEventListener('keydown', dismissOnEscape)
     }
-  }, [timestampMessageId])
+  }, [messageInfo, messageMenuId])
 
   const selectedFriend = friends.find((friend) => friend.uid === friendUid) || null
   const selectedFriendOnline = selectedFriend
@@ -239,7 +527,11 @@ export default function DirectMessages() {
     setMessages([])
     setChatError('')
     setDraft('')
-    setTimestampMessageId(null)
+    setMessageMenuId(null)
+    setReplyingTo(null)
+    setMessageInfo(null)
+    setComposerSelection(null)
+    infoRequestRef.current += 1
     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
     if (!friendUid || friendsLoading || chatsOwnerUid !== profile?.uid) return undefined
     if (!selectedFriend) {
@@ -309,8 +601,10 @@ export default function DirectMessages() {
     setChatError('')
     stopTyping(selectedChat?.id)
     try {
-      const result = await sendDirectMessage(friendUid, text)
+      const result = await sendDirectMessage(friendUid, text, { replyToId: replyingTo?.id || '' })
       setDraft('')
+      setReplyingTo(null)
+      setComposerSelection(null)
       if (result?.masked) toast('Profanity was masked before your message was sent.', 'info')
       inputRef.current?.focus()
     } catch (error) {
@@ -319,7 +613,7 @@ export default function DirectMessages() {
     } finally {
       setSendBusy(false)
     }
-  }, [draft, friendUid, profile?.banned, sendBusy, toast, selectedChat?.id, stopTyping])
+  }, [draft, friendUid, profile?.banned, replyingTo?.id, sendBusy, toast, selectedChat?.id, stopTyping])
 
   const selectedFriendMuted = !!selectedFriend && mutedSenders.includes(String(selectedFriend.uid))
   const toggleDirectPushMute = async () => {
@@ -452,14 +746,19 @@ export default function DirectMessages() {
 
               {selectedFriend && selectedChat && (
                 <>
-                  <div className="direct-thread-notice"><span className="direct-private-lock" aria-hidden="true">●</span> Only you and @{selectedFriend.username} can see this conversation.</div>
                   <div className="direct-thread-feed" ref={feedRef} aria-live="polite" aria-relevant="additions text">
                     {messagesLoading && messages.length === 0 && <div className="direct-thread-state"><span className="chat-spinner" /> Loading messages…</div>}
                     {!messagesLoading && !chatError && messages.length === 0 && (
                       <div className="direct-thread-state direct-first-message"><div className="direct-empty-icon"><MessageCircle size={25} /></div><strong>Say hi to @{selectedFriend.username}</strong><span>This is a private chat between friends. Keep it kind.</span></div>
                     )}
+                    <div className="direct-system-pill" role="note">
+                      <span className="direct-private-lock" aria-hidden="true">●</span>
+                      Only you and @{selectedFriend.username} can see this chat · Messages expire after 15 days
+                    </div>
                     {messages.map((message, index) => {
                       const own = message.senderUid === profile?.uid
+                      const previous = messages[index - 1]
+                      const showDate = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt)
                       const read = own && index <= readThroughIndex
                       const delivered = read || Number(message.deliveredAt) > 0
                       const TickIcon = read || delivered ? CheckCheck : Check
@@ -469,73 +768,142 @@ export default function DirectMessages() {
                           ? `Delivered to @${selectedFriend.username}`
                           : 'Sent; waiting for the recipient app or service worker to acknowledge receipt'
                       const seen = own && index === lastSeenOutgoingIndex && read
-                      const clearLongPress = () => {
-                        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
-                        longPressTimerRef.current = null
-                      }
                       return (
-                        <article
-                          key={message.id}
-                          data-dm-message-id={message.id}
-                          className={`direct-message${own ? ' own' : ''}`}
-                          title="Right-click or press and hold for the full timestamp"
-                          onContextMenu={(event) => {
-                            event.preventDefault()
-                            clearLongPress()
-                            setTimestampMessageId(message.id)
-                          }}
-                          onTouchStart={() => {
-                            clearLongPress()
-                            longPressTimerRef.current = setTimeout(() => setTimestampMessageId(message.id), 520)
-                          }}
-                          onTouchMove={clearLongPress}
-                          onTouchEnd={clearLongPress}
-                          onTouchCancel={clearLongPress}
-                        >
-                          {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} role={selectedFriend?.role} />}
-                          <div className="direct-message-body">
-                            <div className="direct-message-meta">
-                              <strong>{own ? 'You' : `@${message.senderName}`}</strong>
-                              {own && message.pending && <small className="direct-message-pending">Saving…</small>}
-                              <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time>
-                              {own && <span className={`direct-message-ticks${read ? ' read' : delivered ? ' delivered' : ' sent'}`} aria-label={tickLabel} title={tickLabel}><TickIcon size={15} strokeWidth={2.5} /></span>}
-                            </div>
-                            <p className="direct-message-bubble">{message.text}</p>
-                            {seen && <small className="direct-message-seen" aria-label={`Seen by @${selectedFriend.username}`}>Seen</small>}
-                            {timestampMessageId === message.id && (
-                              <div className="direct-message-timestamp-popover" role="status">
-                                <time dateTime={new Date(message.createdAt).toISOString()}>{formatExactTime(message.createdAt)}</time>
-                                <button type="button" onClick={() => setTimestampMessageId(null)} aria-label="Hide timestamp"><X size={13} /></button>
+                        <Fragment key={message.id}>
+                          {showDate && <div className="direct-date-separator"><span>{formatDayLabel(message.createdAt)}</span></div>}
+                          <article
+                            data-dm-message-id={message.id}
+                            className={`direct-message${own ? ' own' : ''}${swipingMessageId === message.id ? ' swiping' : ''}`}
+                            title={own ? 'Right-click or press and hold for Message info and Reply' : 'Swipe right to reply'}
+                            onContextMenu={(event) => {
+                              if (!own) return
+                              event.preventDefault()
+                              clearLongPress()
+                              setMessageMenuId(message.id)
+                            }}
+                            onPointerDown={(event) => beginMessagePointer(event, message, own)}
+                            onPointerMove={moveMessagePointer}
+                            onPointerUp={endMessagePointer}
+                            onPointerCancel={() => {
+                              clearLongPress()
+                              pointerGestureRef.current = null
+                              setSwipingMessageId(null)
+                            }}
+                          >
+                            {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} role={selectedFriend?.role} />}
+                            <div className="direct-message-body">
+                              <div className="direct-message-meta">
+                                <strong>{own ? 'You' : `@${message.senderName}`}</strong>
+                                {own && message.pending && <small className="direct-message-pending">Saving…</small>}
+                                <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time>
+                                {own && <span className={`direct-message-ticks${read ? ' read' : delivered ? ' delivered' : ' sent'}`} aria-label={tickLabel} title={tickLabel}><TickIcon size={15} strokeWidth={2.5} /></span>}
                               </div>
-                            )}
-                          </div>
-                        </article>
+                              {message.replyTo && (
+                                <button
+                                  type="button"
+                                  className="direct-reply-quote"
+                                  aria-label={`Jump to reply target from ${message.replyTo.senderName === profile?.username ? 'you' : `@${message.replyTo.senderName}`}`}
+                                  onClick={() => {
+                                    const target = [...(feedRef.current?.querySelectorAll('[data-dm-message-id]') || [])]
+                                      .find((item) => item.dataset.dmMessageId === String(message.replyTo.id))
+                                    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    target?.classList.add('direct-message-highlight')
+                                    if (target) setTimeout(() => target.classList.remove('direct-message-highlight'), 1000)
+                                  }}
+                                >
+                                  <strong>{message.replyTo.senderUid === profile?.uid ? 'You' : `@${message.replyTo.senderName}`}</strong>
+                                  <span>{message.replyTo.text || 'Message'}</span>
+                                </button>
+                              )}
+                              <div className="direct-message-bubble"><ChatMarkdown text={message.text} /></div>
+                              {seen && <small className="direct-message-seen" aria-label={`Seen by @${selectedFriend.username}`}>Seen</small>}
+                              {messageMenuId === message.id && own && (
+                                <div className="direct-message-action-menu" role="menu" aria-label={`Actions for your message at ${formatTime(message.createdAt)}`}>
+                                  <button type="button" role="menuitem" onClick={() => openMessageInfo(message)}>Message info</button>
+                                  <button type="button" role="menuitem" onClick={() => setReply(message)}>Reply</button>
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        </Fragment>
                       )
                     })}
                   </div>
                   {chatError && <div className="direct-form-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button></div>}
                   {profile?.banned && <p className="direct-form-error" role="status">This account is restricted from sending messages.</p>}
                   <form className="direct-composer" onSubmit={send}>
+                    {replyingTo && (
+                      <div className="direct-composer-reply">
+                        <span><strong>Replying to {replyingTo.senderUid === profile?.uid ? 'yourself' : `@${replyingTo.senderName}`}</strong><span>{replyingTo.text || 'Message'}</span></span>
+                        <button type="button" onClick={() => setReplyingTo(null)} aria-label="Cancel reply"><X size={15} /></button>
+                      </div>
+                    )}
+                    {composerSelection && (
+                      <div className="direct-format-toolbar" role="toolbar" aria-label="Format selected message text">
+                        {[
+                          ['bold', 'B', 'Bold'], ['italic', 'I', 'Italic'], ['strike', 'S', 'Strikethrough'],
+                          ['inlineCode', '`', 'Inline code'], ['codeBlock', '{ }', 'Code block'],
+                          ['bullet', '•', 'Bulleted list'], ['numbered', '1.', 'Numbered list'], ['quote', '❝', 'Quote'],
+                        ].map(([kind, label, title_]) => (
+                          <button key={kind} type="button" title={title_} aria-label={title_}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => applyFormat(kind)}>{label}</button>
+                        ))}
+                      </div>
+                    )}
+                    {draft.trim() && hasRichPreview(draft) && (
+                      <div className="direct-composer-preview" aria-label="Live message preview">
+                        <span className="direct-composer-preview-label">Preview</span>
+                        <ChatMarkdown text={draft} />
+                      </div>
+                    )}
                     <label className="sr-only" htmlFor="direct-message-input">Write a private message to @{selectedFriend.username}</label>
-                    <textarea
-                      ref={inputRef}
-                      id="direct-message-input"
-                      value={draft}
-                      maxLength={MAX_MESSAGE_LENGTH}
-                      rows={1}
-                      placeholder={`Message @${selectedFriend.username}…`}
-                      disabled={!!profile?.banned}
-                      onChange={(event) => handleDraftChange(event.target.value)}
-                      onBlur={() => stopTyping(selectedChat?.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' && !event.shiftKey) {
-                          event.preventDefault()
-                          if (canSend) send(event)
-                        }
-                      }}
-                    />
-                    <button type="submit" className="btn btn-primary direct-send" disabled={!canSend} aria-label="Send private message"><Send size={17} /><span>{sendBusy ? 'Sending…' : 'Send'}</span></button>
-                    <div className={`direct-composer-hint${remaining < 60 ? ' near-limit' : ''}`}><span>Enter to send · Shift+Enter for a new line</span><span>{remaining}</span></div>
+                    <div className="direct-composer-input-row">
+                      <textarea
+                        ref={inputRef}
+                        id="direct-message-input"
+                        value={draft}
+                        maxLength={MAX_MESSAGE_LENGTH}
+                        rows={1}
+                        placeholder={`Message @${selectedFriend.username}…`}
+                        disabled={!!profile?.banned}
+                        onChange={(event) => {
+                          handleDraftChange(event.target.value)
+                          updateComposerSelection()
+                        }}
+                        onSelect={updateComposerSelection}
+                        onPointerUp={updateComposerSelection}
+                        onKeyUp={updateComposerSelection}
+                        onBlur={() => stopTyping(selectedChat?.id)}
+                        onKeyDown={(event) => {
+                          if (handleMarkdownTrigger(event, event.currentTarget)) return
+                          const modifier = event.metaKey || event.ctrlKey
+                          if (modifier && !event.altKey) {
+                            const key = event.key.toLowerCase()
+                            const shortcut = key === 'b' ? 'bold'
+                              : key === 'i' ? 'italic'
+                                : key === 'e' ? 'inlineCode'
+                                  : key === 'x' && event.shiftKey ? 'strike' : null
+                            if (shortcut) {
+                              event.preventDefault()
+                              applyFormat(shortcut)
+                              return
+                            }
+                          }
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            if (continueMarkdownLine(event, event.currentTarget)) return
+                            event.preventDefault()
+                            if (canSend) send(event)
+                          }
+                        }}
+                      />
+                      <button type="submit" className="btn btn-primary direct-send" disabled={!canSend} aria-label="Send private message"><Send size={17} /><span>{sendBusy ? 'Sending…' : 'Send'}</span></button>
+                    </div>
+                    <div className={`direct-composer-hint${remaining < 60 ? ' near-limit' : ''}`}>
+                      <span>Enter to send · Shift+Enter for a new line · *bold* _italic_ ~strike~ `code`</span>
+                      <span>{remaining}</span>
+                    </div>
                   </form>
                 </>
               )}
@@ -546,6 +914,37 @@ export default function DirectMessages() {
           )}
         </section>
       </div>
+      {messageInfo && (
+        <div className="direct-message-info-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) {
+            infoRequestRef.current += 1
+            setMessageInfo(null)
+          }
+        }}>
+          <section className="direct-message-info-dialog" role="dialog" aria-modal="true" aria-labelledby="direct-message-info-title">
+            <header>
+              <div><span className="eyebrow">Recipient receipts</span><h2 id="direct-message-info-title">Message info</h2></div>
+              <button type="button" className="icon-btn small" aria-label="Close message info" onClick={() => {
+                infoRequestRef.current += 1
+                setMessageInfo(null)
+              }}><X size={16} /></button>
+            </header>
+            <div className="direct-message-info-preview"><ChatMarkdown text={messageInfo.message.text} /></div>
+            {messageInfo.loading && <p className="direct-message-info-loading"><span className="chat-spinner" /> Checking recipient receipts…</p>}
+            {messageInfo.error && <p className="direct-message-info-error" role="alert">{messageInfo.error}</p>}
+            {messageInfo.info && (
+              <dl className="direct-message-info-rows">
+                <div><dt>Delivered</dt><dd>{Number(messageInfo.info.deliveredAt) > 0
+                  ? formatExactTime(messageInfo.info.deliveredAt)
+                  : messageInfo.info.pushEnabled === false ? 'Push isn’t On'
+                    : messageInfo.info.pushEnabled === true ? '-' : 'Unavailable'}</dd></div>
+                <div><dt>Read</dt><dd>{Number(messageInfo.info.readAt) > 0 ? formatExactTime(messageInfo.info.readAt) : '-'}</dd></div>
+              </dl>
+            )}
+            <p className="direct-message-info-footnote">Times and push status are checked by the chat server when this panel opens.</p>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

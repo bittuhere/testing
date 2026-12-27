@@ -7,9 +7,9 @@ const env = (key) => String(import.meta.env?.[key] ?? (typeof process !== 'undef
 
 export const CONFIG = {
   siteName: 'Arcade Hub',
-  // Canonical production origin. Set VITE_SITE_URL at build time when using a
-  // different deployment path; otherwise use the live origin (never append './').
-  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin : 'https://bittuhere.github.io')).replace(/\/+$/, ''),
+  // Canonical production origin. Vite also injects this into static crawler
+  // metadata; use the live origin in-browser only when no build value is set.
+  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin : 'https://bittuhere.pages.dev')).replace(/\/+$/, ''),
   contactEmail: 'anurag670singh@gmail.com',
 
   // ── Firebase (client SDK) — Arcade Hub production project ──────────────

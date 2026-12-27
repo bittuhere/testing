@@ -10,6 +10,8 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test:site": "node tools/site-smoke.mjs",
+    "test:chat-markdown": "node tools/chat-markdown-smoke.mjs",
+    "test:shared-data-cache": "node tools/shared-data-cache-smoke.mjs",
     "test:room-liveness": "node tools/room-liveness-smoke.mjs",
     "test:db": "node tools/db-smoke.mjs",
     "test:firestore-rules": "node tools/firestore-rules-smoke.mjs"
@@ -25,7 +27,8 @@
     "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
-    "@firebase/app-compat": "^0.5.24",
+    "@firebase/app": "0.16.2",
+    "@firebase/app-compat": "0.5.18",
     "@firebase/firestore-compat": "^0.4.14",
     "@firebase/rules-unit-testing": "^5.0.2",
     "@vitejs/plugin-react": "^6.3.0",

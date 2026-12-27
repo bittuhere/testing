@@ -1,23 +1,27 @@
-# Arcade Hub Proprietary License — Personal Use Only
+# Arcade Hub Proprietary Project License — Personal Use Only
 
 Copyright (c) 2026 bittuhere (https://github.com/bittuhere). All rights reserved.
 
-This license applies only to original Arcade Hub software and materials authored by bittuhere in this repository (the “Covered Software”). It does not apply to third-party components, assets, services, or other materials that have their own license or notice. Those terms remain in force; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+## Source availability and scope
+
+The complete original Arcade Hub source repository is not publicly released. This notice does not provide access to private source, promise a source release, or grant permission to extract, copy, reconstruct, or redistribute code from the hosted service or its public browser bundles.
+
+This license applies only to original Arcade Hub software and materials authored by bittuhere that are expressly supplied or identified as covered by this license (the “Covered Software”). It does not apply to any third-party component, asset, game, service, or other material that has its own license or notice. Those separate terms remain controlling; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## 1. Limited personal-use permission
 
-Subject to this license, bittuhere grants each individual a limited, non-exclusive, non-transferable, non-sublicensable permission to download and run one copy of the Covered Software solely for that individual's own private, personal, non-commercial use. You may keep one private backup copy for that use, provided it retains this license and the copyright notice.
+If bittuhere provides you with a copy of Covered Software, bittuhere grants you a limited, non-exclusive, non-transferable, non-sublicensable permission to keep and run one copy solely for your own private, personal, non-commercial use. You may keep one private backup copy for that use, provided it retains this license and the copyright notice. This permission does not grant access to any source files that bittuhere has not provided to you.
 
 ## 2. Restrictions
 
 Unless bittuhere gives you prior written permission or applicable law grants a right that cannot be waived, you may not:
 
 - use the Covered Software for commercial, business, revenue-generating, paid, or advertising-supported purposes;
-- modify, adapt, translate, or create derivative works of the Covered Software;
+- modify, adapt, translate, reverse engineer, decompile, disassemble, or create derivative works of the Covered Software, except to the extent a restriction is prohibited by applicable law;
 - redistribute, publish, sublicense, sell, rent, transfer, publicly host, or otherwise make the Covered Software or a derivative available to another person or the public; or
 - remove or obscure copyright, license, or attribution notices in a permitted personal copy.
 
-This permission does not authorize operating a public copy or service, even if access is free. A public source repository or website does not grant additional rights to copy, fork, modify, or host the Covered Software.
+This permission does not authorize operating a copy of the hosted Arcade Hub service or making any software or assets available to others, even if access is free. Access to the public website is governed separately by its applicable terms and does not grant rights to copy, fork, modify, or host the project.
 
 ## 3. All other rights reserved
 

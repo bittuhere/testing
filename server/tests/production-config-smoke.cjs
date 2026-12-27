@@ -16,7 +16,7 @@ function runWith(env) {
 
 const missingCredentials = runWith({
   NODE_ENV: 'production',
-  ALLOWED_ORIGINS: 'https://bittuhere.github.io',
+  ALLOWED_ORIGINS: 'https://bittuhere.pages.dev',
   FIREBASE_SERVICE_ACCOUNT_JSON: '',
 })
 assert.notEqual(missingCredentials.status, 0, 'production must refuse to boot without Firebase Admin credentials')
@@ -32,7 +32,7 @@ assert.match(wildcardCors.stderr, /Wildcard ALLOWED_ORIGINS is forbidden in prod
 
 const invalidCredentials = runWith({
   NODE_ENV: 'production',
-  ALLOWED_ORIGINS: 'https://bittuhere.github.io',
+  ALLOWED_ORIGINS: 'https://bittuhere.pages.dev',
   FIREBASE_SERVICE_ACCOUNT_JSON: 'not-valid-json',
 })
 assert.notEqual(invalidCredentials.status, 0, 'production must refuse malformed Firebase Admin credentials')

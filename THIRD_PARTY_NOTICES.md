@@ -1,20 +1,20 @@
 # Third-party notices and license scope
 
-The project-level [`LICENSE`](LICENSE) applies to original Arcade Hub software authored by bittuhere, except for components and materials identified below or otherwise accompanied by their own notices. It does **not** relicense third-party code, art, audio, fonts, trademarks, or hosted services. Preserve and follow each component's own notices and terms.
+The complete original Arcade Hub source repository is not publicly released. This inventory describes third-party components and materials identified in the hosted site/source workspace; it is not a license for the original Arcade Hub work or for any third-party component.
 
-This inventory is a starting point, not a complete rights audit. Review it before redistribution or commercial use.
+The project-level [`LICENSE`](LICENSE) applies only to original Arcade Hub software authored by bittuhere and expressly covered by that notice. It does **not** relicense third-party code, games, art, audio, fonts, trademarks, or hosted services. Each third-party component remains under its own license or terms, which control that component. Preserve the component's license text, copyright notices, attribution, and other required notices when copying or redistributing that component. This inventory is informational and is not a substitute for reviewing the full applicable license.
 
 ## Components with notices in the repository
 
-- **Dino Runner** (`public/games/dino-runner/`): includes a BSD 3-Clause license file. Read the included `LICENSE` and source headers together; retain their notices.
-- **Pac-Man cabinet** (`public/games/pacman/`): includes an MIT license and upstream attribution in its `README.md`. The Pac-Man name, characters, and related marks are not granted by that MIT license.
-- **PDF.js viewer** (`public/pdfjs6/`): includes Apache License 2.0 and additional notices/licenses for fonts, CMaps, and WebAssembly components. Keep all included notice files with the viewer.
-- **JavaScript packages**: direct and transitive dependencies are described by `package-lock.json` and `server/package-lock.json`. Each package retains its own license; check the installed package metadata and required notices when producing a redistributed bundle.
+- **Dino Runner** (`public/games/dino-runner/`): includes a BSD 3-Clause license file. Read the included `LICENSE` and source headers together; retain their notices and satisfy the license conditions for any redistribution.
+- **Pac-Man cabinet** (`public/games/pacman/`): includes an MIT license and upstream attribution in its `README.md`. The MIT license applies only to the covered upstream code; it does not grant rights to the Pac-Man name, characters, or related marks.
+- **PDF.js viewer** (`public/pdfjs6/`): includes Apache License 2.0 and additional notices/licenses for fonts, CMaps, and WebAssembly components. Keep and follow all included component-specific notice and license files.
+- **JavaScript packages**: direct and transitive dependencies are identified by `package-lock.json` and `server/package-lock.json`. Every package retains its own license. Review the exact package license and required notice text before redistributing a build or package.
 
-## Items requiring a separate rights check
+## Materials needing separate rights review
 
-- **Minecraft / Eaglercraft bundle** (`public/games/minecraft/index.html`): no accompanying license or third-party notice was found in this source audit. Confirm that you have permission to host and distribute this exact client and related assets before public launch. The proprietary license for original Arcade Hub work does not grant rights to the Minecraft/Eaglercraft bundle or related third-party assets. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
-- **Other game names, artwork, sound effects, fonts, and promotional images**: verify their source and reuse rights. The license of one game or asset does not cover another.
-- **Remote services and fonts**: Google Fonts, Firebase/Google APIs, FormSubmit, the multiplayer host, and any advertising provider have their own terms and privacy practices. They are not covered by the repository license.
+- **Minecraft / Eaglercraft bundle** (`public/games/minecraft/index.html`): this source audit did not find an accompanying license or third-party notice for the exact bundled client and assets. No permission is granted here to host, copy, modify, or distribute them. Confirm that you have the required rights before any further distribution. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
+- **Other game names, artwork, sound effects, fonts, and promotional images**: verify each item's source and reuse rights. A license for one game or asset does not cover another.
+- **Remote services and fonts**: Google Fonts, Firebase/Google APIs, FormSubmit, the multiplayer host, and any advertising provider have their own terms and privacy practices. They are not covered by either the Arcade Hub project license or this notice inventory.
 
-If a file has its own license or attribution, that file-specific notice takes precedence for that component. When in doubt, obtain permission or remove the component before launch.
+If a file or component contains its own license or attribution, that file-specific notice and license govern that component. When in doubt, obtain permission or remove the component before copying or redistributing it.

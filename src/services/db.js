@@ -26,6 +26,7 @@ import { auth, db, googleProvider } from '../firebase.js'
 import { dispatchGlobalNotificationPush, registerPushToken } from './push.js'
 import { emitAck, getSocket, isSocketConfigured } from './socket.js'
 import { filterChatText } from './profanity.js'
+import { sanitizeProfileForSharedCache, sharedDataCache } from './shared-data-cache.js'
 import {
   normalizeUsername, sha256, verifyPasswordHash,
   avatarColorFor,
@@ -156,9 +157,22 @@ function publicProfile(p) {
 }
 
 export async function getProfile(uid_) {
-  if (!isFirebaseConfigured) return publicProfile(lsUsers()[uid_] || null)
-  const snap = await getDoc(doc(db, 'users', uid_))
-  return snap.exists() ? publicProfile({ ...snap.data(), uid: snap.id }) : null
+  const id = String(uid_ || '')
+  if (!id) return null
+  if (!isFirebaseConfigured) return publicProfile(lsUsers()[id] || null)
+  const readProfile = async () => {
+    const snap = await getDoc(doc(db, 'users', id))
+    return snap.exists() ? publicProfile({ ...snap.data(), uid: snap.id }) : null
+  }
+  // Do not place the signed-in player's contact address in a shared cache.
+  if (String(auth?.currentUser?.uid || '') === id) return readProfile()
+  // Only small public-facing profile fields use the shared six-second cache.
+  // A recursive sanitizer excludes PII, credentials, push tokens and
+  // preferences, messages/receipts, presence, notifications, and operator data.
+  return sharedDataCache.getOrLoad(`profile:${id}`, async () => {
+    const profile = await readProfile()
+    return profile ? sanitizeProfileForSharedCache(profile) : null
+  })
 }
 
 export async function getProfileByUsername(username) {
@@ -167,9 +181,16 @@ export async function getProfileByUsername(username) {
     const uid_ = lsUsernames()[u]
     return uid_ ? publicProfile(lsUsers()[uid_] || null) : null
   }
-  const uname = await getDoc(doc(db, 'usernames', u))
-  if (!uname.exists()) return null
-  return getProfile(uname.data().uid)
+  const profileUid = await sharedDataCache.getOrLoad(`username:${u}`, async () => {
+    const uname = await getDoc(doc(db, 'usernames', u))
+    return uname.exists() ? String(uname.data().uid || '') : ''
+  })
+  return profileUid ? getProfile(profileUid) : null
+}
+
+function invalidateProfileCache(uid_) {
+  const id = String(uid_ || '')
+  if (id) sharedDataCache.delete(`profile:${id}`)
 }
 
 export async function usernameAvailable(username) {
@@ -480,6 +501,7 @@ export async function signOutUser() {
   }
   if (isFirebaseConfigured) { await signOut(auth) }
   else { lsWrite(LS.session, null) }
+  invalidateProfileCache(cur?.uid)
   window.dispatchEvent(new Event('ah:auth'))
 }
 
@@ -510,6 +532,7 @@ export function subscribeAuth(cb) {
     stopProfile = null
     if (!user) { cb(null); return }
     stopProfile = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+      invalidateProfileCache(user.uid)
       cb(snap.exists() ? publicProfile({ ...snap.data(), uid: snap.id }) : null)
     }, (error) => {
       console.error('[auth] could not subscribe to profile:', error)
@@ -538,6 +561,7 @@ export async function updateMyProfile(partial) {
     return publicProfile(users[cur.uid])
   }
   await updateDoc(doc(db, 'users', cur.uid), allowed)
+  invalidateProfileCache(cur.uid)
   return getProfile(cur.uid)
 }
 
@@ -549,6 +573,7 @@ export async function setPresence(online) {
     try {
       const socket = getSocket(cur)
       const result = await emitAck(socket, 'presence:set', { online: !!online }, 2500)
+      invalidateProfileCache(cur.uid)
       return result?.ok === true
     } catch {
       // A disconnected Render instance is not a profile-write failure. The
@@ -1023,6 +1048,12 @@ function normalizeDirectMessage(id, data) {
     flagged: data.flagged === true,
     deliveryRequiresAck: data.deliveryRequiresAck === true,
     deliveredAt: toMillis(data.deliveredAt),
+    replyTo: data.replyTo && typeof data.replyTo === 'object' ? {
+      id: String(data.replyTo.id || '').slice(0, 160),
+      senderUid: String(data.replyTo.senderUid || '').slice(0, 160),
+      senderName: String(data.replyTo.senderName || 'player').slice(0, 20),
+      text: String(data.replyTo.text || '').slice(0, 220),
+    } : null,
   }
 }
 
@@ -1356,6 +1387,38 @@ export async function markDirectChatRead(chatId, messageId) {
   return normalizeDirectChat(response.chat.id, response.chat)
 }
 
+/** Load authoritative recipient receipt and server-side push state for an own message. */
+export async function getDirectMessageInfo(chatId, messageId) {
+  const cur = await thisGetCurrent()
+  const id = String(chatId || '')
+  const messageId_ = String(messageId || '')
+  if (!cur || !id || !messageId_) throw err('Sign in and open a valid private conversation first.')
+
+  if (!isFirebaseConfigured) {
+    const chat = localDirectChats().find((item) => item.id === id && item.members.includes(String(cur.uid)))
+    const message = pruneLocalDirectMessages(id).find((item) => String(item?.id || '') === messageId_)
+    if (!chat || !message || String(message.senderUid || '') !== String(cur.uid)) {
+      throw err('Message information is available only for your outgoing messages.')
+    }
+    const recipientUid = chat.members.find((member) => member !== String(cur.uid))
+    const receipt = chat.readReceipts?.[recipientUid] || null
+    const readThrough = receipt && (String(receipt.messageId || '') === messageId_
+      || (Number(receipt.messageAt) > 0 && Number(message.createdAt) < Number(receipt.messageAt)))
+    return {
+      chatId: id,
+      messageId: messageId_,
+      createdAt: Number(message.createdAt) || 0,
+      deliveredAt: Number(message.deliveredAt) || 0,
+      readAt: readThrough ? Number(receipt.readAt) || 0 : 0,
+      pushEnabled: false,
+    }
+  }
+
+  const response = await emitAck(currentSocket(cur), 'dm:info', { chatId: id, messageId: messageId_ }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+  if (!response?.ok || !response.info) throw socketResponseError(response, 'Message information could not be loaded. Please retry.')
+  return response.info
+}
+
 /** Best-effort typing signal, authorized and rate-limited by the Render server. */
 export function setDirectTyping(chatId, typing) {
   if (!chatId || !isFirebaseConfigured || !isSocketConfigured) return
@@ -1429,24 +1492,33 @@ export function subscribePresence(uids, onPresence, onError = () => {}) {
   }
 }
 
-export async function sendDirectMessage(friendUid, rawText) {
+export async function sendDirectMessage(friendUid, rawText, { replyToId = '' } = {}) {
   const cur = await thisGetCurrent()
   if (!cur) throw err('Sign in to message your friends.')
   if (cur.banned) throw err('This account cannot send messages.')
   const filtered = filterChatText(rawText, DIRECT_MESSAGE_MAX)
   if (!filtered.text) throw err('Write a message before sending.')
+  const replyId = String(replyToId || '').slice(0, 160)
 
   if (!isFirebaseConfigured) {
     const chat = await getOrCreateDirectChat(friendUid)
+    const all = lsRead(LS.directMessages, {})
+    const existing = pruneLocalDirectMessages(chat.id)
+    const target = replyId ? existing.find((item) => String(item.id || '') === replyId) : null
+    if (replyId && !target) throw err('That message is no longer available to reply to.')
     const message = {
       senderUid: cur.uid,
       senderName: String(cur.username || 'player').slice(0, 20),
       avatarColor: String(cur.avatarColor || avatarColorFor(cur.username || 'player')).slice(0, 16),
       text: filtered.text,
       flagged: filtered.flagged,
+      ...(target ? { replyTo: {
+        id: String(target.id),
+        senderUid: String(target.senderUid || ''),
+        senderName: String(target.senderName || 'player').slice(0, 20),
+        text: String(target.text || '').slice(0, 220),
+      } } : {}),
     }
-    const all = lsRead(LS.directMessages, {})
-    const existing = pruneLocalDirectMessages(chat.id)
     const stamp = now()
     const expiresAt = stamp + DIRECT_MESSAGE_RETENTION_MS
     const stored = [...existing, { id: uid(), ...message, createdAt: stamp, expiresAt }].slice(-DIRECT_MESSAGE_WINDOW)
@@ -1463,6 +1535,7 @@ export async function sendDirectMessage(friendUid, rawText) {
   const response = await emitAck(currentSocket(cur), 'dm:send', {
     friendUid: String(friendUid || ''),
     text: filtered.text,
+    ...(replyId ? { replyToId: replyId } : {}),
   }, RENDER_SOCKET_ACK_TIMEOUT_MS)
   if (!response?.ok || !response.message?.id) throw socketResponseError(response, 'Your message could not be sent. Please retry.')
   const message = normalizeDirectMessage(response.message.id, response.message)
@@ -1780,10 +1853,12 @@ export async function adminSetRole(uid_, requestedRole) {
     target.roleUpdatedAt = now()
     target.roleUpdatedBy = actor.uid
     lsWrite(LS.users, users)
+    invalidateProfileCache(uid_)
     window.dispatchEvent(new Event('ah:auth'))
     return { uid: uid_, role }
   }
   const result = await requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}/role`, { method: 'PATCH', body: { role } })
+  invalidateProfileCache(uid_)
   return { uid: result.uid, role: result.role }
 }
 
@@ -1804,9 +1879,12 @@ export async function adminSetBanned(uid_, banned) {
     target.moderationUpdatedAt = now()
     target.moderationUpdatedBy = actor.uid
     lsWrite(LS.users, users)
+    invalidateProfileCache(uid_)
     return { uid: uid_, banned: target.banned }
   }
-  return requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}/ban`, { method: 'PATCH', body: { banned: banned === true } })
+  const result = await requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}/ban`, { method: 'PATCH', body: { banned: banned === true } })
+  invalidateProfileCache(uid_)
+  return result
 }
 
 export async function adminDeleteUser(uid_) {
@@ -1816,9 +1894,12 @@ export async function adminDeleteUser(uid_) {
     delete users[uid_]; lsWrite(LS.users, users)
     if (victim) { const un = lsUsernames(); delete un[victim.username]; lsWrite(LS.usernames, un) }
     const secrets = lsSecrets(); delete secrets[uid_]; lsWrite(LS.secrets, secrets)
+    invalidateProfileCache(uid_)
     return
   }
-  return requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}`, { method: 'DELETE' })
+  const result = await requestArcadeServer(`/admin/users/${encodeURIComponent(uid_)}`, { method: 'DELETE' })
+  invalidateProfileCache(uid_)
+  return result
 }
 
 export async function adminLeaderboardSnapshot() {

@@ -95,7 +95,7 @@ function makeSocket(uid, username) {
   return socket
 }
 
-function loadService(env, holdFirstCommit = false, pushEnabled = false) {
+function loadService(env, holdFirstCommit = false, pushEnabled = false, pushMutedForSender = false) {
   for (const key of QUEUE_ENV_KEYS) {
     if (Object.prototype.hasOwnProperty.call(env, key)) process.env[key] = String(env[key])
     else delete process.env[key]
@@ -108,7 +108,7 @@ function loadService(env, holdFirstCommit = false, pushEnabled = false) {
   const service = createDirectMessageService({
     admin: fake.admin,
     io,
-    isPushEnabledForFriend: async () => pushEnabled,
+    isPushEnabledForFriend: async ({ includeMuted = false } = {}) => pushEnabled && (includeMuted || !pushMutedForSender),
     logger: { error() {}, warn() {}, info() {} },
   })
   const socket = makeSocket('alice', 'alice')
@@ -116,11 +116,11 @@ function loadService(env, holdFirstCommit = false, pushEnabled = false) {
   return { ...fake, service, socket, events }
 }
 
-async function send(socket, text = 'hello') {
+async function send(socket, text = 'hello', extra = {}) {
   const handler = socket.handlers.get('dm:send')
   assert.equal(typeof handler, 'function')
   let response
-  await handler({ friendUid: 'bobby', text }, (value) => { response = value })
+  await handler({ friendUid: 'bobby', text, ...extra }, (value) => { response = value })
   assert.ok(response, 'dm:send returned an acknowledgement')
   return response
 }
@@ -211,8 +211,9 @@ async function finish(loaded) {
   const sent = await send(receiptTest.socket, 'receipt-test-message')
   assert.equal(sent.ok, true)
   await new Promise((resolve) => setTimeout(resolve, 5))
-  const newest = await send(receiptTest.socket, 'newest-receipt-test-message')
+  const newest = await send(receiptTest.socket, 'newest-receipt-test-message', { replyToId: sent.message.id })
   assert.equal(newest.ok, true)
+  assert.equal(newest.message.replyTo?.id, sent.message.id, 'the server resolves and stores a reply snapshot from a real thread message')
   assert.ok(newest.message.createdAt > sent.message.createdAt, 'the monotonic-cursor test uses messages with distinct timestamps')
   const chatId = sent.message.chatId
   assert.equal(newest.message.chatId, chatId)
@@ -229,6 +230,12 @@ async function finish(loaded) {
   const savedChat = receiptTest.docs.get(`directChats/${chatId}`)
   assert.equal(savedChat.lastMessageId, newest.message.id)
   assert.equal(savedChat.readReceipts.bobby.messageId, newest.message.id)
+  const receiptInfoHandler = receiptTest.socket.handlers.get('dm:info')
+  let receiptInfoResult
+  await receiptInfoHandler({ chatId, messageId: sent.message.id }, (value) => { receiptInfoResult = value })
+  assert.equal(receiptInfoResult?.ok, true)
+  assert.equal(receiptInfoResult.info.pushEnabled, false)
+  assert.ok(receiptInfoResult.info.readAt > 0, 'message info uses the authoritative recipient read cursor for older messages')
   assert.ok(receiptTest.events.some((event) => event.room === 'uid:alice'
     && event.event === 'dm:chat-updated'
     && event.payload.readReceipts?.bobby?.messageId === newest.message.id), 'sender inbox receives the updated seen receipt')
@@ -245,6 +252,20 @@ async function finish(loaded) {
   assert.equal(queuedPushMessage.message.deliveryRequiresAck, true)
   assert.equal(queuedPushMessage.message.deliveredAt, 0)
   assert.equal(Object.hasOwn(queuedPushMessage.message, 'deliveryAckToken'), false, 'client message payload must not expose the receipt capability')
+  const infoHandler = deliveryTest.socket.handlers.get('dm:info')
+  assert.equal(typeof infoHandler, 'function')
+  let infoResult
+  await infoHandler({
+    chatId: queuedPushMessage.message.chatId,
+    messageId: queuedPushMessage.message.id,
+    deliveredAt: Date.now(),
+    readAt: Date.now(),
+    pushEnabled: false,
+  }, (value) => { infoResult = value })
+  assert.equal(infoResult?.ok, true)
+  assert.equal(infoResult.info.pushEnabled, true, 'message info reads recipient push availability from the server, not client-supplied state')
+  assert.equal(infoResult.info.deliveredAt, 0, 'message info never treats server queue acceptance or a forged client timestamp as delivery')
+  assert.equal(infoResult.info.readAt, 0, 'message info never accepts a sender-supplied read time')
   const deliveredHandler = deliveryPeer.handlers.get('dm:delivered')
   assert.equal(typeof deliveredHandler, 'function')
   let deliveryResult
@@ -252,13 +273,33 @@ async function finish(loaded) {
   assert.equal(deliveryResult?.ok, true)
   assert.equal(deliveryResult.deliveredCount, 1)
   assert.ok(deliveryTest.events.some((event) => event.event === 'dm:delivery' && event.payload.messageId === queuedPushMessage.message.id))
+  await infoHandler({ chatId: queuedPushMessage.message.chatId, messageId: queuedPushMessage.message.id }, (value) => { infoResult = value })
+  assert.ok(infoResult.info.deliveredAt > 0, 'message info shows the recipient acknowledgement timestamp')
   await deliveryTest.service.flushPending('delivery-test')
   const storedPushMessage = deliveryTest.docs.get(`directChats/${queuedPushMessage.message.chatId}/messages/${queuedPushMessage.message.id}`)
   assert.equal(storedPushMessage.deliveryRequiresAck, true)
   assert.ok(storedPushMessage.deliveredAt instanceof Date, 'an acknowledgement received before persistence must be durably flushed')
   assert.match(storedPushMessage.deliveryAckTokenHash, /^[a-f0-9]{64}$/i)
   assert.equal(Object.hasOwn(storedPushMessage, 'deliveryAckToken'), false, 'Firestore stores only the token hash')
+  const replyToSaved = await send(deliveryTest.socket, 'reply-to-hot-cache-message', { replyToId: queuedPushMessage.message.id })
+  assert.equal(replyToSaved.ok, true)
+  assert.equal(replyToSaved.message.replyTo?.id, queuedPushMessage.message.id, 'persisted replies resolve safely from the bounded server cache')
+  await deliveryTest.service.flushPending('reply-to-saved-test')
   await deliveryTest.service.flushOnShutdown(2000)
 
-  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, push delivery acknowledgements, durable read receipts, and monotonic cursor ordering.`)
+  // A recipient can have push enabled while muting this sender. Message info
+  // must report the actual device opt-in, not mislabel the sender-specific mute
+  // as push being switched off.
+  const mutedPushTest = loadService({ ...common, DM_PENDING_MAX_MESSAGES: 400, DM_PENDING_MAX_BYTES: 4194304 }, false, true, true)
+  const mutedMessage = await send(mutedPushTest.socket, 'muted-push-info-test')
+  assert.equal(mutedMessage.ok, true)
+  assert.equal(Object.hasOwn(mutedMessage.message, 'deliveryAckToken'), false, 'a muted sender does not trigger a push acknowledgement capability')
+  let mutedInfo
+  await mutedPushTest.socket.handlers.get('dm:info')({ chatId: mutedMessage.message.chatId, messageId: mutedMessage.message.id }, (value) => { mutedInfo = value })
+  assert.equal(mutedInfo?.ok, true)
+  assert.equal(mutedInfo.info.pushEnabled, true, 'sender-specific push mute is distinct from the recipient turning push off')
+  assert.equal(mutedInfo.info.deliveredAt, 0)
+  await mutedPushTest.service.flushOnShutdown(2000)
+
+  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, recipient-only delivery acknowledgements, authoritative message info, muted-push distinction, durable read receipts, and monotonic cursor ordering.`)
 })().catch((error) => { console.error(error); process.exitCode = 1 })

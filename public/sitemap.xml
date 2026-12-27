@@ -2,7 +2,7 @@
 <!-- Arcade Hub uses HashRouter; the root document is the only server-addressable canonical URL. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://bittuhere.github.io/</loc>
+    <loc>https://bittuhere.pages.dev/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>

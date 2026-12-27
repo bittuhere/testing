@@ -157,7 +157,7 @@ function wrapEmail_({ kicker, title, bodyHtml, footnote }) {
     +       '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.65;color:#C9C9D6">' + bodyHtml + '</div>'
     +     '</td></tr>'
     +     '<tr><td style="padding:16px 32px 24px 32px;border-top:1px solid #23232F">'
-    +       '<p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">' + footnote + '<br>Arcade Hub · <a href="https://bittuhere.github.io/" style="color:#8AE0FF;text-decoration:none">bittuhere.github.io</a></p>'
+    +       '<p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">' + footnote + '<br>Arcade Hub · <a href="https://bittuhere.pages.dev/" style="color:#8AE0FF;text-decoration:none">bittuhere.pages.dev</a></p>'
     +     '</td></tr>'
     +   '</table>'
     + '</td></tr></table></body></html>';
