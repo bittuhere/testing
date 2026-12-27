@@ -31,7 +31,8 @@ Included work
   output directory, Node 24 pin, `bittuhere.pages.dev` canonical/social metadata,
   sitemap/robots/security links, Pages backend CORS/email defaults, and setup
   instructions. The old GitHub Pages deploy workflow is replaced by CI-only
-  verification; this patch does not publish or deploy anything.
+  verification; this patch does not publish or deploy anything. CI pins the public
+  `VITE_SITE_URL` at job scope so the build and smoke test use the same origin.
 - Bundled Pac-Man docs/comments now describe the game as part of Arcade Hub,
   remove the former standalone GitHub Pages hosting assumptions, and explain
   same-origin storage/header limits. PDF.js MIME guidance is host-neutral; the
@@ -46,7 +47,8 @@ Included work
 
 Validation completed locally; no production deployment was performed
 ---------------------------------------------------------------------
-- `npm run build` and `npm run test:site`.
+- CI-equivalent public-origin build/smoke with `VITE_SITE_URL=https://bittuhere.pages.dev`
+  set for both `npm run build` and `npm run test:site`.
 - Root smoke suites: `npm run test:db`, `npm run test:room-liveness`,
   `npm run test:chat-markdown`, and `npm run test:shared-data-cache`.
 - `npm test` in `server/` (admin/bootstrap, DM queue/retention, password hashes,

@@ -118,7 +118,12 @@ const serverPackage = JSON.parse(readFileSync(resolve('server/package.json'), 'u
 const serverLock = JSON.parse(readFileSync(resolve('server/package-lock.json'), 'utf8'))
 
 assert.match(index, /<title>Arcade Hub — Free Online Arcade Games &amp; Multiplayer<\/title>/)
-assert.ok(index.includes(`<link rel="canonical" href="${siteUrl}"`), 'canonical URL must match the production origin')
+const canonicalHref = index.match(/<link rel="canonical" href="([^"]+)"/)?.[1]
+assert.equal(
+  canonicalHref,
+  siteUrl,
+  `canonical URL must match the production origin (expected ${siteUrl}, got ${canonicalHref ?? 'missing'})`,
+)
 assert.ok(!index.includes('__ARCADE_HUB_SITE_URL__'), 'the configured production origin placeholder must be replaced at build time')
 assert.ok(index.includes('<meta name="author" content="bittuhere"'), 'public author metadata must use the online name')
 assert.ok(index.includes(`<meta property="og:url" content="${siteUrl}"`), 'Open Graph URL must match the production origin')

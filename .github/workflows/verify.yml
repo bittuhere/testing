@@ -19,6 +19,9 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      # Public build-time client origin. Both Vite build and smoke test use this same value.
+      VITE_SITE_URL: https://bittuhere.pages.dev
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,7 +43,7 @@ jobs:
       - name: Test server modules
         run: npm test --prefix server
 
-      # The static client bundle intentionally uses the public Pages origin by default.
+      # VITE_SITE_URL is public client configuration, not a secret; job scope keeps build/test aligned.
       - name: Build production site
         run: npm run build
       - name: Validate production metadata and static assets
