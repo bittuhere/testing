@@ -181,6 +181,27 @@ async function main() {
   assert.equal(after.expiresAt, 9000)
   assert.equal(after.deliveryAgeAnchor, 1000)
   assert.deepEqual(after.readBy, ['member'])
+  after.title = 'Old private title'
+  after.body = 'Old private body'
+  roles.store.docs.set('notifications/n1', after)
+  roles.store.docs.set('notifications/global-note', { scope: 'global', type: 'global', title: 'Old global title', body: 'Old global body', ts: 3000, createdAt: 2500, readBy: [] })
+  roles.store.docs.set('notifications/invite-note', { scope: 'private', type: 'invite', title: 'Game invite', body: 'Join', ts: 4000, createdAt: 3900, targets: ['member'], readBy: [] })
+  const history = await roles.control.listNotifications({ actorUid: 'viewer', limit: 50 })
+  assert.deepEqual(history.items.map((item) => item.id).sort(), ['global-note', 'n1'], 'admin history omits game invites')
+  const editedContent = await roles.control.updateNotificationContent({ actorUid: 'admin', notificationId: 'n1', title: 'Updated private title', body: 'Updated private message' })
+  assert.equal(editedContent.title, 'Updated private title')
+  const contentAfter = roles.store.docs.get('notifications/n1')
+  assert.equal(contentAfter.title, 'Updated private title')
+  assert.equal(contentAfter.body, 'Updated private message')
+  assert.equal(contentAfter.ts, 9_999_999, 'content edits preserve display/order time')
+  assert.equal(contentAfter.createdAt, 1000, 'content edits preserve immutable creation time')
+  assert.equal(contentAfter.expiresAt, 9000)
+  assert.equal(contentAfter.deliveryAgeAnchor, 1000)
+  assert.deepEqual(contentAfter.readBy, ['member'])
+  await roles.control.updateNotificationContent({ actorUid: 'op', notificationId: 'global-note', title: 'Updated global title', body: 'Updated global message' })
+  await rejectsCode(roles.control.updateNotificationContent({ actorUid: 'viewer', notificationId: 'n1', title: 'No', body: 'No' }), 'forbidden')
+  await rejectsCode(roles.control.updateNotificationContent({ actorUid: 'admin', notificationId: 'invite-note', title: 'No', body: 'No' }), 'notification-not-editable')
+  await rejectsCode(roles.control.updateNotificationContent({ actorUid: 'admin', notificationId: 'n1', title: '', body: 'No' }), 'invalid-notification-content')
 
   // Restore resolves the Auth record by email, stores the SHA-1 only in server-only secrets,
   // and creates a new UID only when no Auth record exists (without recovering plaintext).
@@ -202,7 +223,9 @@ async function main() {
   assert.match(rules, /match \/secrets\/\{uid\}[\s\S]*?allow read, write: if false/)
   assert.match(rules, /match \/users\/\{uid\}[\s\S]*?allow create: if false/)
   assert.match(rules, /function roleRank\(role\)/)
-  console.log('Admin-control smoke passed: bootstrap gate, concurrent first profile, rank checks, operator guard, immutable notification time, legacy restore, and sensitive-rule guards.')
+  assert.match(rules, /contentEditedAt/)
+  assert.match(rules, /resource\.data\.get\('type', ''\) != 'invite'/)
+  console.log('Admin-control smoke passed: bootstrap gate, concurrent first profile, rank checks, operator guard, immutable notification time, protected content edits, invite exclusion, legacy restore, and sensitive-rule guards.')
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

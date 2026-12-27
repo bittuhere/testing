@@ -381,7 +381,9 @@ function NotificationsSection({ role }) {
   const [nextCursor, setNextCursor] = useState(null)
   const [loading, setLoading] = useState(true)
   const [drafts, setDrafts] = useState({})
+  const [contentDrafts, setContentDrafts] = useState({})
   const [savingId, setSavingId] = useState('')
+  const [savingContentId, setSavingContentId] = useState('')
 
   const load = useCallback(async ({ cursor = '', append = false } = {}) => {
     setLoading(true)
@@ -390,6 +392,7 @@ function NotificationsSection({ role }) {
       setItems((old) => append ? [...old, ...result.items] : result.items)
       setNextCursor(result.nextCursor)
       setDrafts((old) => append ? old : {})
+      setContentDrafts((old) => append ? old : {})
     } catch (error) {
       toast(error?.userMessage || 'Could not load notification history.', 'error')
     } finally { setLoading(false) }
@@ -448,6 +451,24 @@ function NotificationsSection({ role }) {
     finally { setSavingId('') }
   }
 
+  const saveContent = async (note) => {
+    const draft = contentDrafts[note.id] || { title: note.title || '', body: note.body || '' }
+    const title = String(draft.title || '').trim()
+    const body = String(draft.body || '').trim()
+    if (!title || !body) return toast('Title and message are both required.', 'error')
+    if (title.length > 120 || body.length > 500) return toast('The title or message is longer than allowed.', 'error')
+    if (title === note.title && body === note.body) return
+    setSavingContentId(note.id)
+    try {
+      await admin.adminUpdateNotificationContent(note.id, { title, body })
+      toast('Notification content updated. Creation time, delivery age and read receipts are unchanged.', 'success')
+      await load()
+    } catch (error) { toast(error?.userMessage || 'Could not update notification content.', 'error') }
+    finally { setSavingContentId('') }
+  }
+
+  const historyItems = items.filter((note) => note.type !== 'invite' && ['global', 'private'].includes(note.scope))
+
   return (
     <div className="admin-notif-grid">
       {isOperator && <form className="panel" onSubmit={broadcast}>
@@ -477,15 +498,31 @@ function NotificationsSection({ role }) {
           <h3 className="side-title"><Megaphone size={17} /> Notification history</h3>
           <button className="btn btn-ghost btn-sm" onClick={() => load()} disabled={loading}>Refresh</button>
         </div>
-        <p className="field-hint">Viewers can inspect notification history. Admins may edit only the displayed ordering timestamp; the immutable creation time still controls retention, expiry, and push-delivery age.</p>
-        {loading && items.length === 0 ? <div className="page-loading" style={{ minHeight: 70 }}><Loader2 size={22} className="spin" /></div> : items.length === 0 ? <p className="field-hint">No notifications have been created.</p> : (
+        <p className="field-hint">Admins can edit global/private titles, messages, and display ordering. Game invites are excluded. The immutable creation time still controls retention, expiry, and push-delivery age.</p>
+        {loading && historyItems.length === 0 ? <div className="page-loading" style={{ minHeight: 70 }}><Loader2 size={22} className="spin" /></div> : historyItems.length === 0 ? <p className="field-hint">No editable global or private notifications have been created.</p> : (
           <div className="flag-list">
-            {items.map((note) => (
+            {historyItems.map((note) => (
               <article key={note.id} className="inbox-item" style={{ padding: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                   <div style={{ minWidth: 180, flex: 1 }}>
-                    <strong>{note.title || '(untitled notification)'}</strong>
-                    <p className="field-hint" style={{ margin: '5px 0' }}>{note.body}</p>
+                    {canManage ? (
+                      <div className="admin-notif-content-editor">
+                        <label className="field-label">Title
+                          <input className="field-input" maxLength={120} value={contentDrafts[note.id]?.title ?? note.title ?? ''} onChange={(e) => setContentDrafts((old) => ({ ...old, [note.id]: { title: e.target.value, body: old[note.id]?.body ?? note.body ?? '' } }))} />
+                        </label>
+                        <label className="field-label">Message
+                          <textarea className="field-input" rows={3} maxLength={500} value={contentDrafts[note.id]?.body ?? note.body ?? ''} onChange={(e) => setContentDrafts((old) => ({ ...old, [note.id]: { title: old[note.id]?.title ?? note.title ?? '', body: e.target.value } }))} />
+                        </label>
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={savingContentId === note.id} onClick={() => saveContent(note)}>
+                          {savingContentId === note.id ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save content
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <strong>{note.title || '(untitled notification)'}</strong>
+                        <p className="field-hint" style={{ margin: '5px 0' }}>{note.body}</p>
+                      </>
+                    )}
                     <small className="inbox-from">{note.scope} · {note.type} · by {note.createdBy || 'system'} · {note.targets?.length || 0} target(s)</small>
                     <p className="field-hint" style={{ margin: '5px 0 0' }}>
                       Display/order: {formatTimestamp(note.ts)} · Created: {formatTimestamp(note.createdAt)}
@@ -496,8 +533,8 @@ function NotificationsSection({ role }) {
                       <span className="field-label" style={{ display: 'block', marginTop: 0 }}>Display time</span>
                       <input className="field-input" type="datetime-local" step="0.001" value={drafts[note.id] ?? toDateTimeLocal(note.ts)} onChange={(e) => setDrafts((old) => ({ ...old, [note.id]: e.target.value }))} />
                     </label>
-                    <button className="btn btn-secondary btn-sm" disabled={savingId === note.id} onClick={() => saveTimestamp(note)}>
-                      {savingId === note.id ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={savingId === note.id} onClick={() => saveTimestamp(note)}>
+                      {savingId === note.id ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save time
                     </button>
                   </div>}
                 </div>

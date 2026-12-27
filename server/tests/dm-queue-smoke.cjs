@@ -42,10 +42,16 @@ function createFakeAdmin({ holdFirstCommit = false } = {}) {
       }
     },
     async runTransaction(fn) {
-      return fn({
+      const writes = []
+      const result = await fn({
         get: async (ref) => snap(ref),
-        set: (ref, value) => { docs.set(ref.path, value) },
+        set: (ref, value, options = {}) => writes.push({ ref, value, options }),
       })
+      for (const write of writes) {
+        const previous = docs.get(write.ref.path) || {}
+        docs.set(write.ref.path, write.options.merge ? { ...previous, ...write.value } : write.value)
+      }
+      return result
     },
     batch() {
       const writes = []
@@ -179,5 +185,36 @@ async function finish(loaded) {
   assert.equal(shutdownResult.pendingMessages, 0)
   assert.deepEqual(shutdownTest.commits.map((batch) => batch.writes.length), [1])
 
-  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), and graceful shutdown flush.`)
+  // A recipient opening the thread writes a durable read cursor and sends the
+  // updated receipt to both participants' conversation lists.
+  const receiptTest = loadService({ ...common, DM_PENDING_MAX_MESSAGES: 400, DM_PENDING_MAX_BYTES: 4194304 }, false)
+  const peerSocket = makeSocket('bobby', 'bobby')
+  receiptTest.service.attachSocket(peerSocket)
+  const sent = await send(receiptTest.socket, 'receipt-test-message')
+  assert.equal(sent.ok, true)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const newest = await send(receiptTest.socket, 'newest-receipt-test-message')
+  assert.equal(newest.ok, true)
+  assert.ok(newest.message.createdAt > sent.message.createdAt, 'the monotonic-cursor test uses messages with distinct timestamps')
+  const chatId = sent.message.chatId
+  assert.equal(newest.message.chatId, chatId)
+  await receiptTest.service.flushPending('receipt-test')
+  const readHandler = peerSocket.handlers.get('dm:read')
+  assert.equal(typeof readHandler, 'function')
+  let readResult
+  await readHandler({ chatId, messageId: newest.message.id }, (value) => { readResult = value })
+  assert.equal(readResult?.ok, true)
+  assert.equal(readResult.chat.readReceipts.bobby.messageId, newest.message.id)
+  await readHandler({ chatId, messageId: sent.message.id }, (value) => { readResult = value })
+  assert.equal(readResult?.ok, true)
+  assert.equal(readResult.chat.readReceipts.bobby.messageId, newest.message.id, 'an out-of-order older read cannot regress the durable cursor')
+  const savedChat = receiptTest.docs.get(`directChats/${chatId}`)
+  assert.equal(savedChat.lastMessageId, newest.message.id)
+  assert.equal(savedChat.readReceipts.bobby.messageId, newest.message.id)
+  assert.ok(receiptTest.events.some((event) => event.room === 'uid:alice'
+    && event.event === 'dm:chat-updated'
+    && event.payload.readReceipts?.bobby?.messageId === newest.message.id), 'sender inbox receives the updated seen receipt')
+  await receiptTest.service.flushOnShutdown(2000)
+
+  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, durable read receipts, and monotonic cursor ordering.`)
 })().catch((error) => { console.error(error); process.exitCode = 1 })

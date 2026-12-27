@@ -73,21 +73,26 @@ Friend DM Socket.IO contract (every read/write request is authenticated and ackn
 | c→s | `dm:list` | `→ ack { ok, chats }`, member-only inbox |
 | c→s | `dm:open` | `{ friendUid } → ack { ok, chat }`; checks reciprocal friendship and ban state |
 | c→s | `dm:subscribe` / `dm:unsubscribe` | `{ chatId } → ack { ok, messages }`; newest 50 messages, 15-day filter |
+| c→s | `dm:read` | `{ chatId, messageId } → ack { ok, chat }`; persists the member's read cursor |
 | c→s | `dm:send` | `{ friendUid, text } → ack { ok, queued, message }`; sanitized, filtered and rate-limited |
 | c→s | `dm:typing` | `{ chatId, typing }`; best-effort and rate-limited |
 | c→s | `presence:set` / `presence:watch` / `presence:unwatch` | own online state and mutual-friend presence only |
-| s→c | `dm:chat-updated` / `dm:message` | chat summary / optimistic message from bounded queue |
-| s→c | `dm:message:saved` / `dm:message:expired` / `dm:typing` / `presence:state` | save confirmation, expiry, typing and friend-presence updates |
+| s→c | `dm:chat-updated` / `dm:message` | chat summary (including unread/seen cursors) / optimistic message from bounded queue |
+| s→c | `dm:read` / `dm:message:saved` / `dm:message:expired` / `dm:typing` / `presence:state` | read receipt, save confirmation, expiry, typing and friend-presence updates |
 
 ## Push + retention endpoints
 
 | Method | Route | Authenticated payload | Purpose |
 |---|---|---|---|
 | POST | `/push/register` | Firebase ID token; `{ token }` | Stores one private token at `pushTokens/{sha256(token)}`; re-registering moves that browser to the current account. |
-| POST | `/push/direct-message` | Firebase ID token; `{ chatId, messageId }` | Verifies the stored message, sender, mutual friendship and recipient before sending a privacy-safe push (no message text). |
+| GET | `/push/preferences` | Firebase ID token | Returns the caller's muted direct-message sender UIDs from the server-only preference store. |
+| PATCH | `/push/preferences/direct-message` | Firebase ID token; `{ friendUid, muted }` | Validates reciprocal friendship, then mutes/unmutes that friend's DM pushes for the caller. Operator private/global notices are not filtered by this setting. |
+| POST | `/push/direct-message` | Firebase ID token; `{ chatId, messageId }` | Verifies the stored message, sender, mutual friendship and recipient; sends a sanitized, normalized excerpt (up to 120 code points) unless that sender is muted. |
 | POST | `/push/global-notification` | Operator Firebase ID token; `{ notificationId }` | Loads a persisted operator broadcast and sends it to opted-in devices. |
 
-Push tokens and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled.
+Push tokens, DM-push preferences and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled.
+
+`PATCH /admin/notifications/:id/content` is admin/operator-only. It edits the title and body of global/private notices without touching creation time, display order, expiry, push age, or read receipts; invite notifications are rejected server-side and omitted from editable history.
 
 Direct-message records carry a server-generated `expiresAt` no more than 15 days out. Socket history/cache paths mask expired content; the server sweeps persisted messages by `createdAt` (which covers both current and legacy records) and clears old thread previews. The single message query avoids reading the same messages twice through overlapping `expiresAt` and `createdAt` queries.
 
@@ -110,7 +115,7 @@ gcloud firestore fields ttls update expiresAt --collection-group=messages --enab
 Client and server both sanitize invisible control/format characters and run `glin-profanity`; the
 server is authoritative. Masked words become `*` and carry a `flagged` bit. Room chat is ephemeral
 and lives only in its game room. Direct messages are stored in Firestore after the bounded write
-queue flushes; message text is never included in push notifications.
+queue flushes; push bodies use a normalized, control-free excerpt from the already-filtered message.
 
 ## Notes
 

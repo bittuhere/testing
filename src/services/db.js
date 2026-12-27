@@ -985,12 +985,25 @@ function isDirectMessageFresh(data, at = now()) {
 function normalizeDirectChat(id, data) {
   const lastMessageAt = toMillis(data.lastMessageAt)
   const summaryFresh = Number.isFinite(lastMessageAt) && lastMessageAt > now() - DIRECT_MESSAGE_RETENTION_MS
+  const members = Array.isArray(data.members) ? data.members.map(String) : []
+  const readReceipts = {}
+  for (const uid of members) {
+    const receipt = data.readReceipts?.[uid]
+    if (!receipt || typeof receipt !== 'object') continue
+    readReceipts[uid] = {
+      messageId: String(receipt.messageId || '').slice(0, 160),
+      messageAt: toMillis(receipt.messageAt) || 0,
+      readAt: toMillis(receipt.readAt) || 0,
+    }
+  }
   return {
     id,
-    members: Array.isArray(data.members) ? data.members.map(String) : [],
+    members,
     lastMessage: summaryFresh ? String(data.lastMessage || '').slice(0, 180) : '',
     lastSenderUid: summaryFresh ? String(data.lastSenderUid || '') : '',
+    lastMessageId: summaryFresh ? String(data.lastMessageId || '').slice(0, 160) : '',
     lastMessageAt: lastMessageAt || 0,
+    readReceipts,
     createdAt: toMillis(data.createdAt) || now(),
     updatedAt: toMillis(data.updatedAt) || toMillis(data.createdAt) || now(),
   }
@@ -1094,7 +1107,7 @@ export async function getOrCreateDirectChat(friendUid) {
     const found = chats.find((chat) => chat.id === id)
     if (found) return found
     const stamp = now()
-    const created = { id, members: [String(cur.uid), String(friendUid)].sort(), createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '' }
+    const created = { id, members: [String(cur.uid), String(friendUid)].sort(), createdAt: stamp, updatedAt: stamp, lastMessageAt: stamp, lastMessage: '', lastSenderUid: '', lastMessageId: '', readReceipts: {} }
     lsWrite(LS.directChats, [...chats, created])
     window.dispatchEvent(new Event('ah:direct-chat'))
     return normalizeDirectChat(id, { ...created, members: [String(a.uid), String(friendUid)].sort() })
@@ -1277,6 +1290,39 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
   }
 }
 
+/** Mark the newest visible direct message as read for this signed-in friend. */
+export async function markDirectChatRead(chatId, messageId) {
+  const cur = await thisGetCurrent()
+  const id = String(chatId || '')
+  const message = String(messageId || '')
+  if (!cur || !id || !message) throw err('Sign in and open a valid private conversation first.')
+  if (cur.banned) throw err('This account cannot update private-message receipts.')
+
+  if (!isFirebaseConfigured) {
+    const chats = lsRead(LS.directChats, [])
+    const chat = chats.find((item) => item?.id === id && Array.isArray(item.members) && item.members.includes(cur.uid))
+    if (!chat) throw err('That conversation is no longer available.')
+    const storedMessages = pruneLocalDirectMessages(id)
+    const found = storedMessages.find((item) => String(item?.id || '') === message)
+    if (!found || !isDirectMessageFresh(found)) throw err('That message is no longer available.')
+    const previous = chat.readReceipts?.[cur.uid] || {}
+    if (previous.messageId === message || Number(previous.messageAt || 0) > Number(found.createdAt || 0)) {
+      return normalizeDirectChat(id, chat)
+    }
+    chat.readReceipts = {
+      ...(chat.readReceipts || {}),
+      [cur.uid]: { messageId: message, messageAt: Number(found.createdAt) || now(), readAt: now() },
+    }
+    lsWrite(LS.directChats, chats)
+    window.dispatchEvent(new Event('ah:direct-chat'))
+    return normalizeDirectChat(id, chat)
+  }
+
+  const response = await emitAck(currentSocket(cur), 'dm:read', { chatId: id, messageId: message }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+  if (!response?.ok || !response.chat?.id) throw socketResponseError(response, 'The read receipt could not be saved. Please retry.')
+  return normalizeDirectChat(response.chat.id, response.chat)
+}
+
 /** Best-effort typing signal, authorized and rate-limited by the Render server. */
 export function setDirectTyping(chatId, typing) {
   if (!chatId || !isFirebaseConfigured || !isSocketConfigured) return
@@ -1374,7 +1420,7 @@ export async function sendDirectMessage(friendUid, rawText) {
     all[chat.id] = stored
     lsWrite(LS.directMessages, all)
     const chats = localDirectChats().map((item) => item.id === chat.id
-      ? { ...item, updatedAt: stamp, lastMessageAt: stamp, lastMessage: 'New message', lastSenderUid: cur.uid }
+      ? { ...item, updatedAt: stamp, lastMessageAt: stamp, lastMessage: 'New message', lastSenderUid: cur.uid, lastMessageId: stored.at(-1).id }
       : item)
     lsWrite(LS.directChats, chats)
     window.dispatchEvent(new Event('ah:direct-chat'))
@@ -1795,6 +1841,7 @@ export async function adminListNotifications({ limit = 60, cursor = '' } = {}) {
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 60))
   if (!isFirebaseConfigured) {
     const all = lsRead(LS.notifications, [])
+      .filter((note) => note?.type !== 'invite' && ['global', 'private'].includes(note?.scope))
       .map((note) => ({ ...note, ts: notificationDisplayAt(note), createdAt: notificationCreatedAt(note) }))
       .sort((a, b) => b.ts - a.ts)
     const offset = Math.max(0, Number(cursor) || 0)
@@ -1830,6 +1877,34 @@ export async function adminUpdateNotificationTimestamp(notificationId, ts) {
   return result
 }
 
+export async function adminUpdateNotificationContent(notificationId, { title, body } = {}) {
+  const actor = await requireAdminRole('admin')
+  const cleanTitle = String(title || '').trim()
+  const cleanBody = String(body || '').trim()
+  if (!cleanTitle || cleanTitle.length > 120 || !cleanBody || cleanBody.length > 500) {
+    throw err('Provide a title of up to 120 characters and a message of up to 500 characters.')
+  }
+  if (!isFirebaseConfigured) {
+    const all = lsRead(LS.notifications, [])
+    const note = all.find((item) => item.id === notificationId)
+    if (!note) throw err('That notification no longer exists.')
+    if (!['global', 'private'].includes(note.scope) || note.type === 'invite') {
+      throw err('Game invites and other system notifications cannot be edited here.')
+    }
+    note.title = cleanTitle
+    note.body = cleanBody
+    note.contentEditedAt = now()
+    note.contentEditedByUid = actor.uid
+    lsWrite(LS.notifications, all)
+    window.dispatchEvent(new Event('ah:notifications'))
+    return { id: notificationId, title: cleanTitle, body: cleanBody }
+  }
+  return requestArcadeServer(`/admin/notifications/${encodeURIComponent(notificationId)}/content`, {
+    method: 'PATCH',
+    body: { title: cleanTitle, body: cleanBody },
+  })
+}
+
 export async function adminRestoreLegacyAccount(payload) {
   await requireOperator()
   if (!isFirebaseConfigured) throw err('Legacy account restoration requires Firebase Authentication and the trusted server.')
@@ -1863,6 +1938,29 @@ export async function adminStats() {
 }
 
 export { isFirebaseConfigured }
+
+/** Read per-friend DM push mutes from the authenticated server-only preference store. */
+export async function listMutedDirectMessageSenders() {
+  const cur = await thisGetCurrent()
+  if (!cur) throw err('Sign in to view direct-message push settings.')
+  if (!isFirebaseConfigured) return []
+  const result = await requestArcadeServer('/push/preferences')
+  return Array.isArray(result.mutedDirectMessageSenders)
+    ? [...new Set(result.mutedDirectMessageSenders.map(String).filter(Boolean))]
+    : []
+}
+
+/** Mute or unmute one accepted friend's direct-message pushes (not admin notices). */
+export async function setDirectMessagePushMuted(friendUid, muted) {
+  const cur = await thisGetCurrent()
+  if (!cur) throw err('Sign in to manage direct-message push settings.')
+  if (typeof muted !== 'boolean') throw err('Choose whether to mute or unmute this friend.')
+  if (!isFirebaseConfigured) throw err('Direct-message push settings require the authenticated push server.')
+  return requestArcadeServer('/push/preferences/direct-message', {
+    method: 'PATCH',
+    body: { friendUid: String(friendUid || ''), muted },
+  })
+}
 
 /** Register this browser's FCM token on the authenticated, server-only push store. */
 export async function saveFcmToken(token) {

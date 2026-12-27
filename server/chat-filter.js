@@ -74,4 +74,14 @@ function filterChatText(raw, maxLength = 500) {
   return { text: sanitizeChatText(text, maxLength), flagged: hits > 0, hits }
 }
 
-module.exports = { sanitizeChatText, filterChatText }
+/** Produce a one-line, control-free preview for a system notification. */
+function directMessagePushExcerpt(raw, maxLength = 120) {
+  const limit = Math.max(20, Math.min(160, Number(maxLength) || 120))
+  const normalized = sanitizeChatText(raw, 500).replace(/\s+/gu, ' ').trim()
+  if (!normalized) return 'New message'
+  const characters = Array.from(normalized)
+  if (characters.length <= limit) return normalized
+  return `${characters.slice(0, limit - 1).join('')}…`
+}
+
+module.exports = { sanitizeChatText, filterChatText, directMessagePushExcerpt }

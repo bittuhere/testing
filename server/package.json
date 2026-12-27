@@ -9,12 +9,13 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "npm run test:admin-control && npm run test:dm-queue && npm run test:dm-retention && npm run test:password-hash && npm run test:production-config",
+    "test": "npm run test:admin-control && npm run test:dm-queue && npm run test:dm-retention && npm run test:password-hash && npm run test:production-config && npm run test:push-features",
     "test:dm-queue": "node tests/dm-queue-smoke.cjs",
     "test:dm-retention": "node tests/dm-retention-smoke.cjs",
     "test:admin-control": "node tests/admin-control-smoke.cjs",
     "test:password-hash": "node tests/password-hash-smoke.cjs",
-    "test:production-config": "node tests/production-config-smoke.cjs"
+    "test:production-config": "node tests/production-config-smoke.cjs",
+    "test:push-features": "node tests/push-features-smoke.cjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

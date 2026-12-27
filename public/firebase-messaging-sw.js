@@ -15,6 +15,13 @@ var firebaseConfig = {
   appId: '1:451953941862:web:b5f8394f99e17b232f3ca7',
 }
 
+function getNotificationAction(type, data) {
+  if (type === 'direct-message') return { action: 'open-chat', title: 'Open chat' }
+  if (type === 'game-invite' || data.code) return { action: 'join-game', title: 'Join game' }
+  if (type === 'admin-global') return { action: 'view-update', title: 'View update' }
+  return { action: 'open-arcade', title: 'Open Arcade Hub' }
+}
+
 try {
   firebase.initializeApp(firebaseConfig)
   var messaging = firebase.messaging()
@@ -30,7 +37,7 @@ try {
 
     if (type === 'direct-message') {
       title = data.title || 'New friend message'
-      body = data.body || 'Open Arcade Hub to read it.'
+      body = data.body || 'New message'
       url = data.url || ('./index.html#/messages/' + encodeURIComponent(data.fromUid || ''))
       tag = data.tag || ('friend-message-' + (data.fromUid || 'friend'))
     } else if (type === 'admin-global') {
@@ -41,21 +48,35 @@ try {
     }
 
     var resolvedUrl = new URL(url, self.location.href).href
+    var action = getNotificationAction(type, data)
+    var actionUrls = {}
+    actionUrls[action.action] = resolvedUrl
     var icon = new URL(data.icon || './icon-192.png', self.location.href).href
-    var badge = new URL(data.badge || './favicon-96.png', self.location.href).href
-    self.registration.showNotification(title, {
+    // Android treats `badge` as a monochrome alpha mask. Keep this dedicated
+    // transparent white silhouette separate from the full-colour app icon.
+    var badge = new URL(data.badge || './notification-badge-96.png', self.location.href).href
+    var options = {
       body: body,
       icon: icon,
       badge: badge,
       tag: tag,
       renotify: false,
-      data: { url: resolvedUrl },
-    })
+      data: { url: resolvedUrl, actionUrls: actionUrls },
+    }
+    // Chrome's Android Unsubscribe control is browser-owned. These are the
+    // separate, app-provided actions and cannot replace the browser control.
+    if (typeof Notification !== 'undefined' && Number(Notification.maxActions) > 0) {
+      options.actions = [action]
+    }
+    return self.registration.showNotification(title, options)
   })
 
   self.addEventListener('notificationclick', function (event) {
     event.notification.close()
-    var target = (event.notification.data && event.notification.data.url) || new URL('./index.html', self.location.href).href
+    var notificationData = event.notification.data || {}
+    // A contextual action opens the same deep link as tapping the notification.
+    var actionUrl = event.action && notificationData.actionUrls && notificationData.actionUrls[event.action]
+    var target = actionUrl || notificationData.url || new URL('./index.html', self.location.href).href
     event.waitUntil(
       clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
         for (var i = 0; i < list.length; i++) {

@@ -17,6 +17,31 @@ export function pushSupported() {
   )
 }
 
+function getAppBaseUrl() {
+  const base = new URL(import.meta.env.BASE_URL || './', window.location.href)
+  base.search = ''
+  base.hash = ''
+  if (!base.pathname.endsWith('/')) base.pathname += '/'
+  return base
+}
+
+function notificationActionFor(type, data) {
+  if (type === 'direct-message') return { action: 'open-chat', title: 'Open chat' }
+  if (type === 'game-invite' || data.code) return { action: 'join-game', title: 'Join game' }
+  if (type === 'admin-global') return { action: 'view-update', title: 'View update' }
+  return { action: 'open-arcade', title: 'Open Arcade Hub' }
+}
+
+async function registerPushServiceWorker() {
+  const base = getAppBaseUrl()
+  const scriptUrl = new URL('firebase-messaging-sw.js', base).href
+  // Keep the FCM worker at the exact scope of the installed app. In particular,
+  // do not use `navigator.serviceWorker.ready` here: a nested game worker can
+  // otherwise be selected for foreground notifications and their click events.
+  const registration = await navigator.serviceWorker.register(scriptUrl, { scope: base.pathname })
+  return waitForPushWorker(registration)
+}
+
 /** Show a single native notification for data-only pushes received in a foreground tab. */
 export async function listenForForegroundPush() {
   if (!isFirebaseConfigured || typeof window === 'undefined' || !('serviceWorker' in navigator)) return () => {}
@@ -27,26 +52,38 @@ export async function listenForForegroundPush() {
     import('../firebase.js'),
   ])
   if (!app) return () => {}
-  return onMessage(getMessaging(app), (payload) => {
+  return onMessage(getMessaging(app), async (payload) => {
     if (!('Notification' in window) || Notification.permission !== 'granted') return
     const data = payload.data || {}
     const type = data.type || ''
     const title = data.title || (type === 'direct-message' ? 'New friend message' : 'Arcade Hub')
-    const body = data.body || (type === 'direct-message' ? 'Open Arcade Hub to read it.' : 'You have a new Arcade Hub update.')
+    const body = data.body || (type === 'direct-message' ? 'New message' : 'You have a new Arcade Hub update.')
     const url = data.url || './index.html#/notifications'
     const tag = data.tag || (type === 'direct-message'
       ? `friend-message-${data.fromUid || 'friend'}`
       : type === 'admin-global'
         ? `global-${data.notificationId || 'arcade-hub'}`
         : `invite-${data.code || 'arcade-hub'}`)
-    void navigator.serviceWorker.ready.then((registration) => registration.showNotification(title, {
+    const base = getAppBaseUrl()
+    const resolvedUrl = new URL(url, base).href
+    const action = notificationActionFor(type, data)
+    const options = {
       body,
-      icon: new URL(data.icon || './icon-192.png', window.location.href).href,
-      badge: new URL(data.badge || './favicon-96.png', window.location.href).href,
+      icon: new URL(data.icon || 'icon-192.png', base).href,
+      badge: new URL(data.badge || 'notification-badge-96.png', base).href,
       tag,
       renotify: false,
-      data: { url: new URL(url, window.location.href).href },
-    })).catch((error) => console.warn('[fcm] foreground notification could not be shown:', error?.message))
+      data: { url: resolvedUrl, actionUrls: { [action.action]: resolvedUrl } },
+    }
+    // These are app actions. Chrome may separately show its own Unsubscribe
+    // control on Android; the site cannot suppress that user-safety UI.
+    if (Number(Notification.maxActions) > 0) options.actions = [action]
+    try {
+      const registration = await registerPushServiceWorker()
+      await registration.showNotification(title, options)
+    } catch (error) {
+      console.warn('[fcm] foreground notification could not be shown:', error?.message)
+    }
   })
 }
 
@@ -94,10 +131,7 @@ export async function enablePushNotifications() {
     ])
     if (!app) return { ok: false, reason: 'Firebase is not configured.' }
 
-    const registration = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}firebase-messaging-sw.js`)
-    // Wait on this exact registration; navigator.serviceWorker.ready can resolve
-    // to a nested game worker (for example, Pac-Man's scoped offline worker).
-    const activeRegistration = await waitForPushWorker(registration)
+    const activeRegistration = await registerPushServiceWorker()
     const token = await getToken(getMessaging(app), {
       vapidKey: CONFIG.firebase.vapidKey,
       serviceWorkerRegistration: activeRegistration,

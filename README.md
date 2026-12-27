@@ -96,7 +96,16 @@ Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io
 7. **FCM + 15-day message retention** — add the Web Push VAPID key as `VITE_FIREBASE_VAPID_KEY`
    and keep the Firebase client config in `public/firebase-messaging-sw.js`. Players opt in from
    Notifications; push is used for friend DMs, operator/global broadcasts and game invites. The
-   Render Admin sweep is the persisted-data cleanup path on Spark: defaults cap a run at 100 message
+   Android notification `badge` uses the dedicated transparent monochrome `public/notification-badge-96.png`,
+   not the full-colour favicon, and notifications include a contextual action where supported. The
+   FCM worker is explicitly registered at the manifest/app base scope so foreground and background
+   notifications use the same worker. Chrome's Android **Unsubscribe** control is browser-owned and
+   cannot be removed or replaced by the site; the app action is separate. For app-name attribution,
+   install the actual PWA from Chrome's **Install app** flow (a home-screen browser shortcut may still
+   be labelled Chrome/domain), then allow Chrome to refresh the WebAPK after a manifest name/scope
+   change. Confirm attribution and action layout on a real Android device; the website cannot force
+   Chrome's notification UI. The Render Admin sweep is the persisted-data cleanup path on Spark:
+   defaults cap a run at 100 message
    deletes and 50 preview updates (about 3,750 document reads, 2,500 deletes and 1,250 writes per day
    for one continuously running instance). These are per-server estimates; other app activity and
    restarts also consume the project's shared quotas. Do **not** enable Firestore TTL on Spark:

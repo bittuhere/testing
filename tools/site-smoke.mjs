@@ -1,13 +1,83 @@
 import assert from 'node:assert/strict'
 import { readFileSync, statSync, existsSync, readdirSync } from 'node:fs'
+import { inflateSync } from 'node:zlib'
+import { runInNewContext } from 'node:vm'
 import { resolve } from 'node:path'
 
 const root = resolve('build')
 const read = (relative) => readFileSync(resolve(root, relative), 'utf8')
 const exists = (relative) => assert.ok(existsSync(resolve(root, relative)), `missing build/${relative}`)
 const siteUrl = 'https://bittuhere.github.io/'
+
+function verifyMonochromeBadge(bytes) {
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'notification badge must be a PNG')
+  assert.equal(bytes.readUInt32BE(16), 96, 'notification badge should be 96px wide for Android')
+  assert.equal(bytes.readUInt32BE(20), 96, 'notification badge should be 96px high for Android')
+  assert.equal(bytes[25], 6, 'notification badge must preserve a PNG alpha channel')
+
+  const idat = []
+  let cursor = 8
+  while (cursor < bytes.length) {
+    const length = bytes.readUInt32BE(cursor)
+    const type = bytes.toString('ascii', cursor + 4, cursor + 8)
+    if (type === 'IDAT') idat.push(bytes.subarray(cursor + 8, cursor + 8 + length))
+    cursor += 12 + length
+    if (type === 'IEND') break
+  }
+  const width = 96
+  const rowBytes = width * 4
+  const raw = inflateSync(Buffer.concat(idat))
+  let previous = Buffer.alloc(rowBytes)
+  let cursorRaw = 0
+  let transparent = false
+  let opaqueWhitePixels = 0
+  const paeth = (a, b, c) => {
+    const p = a + b - c
+    const pa = Math.abs(p - a)
+    const pb = Math.abs(p - b)
+    const pc = Math.abs(p - c)
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+  }
+
+  for (let y = 0; y < 96; y += 1) {
+    const filter = raw[cursorRaw++]
+    const row = Buffer.alloc(rowBytes)
+    for (let i = 0; i < rowBytes; i += 1) {
+      const value = raw[cursorRaw++]
+      const left = i >= 4 ? row[i - 4] : 0
+      const up = previous[i]
+      const upperLeft = i >= 4 ? previous[i - 4] : 0
+      const predictor = filter === 0 ? 0
+        : filter === 1 ? left
+          : filter === 2 ? up
+            : filter === 3 ? Math.floor((left + up) / 2)
+              : filter === 4 ? paeth(left, up, upperLeft)
+                : NaN
+      assert.ok(Number.isFinite(predictor), `unsupported PNG filter ${filter}`)
+      row[i] = (value + predictor) & 0xff
+    }
+    for (let x = 0; x < 96; x += 1) {
+      const offset = x * 4
+      const alpha = row[offset + 3]
+      if (alpha === 0) transparent = true
+      if (alpha === 255) {
+        opaqueWhitePixels += 1
+        assert.equal(row[offset], 255, 'visible badge pixels must be white')
+        assert.equal(row[offset + 1], 255, 'visible badge pixels must be white')
+        assert.equal(row[offset + 2], 255, 'visible badge pixels must be white')
+      }
+    }
+    previous = row
+  }
+  assert.ok(transparent, 'notification badge needs a transparent background')
+  assert.ok(opaqueWhitePixels > 500, 'notification badge must contain a visible gamepad silhouette')
+}
+
 const index = read('index.html')
 const manifest = JSON.parse(read('manifest.webmanifest'))
+const pushWorker = read('firebase-messaging-sw.js')
+const pushClientSource = readFileSync(resolve('src/services/fcm.js'), 'utf8')
+const serverSource = readFileSync(resolve('server/index.js'), 'utf8')
 const sitemap = read('sitemap.xml')
 const robots = read('robots.txt')
 const license = read('LICENSE.txt')
@@ -41,10 +111,83 @@ assert.equal(schema['@type'], 'WebApplication')
 assert.equal(schema.url, siteUrl)
 assert.equal(schema.image, `${siteUrl}assets/og-arcade-hub.jpg`)
 
+assert.equal(manifest.id, './', 'manifest id should preserve the current start_url-based PWA identity')
 assert.equal(manifest.name, 'Arcade Hub')
+assert.equal(manifest.short_name, 'Arcade Hub', 'installed app label should use the full Arcade Hub name')
 assert.equal(manifest.start_url, './')
 assert.equal(manifest.scope, './')
-assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512'))
+assert.equal(manifest.display, 'standalone')
+assert.ok(manifest.icons.some((icon) => icon.sizes === '192x192' && icon.purpose === 'any'))
+assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'any'))
+assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'maskable'))
+for (const file of ['firebase-messaging-sw.js', 'notification-badge.svg', 'notification-badge-96.png']) exists(file)
+const badgePng = readFileSync(resolve(root, 'notification-badge-96.png'))
+verifyMonochromeBadge(badgePng)
+assert.ok(pushWorker.includes("'./notification-badge-96.png'"), 'background push must use the monochrome notification badge')
+assert.ok(!pushWorker.includes('favicon-96.png'), 'background push must not use the full-colour favicon as a badge')
+assert.ok(pushWorker.includes('options.actions = [action]'), 'background notifications should expose a contextual action when supported')
+assert.ok(pushWorker.includes('notificationData.actionUrls[event.action]'), 'notification action clicks must use their mapped deep link')
+assert.ok(pushClientSource.includes("'notification-badge-96.png'"), 'foreground push must use the same monochrome badge')
+assert.ok(pushClientSource.includes("navigator.serviceWorker.register(scriptUrl, { scope: base.pathname })"), 'foreground and background push must use the manifest base scope')
+assert.ok(!/navigator\.serviceWorker\.ready\s*(?:\.|\()/.test(pushClientSource), 'foreground push must not accidentally use a nested game worker')
+assert.ok(pushClientSource.includes("title: 'Open chat'"))
+assert.ok(pushClientSource.includes("title: 'Join game'"))
+assert.ok(pushClientSource.includes("title: 'View update'"))
+assert.ok(serverSource.includes("badge: './notification-badge-96.png'"), 'FCM server payload must select the dedicated badge')
+
+let backgroundHandler
+let notificationClickHandler
+const shownNotifications = []
+let navigatedTo = ''
+const sameOriginClient = {
+  url: siteUrl,
+  navigate(url) { navigatedTo = url; return Promise.resolve(this) },
+  focus() { return Promise.resolve(this) },
+}
+const workerSelf = {
+  location: new URL(`${siteUrl}firebase-messaging-sw.js`),
+  registration: {
+    showNotification(title, options) {
+      shownNotifications.push({ title, options })
+      return Promise.resolve()
+    },
+  },
+  addEventListener(type, listener) {
+    if (type === 'notificationclick') notificationClickHandler = listener
+  },
+}
+runInNewContext(pushWorker, {
+  importScripts() {},
+  firebase: {
+    initializeApp() {},
+    messaging() { return { onBackgroundMessage(handler) { backgroundHandler = handler } } },
+  },
+  self: workerSelf,
+  clients: { matchAll: async () => [sameOriginClient], openWindow: async (url) => { navigatedTo = url } },
+  URL,
+  Notification: { maxActions: 2 },
+  encodeURIComponent,
+  console: { log() {} },
+})
+assert.equal(typeof backgroundHandler, 'function', 'FCM background handler should install')
+await backgroundHandler({ data: {
+  type: 'game-invite', game: 'ttt', code: 'ABC123',
+  url: './index.html#/game/ttt?room=ABC123',
+} })
+const inviteNotification = shownNotifications.at(-1)
+assert.equal(inviteNotification.options.badge, `${siteUrl}notification-badge-96.png`)
+assert.equal(inviteNotification.options.actions[0].action, 'join-game')
+assert.equal(inviteNotification.options.actions[0].title, 'Join game')
+const inviteTarget = `${siteUrl}index.html#/game/ttt?room=ABC123`
+assert.equal(inviteNotification.options.data.actionUrls['join-game'], inviteTarget)
+let clickPromise
+notificationClickHandler({
+  action: 'join-game',
+  notification: { data: inviteNotification.options.data, close() {} },
+  waitUntil(promise) { clickPromise = promise },
+})
+await clickPromise
+assert.equal(navigatedTo, inviteTarget, 'the contextual Join game action should open the invitation deep link')
 assert.ok(robots.includes(`Sitemap: ${siteUrl}sitemap.xml`))
 assert.ok(sitemap.includes(`<loc>${siteUrl}</loc>`))
 assert.match(notFound, /<meta name="robots" content="noindex, nofollow"/)
@@ -55,9 +198,14 @@ assert.ok(license.includes('Copyright (c) 2026 bittuhere'))
 assert.ok(license.includes('All rights reserved.'), 'proprietary license must state all rights reserved')
 assert.ok(layoutSource.includes('new Date().getFullYear()'), 'footer copyright year must be dynamic')
 assert.ok(layoutSource.includes('All rights reserved.'), 'footer copyright must include all-rights-reserved wording')
-assert.equal((layoutSource.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 2, 'license and third-party notices must open safely in a new tab')
-assert.ok(layoutSource.includes('./legal-document.html?doc=license'))
+assert.ok(layoutSource.includes('<Link to="/license">Source license</Link>'), 'source license must open inside the app router')
+assert.equal((layoutSource.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 1, 'only the standalone third-party-notices link remains a new-tab footer link')
 assert.ok(layoutSource.includes('./legal-document.html?doc=notices'))
+const appSource = readFileSync(resolve('src/App.jsx'), 'utf8')
+const licensePageSource = readFileSync(resolve('src/pages/License.jsx'), 'utf8')
+assert.match(appSource, /path="\/license" element=\{<License \/>\}/, 'license route must render inside the React app')
+assert.ok(licensePageSource.includes('className="prose license-page-content"'), 'license page must use the existing styled policy-page prose')
+assert.ok(licensePageSource.includes('LICENSE.txt'), 'in-app license must load the canonical public license copy')
 assert.ok(license.includes('private, personal, non-commercial use'))
 assert.ok(license.includes('prior written permission'))
 assert.ok(license.includes('All rights not expressly granted above are reserved'))
@@ -92,4 +240,4 @@ const security = read('.well-known/security.txt')
 assert.ok(security.includes('Contact: mailto:'))
 assert.ok(security.includes(`Canonical: ${siteUrl}.well-known/security.txt`))
 
-console.log('Site smoke passed: root canonical/social metadata, author branding, proprietary license metadata/copies, manifest, icons, 404, sitemap/robots, and security.txt.')
+console.log('Site smoke passed: canonical metadata, legal/license copies, PWA identity, push badge/action/click contracts, icons, 404, sitemap/robots, and security.txt.')

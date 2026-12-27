@@ -3,13 +3,14 @@
 // same player for the same game collapse into ONE card — the Join button
 // always opens the newest room. Room liveness is probed against the
 // multiplayer server; once a room expires its Join button becomes "Expired".
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { listMyNotifications, markNotificationsReadByIds, deleteNotificationsByIds } from '../services/db.js'
 import { pushSupported, enablePushNotifications } from '../services/fcm.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import SEO from '../components/SEO.jsx'
 import CONFIG from '../config.js'
+import { createRoomLivenessProbeManager } from '../services/room-liveness.js'
 import { getGame } from '../data/games.js'
 import { Megaphone, Lock, Gamepad2, BellOff, Loader2, Bell, BellRing, Trash2, X } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
@@ -39,7 +40,11 @@ export default function Notifications() {
   const [deletingKey, setDeletingKey] = useState(null)
   // roomCode → 'checking' | true | false | 'unknown'
   const [roomsAlive, setRoomsAlive] = useState({})
+  const roomProbeManagerRef = useRef(null)
+  if (!roomProbeManagerRef.current) roomProbeManagerRef.current = createRoomLivenessProbeManager()
   const navigate = useNavigate()
+
+  useEffect(() => () => roomProbeManagerRef.current?.dispose(), [])
 
   useEffect(() => {
     setPushDone(!!pushStorageKey && localStorage.getItem(pushStorageKey) === '1')
@@ -52,6 +57,7 @@ export default function Notifications() {
     if (result.ok) {
       if (pushStorageKey) localStorage.setItem(pushStorageKey, '1')
       setPushDone(true)
+      window.dispatchEvent(new Event('ah:push-enabled'))
       toast('Push enabled — friend messages, operator broadcasts and game invites can reach this device.', 'success')
       sfx.coin()
     } else {
@@ -137,38 +143,14 @@ export default function Notifications() {
     return [...singles, ...inviteCards].sort((a, b) => b.ts - a.ts)
   }, [visible, isUnread])
 
-  // Probe room liveness for invite room codes (unique set, hard-capped at 40).
+  // Keep probes alive across card/read-receipt renders. The manager deduplicates
+  // by room code; aborting here used to strand replacement requests at “checking”.
   useEffect(() => {
-    const codes = [...new Set(
-      cards.filter((c) => c.kind === 'inviteGroup' && c.roomCode).map((c) => c.roomCode)
-    )].slice(0, 40)
-    const missing = codes.filter((c) => roomsAlive[c] === undefined)
-    if (!missing.length) return undefined
-    setRoomsAlive((r) => {
-      const next = { ...r }
-      for (const c of missing) next[c] = 'checking'
-      return next
-    })
-    let cancelled = false
-    ;(async () => {
-      await Promise.all(missing.map(async (code) => {
-        const ctrl = new AbortController()
-        const t = setTimeout(() => ctrl.abort(), 6000)
-        try {
-          const res = await fetch(`${CONFIG.socketUrl}/room/${encodeURIComponent(code)}`, { signal: ctrl.signal })
-          const j = await res.json().catch(() => null)
-          if (cancelled) return
-          setRoomsAlive((r) => ({ ...r, [code]: j?.exists === true ? true : j?.exists === false ? false : 'unknown' }))
-        } catch {
-          if (!cancelled) setRoomsAlive((r) => ({ ...r, [code]: 'unknown' })) // probe failed — let the user try
-        } finally {
-          clearTimeout(t)
-        }
-      }))
-    })()
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards])
+    const codes = cards
+      .filter((card) => card.kind === 'inviteGroup' && card.roomCode)
+      .map((card) => card.roomCode)
+    roomProbeManagerRef.current?.probe(codes, roomsAlive, setRoomsAlive, CONFIG.socketUrl)
+  }, [cards, roomsAlive])
 
   const handleJoinGroup = async (card) => {
     if (joiningKey) return

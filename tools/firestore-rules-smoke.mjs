@@ -273,6 +273,22 @@ try {
   await assertFails(updateDoc(doc(viewer, 'notifications', 'global-note'), { ts: 200, editedAt: 200, editedByUid: 'viewer' }))
   await assertSucceeds(updateDoc(doc(admin, 'notifications', 'global-note'), { ts: 200, editedAt: 201, editedByUid: 'admin' }))
   await assertFails(updateDoc(doc(admin, 'notifications', 'global-note'), { createdAt: 1, ts: 201, editedAt: 202, editedByUid: 'admin' }))
+  await assertFails(updateDoc(doc(viewer, 'notifications', 'global-note'), {
+    title: 'Nope', body: 'Nope', contentEditedAt: 203, contentEditedByUid: 'viewer',
+  }))
+  await assertSucceeds(updateDoc(doc(admin, 'notifications', 'global-note'), {
+    title: 'Edited update', body: 'Edited message', contentEditedAt: 204, contentEditedByUid: 'admin',
+  }))
+  await assertFails(updateDoc(doc(admin, 'notifications', 'invite-note'), {
+    title: 'Edited invite', body: 'No', contentEditedAt: 205, contentEditedByUid: 'admin',
+  }))
+  await assertFails(updateDoc(doc(admin, 'notifications', 'global-note'), {
+    title: 'Mixed edit', body: 'No', ts: 250, contentEditedAt: 206, contentEditedByUid: 'admin',
+  }))
+
+  // Push preferences are private to the authenticated server APIs.
+  await assertFails(getDoc(doc(member, 'pushPreferences', 'member')))
+  await assertFails(setDoc(doc(member, 'pushPreferences', 'member'), { mutedDirectMessageSenders: ['admin'] }))
 
   // Members can issue only one-recipient game invites. Admin notices and broadcasts
   // are routed through the authenticated server API, not direct client writes.
@@ -298,7 +314,7 @@ try {
   await assertSucceeds(updateDoc(doc(operator, 'settings', 'global'), { maintenance: true }))
   await assertFails(deleteDoc(doc(admin, 'leaderboards', 'flappy', 'entries', 'member')))
 
-  console.log('Firestore rules smoke passed: participant-only friend requests, pair-lock duplicate prevention and atomic reciprocal acceptance (including legacy requests), trusted snapshots plus batched current-role leaderboard hydration, monotonic ranked scores, read-only viewers, rank-aware moderation, notification privacy/timestamp safety, and operator-only settings/deletes.')
+  console.log('Firestore rules smoke passed: participant-only friend requests, pair-lock duplicate prevention and atomic reciprocal acceptance (including legacy requests), trusted snapshots plus batched current-role leaderboard hydration, monotonic ranked scores, read-only viewers, rank-aware moderation, notification privacy/content/timestamp safety, server-only push preferences, and operator-only settings/deletes.')
 } finally {
   await Promise.all(testApps.map((app) => app.delete().catch(() => {})))
   await env.cleanup()

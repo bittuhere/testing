@@ -42,12 +42,25 @@ function presenceRoom(uid) { return `presence:${uid}` }
 function normalizeChat(id, data, now = Date.now()) {
   const lastMessageAt = toMillis(data.lastMessageAt)
   const freshPreview = Number.isFinite(lastMessageAt) && lastMessageAt > now - RETENTION_MS
+  const members = Array.isArray(data.members) ? data.members.map(String) : []
+  const readReceipts = {}
+  for (const uid of members) {
+    const receipt = data.readReceipts?.[uid]
+    if (!receipt || typeof receipt !== 'object') continue
+    readReceipts[uid] = {
+      messageId: String(receipt.messageId || '').slice(0, 160),
+      messageAt: toMillis(receipt.messageAt),
+      readAt: toMillis(receipt.readAt),
+    }
+  }
   return {
     id,
-    members: Array.isArray(data.members) ? data.members.map(String) : [],
+    members,
     lastMessage: freshPreview ? String(data.lastMessage || '').slice(0, 180) : '',
     lastSenderUid: freshPreview ? String(data.lastSenderUid || '') : '',
+    lastMessageId: freshPreview ? String(data.lastMessageId || '').slice(0, 160) : '',
     lastMessageAt,
+    readReceipts,
     createdAt: toMillis(data.createdAt) || now,
     updatedAt: toMillis(data.updatedAt) || toMillis(data.createdAt) || now,
   }
@@ -174,6 +187,8 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
         lastMessageAt: stamp,
         lastMessage: '',
         lastSenderUid: '',
+        lastMessageId: '',
+        readReceipts: {},
       })
     })
     const snap = await ref.get()
@@ -377,6 +392,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
         lastMessage: 'New message',
         lastMessageAt: stamp,
         lastSenderUid: item.message.senderUid,
+        lastMessageId: item.message.id,
         updatedAt: stamp,
       })
     }
@@ -473,6 +489,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
       lastMessage: 'New message',
       lastMessageAt: message.createdAt,
       lastSenderUid: uid,
+      lastMessageId: message.id,
       updatedAt: message.createdAt,
     })
     emitChatUpdate(updated)
@@ -524,6 +541,60 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
     const messages = mergeMessages(chatId, firestoreMessages, cachedMessages, queuedMessages)
     socket.join(dmRoom(chatId))
     return { chat: access.chat, messages }
+  }
+
+  async function markChatRead(uid, chatId, messageId) {
+    const access = await assertChatAccess(uid, chatId)
+    const id = String(messageId || '')
+    if (!id || id.length > 160 || id.includes('/')) {
+      throw dmError('invalid-message', 'Choose a valid message to mark as read.')
+    }
+
+    const queued = pending.find((item) => item.message.chatId === chatId && item.message.id === id)?.message
+    const cached = hotCache.get(chatId)?.get(id)
+    let rawMessage = queued || cached || null
+    if (!rawMessage) {
+      const messageSnap = await store.doc(`directChats/${chatId}/messages/${id}`).get()
+      if (!messageSnap.exists) throw dmError('message-missing', 'That message is no longer available.')
+      rawMessage = messageSnap.data() || {}
+    }
+    const message = normalizeMessage(id, chatId, rawMessage)
+    if (!message.fresh) throw dmError('message-expired', 'That message has expired.')
+
+    const readAt = Date.now()
+    const chat = await store.runTransaction(async (tx) => {
+      const snap = await tx.get(access.ref)
+      if (!snap.exists) throw dmError('thread-missing', 'This conversation could not be found.')
+      const data = snap.data() || {}
+      const members = Array.isArray(data.members) ? data.members.map(String) : []
+      if (!members.includes(String(uid)) || members.length !== 2) {
+        throw dmError('not-a-member', 'You are not a member of this conversation.')
+      }
+      const receipts = { ...(data.readReceipts || {}) }
+      const previous = receipts[String(uid)] || {}
+      const previousMessageAt = toMillis(previous.messageAt)
+      if (String(previous.messageId || '') === id || previousMessageAt > message.createdAt) {
+        return normalizeChat(chatId, data)
+      }
+      const receipt = {
+        messageId: id,
+        messageAt: timestamp(message.createdAt),
+        readAt: timestamp(readAt),
+      }
+      receipts[String(uid)] = receipt
+      tx.set(access.ref, { readReceipts: receipts }, { merge: true })
+      return normalizeChat(chatId, { ...data, readReceipts: receipts })
+    })
+
+    emitChatUpdate(chat)
+    io.to(dmRoom(chatId)).emit('dm:read', {
+      chatId,
+      uid: String(uid),
+      messageId: id,
+      messageAt: message.createdAt,
+      readAt,
+    })
+    return chat
   }
 
   function onPresenceChanged(uid, online, lastSeen = Date.now()) {
@@ -625,6 +696,16 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
         const result = await subscribeToChat(socket, String(payload?.chatId || ''))
         ack(socket, callback, { ok: true, ...result })
       } catch (error) { await handleSocketError(socket, callback, error, 'Messages could not be loaded. Check the connection and retry.') }
+    })
+
+    socket.on('dm:read', async (payload, callback) => {
+      if (!await takeRate(readLimiter, uid, callback, socket)) return
+      try {
+        if (!enabled) throw dmError('server-auth-unavailable', 'Private chat requires Firebase Admin authentication and a configured Render service account.')
+        const chatId = String(payload?.chatId || '')
+        const chat = await markChatRead(uid, chatId, payload?.messageId)
+        ack(socket, callback, { ok: true, chat })
+      } catch (error) { await handleSocketError(socket, callback, error, 'The read receipt could not be saved. Please retry.') }
     })
 
     socket.on('dm:unsubscribe', (payload) => {

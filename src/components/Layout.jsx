@@ -256,7 +256,7 @@ export default function Layout({ children }) {
             <Link to="/contact">Contact us</Link>
             <Link to="/privacy">Privacy policy</Link>
             <Link to="/terms">Terms of use</Link>
-            <a href="./legal-document.html?doc=license" target="_blank" rel="noopener noreferrer">Source license</a>
+            <Link to="/license">Source license</Link>
             <a href="./legal-document.html?doc=notices" target="_blank" rel="noopener noreferrer">Third-party notices</a>
           </nav>
         </div>

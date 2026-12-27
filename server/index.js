@@ -48,10 +48,11 @@ const http = require('http')
 const cors = require('cors')
 const { Server } = require('socket.io')
 const { RateLimiterMemory } = require('rate-limiter-flexible')
-const { filterChatText } = require('./chat-filter')
+const { filterChatText, directMessagePushExcerpt } = require('./chat-filter')
 const { createDirectMessageService } = require('./direct-messages')
 const { createDirectMessageRetentionSweep } = require('./direct-message-retention')
 const { createAdminControl, AdminControlError } = require('./admin-control')
+const { createPushPreferenceService, shouldSuppressPushForMute } = require('./push-preferences')
 const { sha1Hex, sha256Hex, isRecentPasswordAuth, migrateSha1AfterPasswordLogin, storePasswordResetHash } = require('./password-hash')
 const crypto = require('crypto')
 
@@ -121,6 +122,7 @@ try {
 }
 
 const adminControl = admin ? createAdminControl({ admin }) : null
+const pushPreferenceService = admin ? createPushPreferenceService({ store: admin.firestore() }) : null
 
 // Server-side filter/sanitizer is authoritative. The browser applies the same
 // package before emit for immediate feedback, but every socket input is checked again.
@@ -927,6 +929,20 @@ app.patch('/admin/notifications/:id/timestamp', async (req, res) => {
   } catch (error) { return controlError(res, error, 'admin/notifications/timestamp') }
 })
 
+app.patch('/admin/notifications/:id/content', async (req, res) => {
+  const actor = await adminActor(req, res, 'admin')
+  if (!actor) return
+  try {
+    const result = await adminControl.updateNotificationContent({
+      actorUid: actor.decoded.uid,
+      notificationId: req.params.id,
+      title: req.body?.title,
+      body: req.body?.body,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) { return controlError(res, error, 'admin/notifications/content') }
+})
+
 app.post('/admin/notifications/global', async (req, res) => {
   const actor = await adminActor(req, res, 'operator')
   if (!actor) return
@@ -1121,6 +1137,12 @@ async function reservePush(targetUid, eventId, requestedGlobalLimit = PUSH_GLOBA
 async function sendPushToUser(targetUid, eventId, notification, data, globalDailyLimit = PUSH_GLOBAL_BASE_PER_DAY) {
   if (!admin || !targetUid) return { sent: 0, reason: 'push-unavailable' }
   const store = admin.firestore()
+  if (data?.type === 'direct-message') {
+    const preferenceSnap = await store.doc(`pushPreferences/${targetUid}`).get()
+    if (shouldSuppressPushForMute(data, preferenceSnap.exists ? preferenceSnap.data() : null)) {
+      return { sent: 0, reason: 'muted' }
+    }
+  }
   const userRef = store.doc(`users/${targetUid}`)
   const [userSnap, tokenSnap] = await Promise.all([
     userRef.get(),
@@ -1145,7 +1167,7 @@ async function sendPushToUser(targetUid, eventId, notification, data, globalDail
     title: String(notification?.title || 'Arcade Hub').slice(0, 120),
     body: String(notification?.body || 'You have a new Arcade Hub update.').slice(0, 500),
     icon: './icon-192.png',
-    badge: './favicon-96.png',
+    badge: './notification-badge-96.png',
     tag,
   }
   let sent = 0
@@ -1224,6 +1246,38 @@ app.post('/push/register', async (req, res) => {
   }
 })
 
+app.get('/push/preferences', async (req, res) => {
+  if (!pushPreferenceService) return res.status(503).json({ ok: false, error: 'Push preferences are not configured on the server.' })
+  const user = await requireUser(req)
+  if (!user) return res.status(401).json({ ok: false, error: 'Sign in to view push preferences.' })
+  try {
+    const result = await pushPreferenceService.listMutedDirectMessageSenders(String(user.uid || ''))
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    const status = Number(error?.status) || 500
+    if (status >= 500) console.error('[push/preferences]', error.code || error.message)
+    return res.status(status).json({ ok: false, code: error.code || 'push-preferences-error', error: status < 500 ? error.message : 'Could not load push preferences.' })
+  }
+})
+
+app.patch('/push/preferences/direct-message', async (req, res) => {
+  if (!pushPreferenceService) return res.status(503).json({ ok: false, error: 'Push preferences are not configured on the server.' })
+  const user = await requireUser(req)
+  if (!user) return res.status(401).json({ ok: false, error: 'Sign in to update push preferences.' })
+  try {
+    const result = await pushPreferenceService.setMutedDirectMessageSender({
+      uid: String(user.uid || ''),
+      friendUid: String(req.body?.friendUid || ''),
+      muted: req.body?.muted,
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    const status = Number(error?.status) || 500
+    if (status >= 500) console.error('[push/preferences/direct-message]', error.code || error.message)
+    return res.status(status).json({ ok: false, code: error.code || 'push-preferences-error', error: status < 500 ? error.message : 'Could not update push preferences.' })
+  }
+})
+
 app.post('/push/direct-message', async (req, res) => {
   if (!admin) return res.status(503).json({ ok: false, error: 'Push delivery is not configured on the server.' })
   const sender = await requireUser(req)
@@ -1269,7 +1323,7 @@ app.post('/push/direct-message', async (req, res) => {
     const result = await sendPushToUser(
       targetUid,
       `dm:${chatId}:${messageId}`,
-      { title: `New message from @${String(senderProfile.username || 'friend').slice(0, 20)}`, body: 'Open Arcade Hub to read it.' },
+      { title: `New message from @${String(senderProfile.username || 'friend').slice(0, 20)}`, body: directMessagePushExcerpt(message.text) },
       { type: 'direct-message', fromUid: sender.uid, chatId, messageId, url: `./index.html#/messages/${encodeURIComponent(sender.uid)}` },
     )
     return res.json({ ok: true, ...result })
@@ -1483,7 +1537,7 @@ directMessageService = createDirectMessageService({
     await sendPushToUser(
       targetUid,
       `dm:${message.chatId}:${message.id}`,
-      { title: `New message from @${String(sender.username || 'friend').slice(0, 20)}`, body: 'Open Arcade Hub to read it.' },
+      { title: `New message from @${String(sender.username || 'friend').slice(0, 20)}`, body: directMessagePushExcerpt(message.text) },
       { type: 'direct-message', fromUid: message.senderUid, chatId: message.chatId, messageId: message.id, url: `./index.html#/messages/${encodeURIComponent(message.senderUid)}` },
     )
   },

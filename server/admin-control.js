@@ -355,6 +355,7 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
       }
       tx.delete(targetRef)
       tx.delete(store.doc(`secrets/${targetUid}`))
+      tx.delete(store.doc(`pushPreferences/${targetUid}`))
       if (usernameSnap.exists && usernameSnap.data()?.uid === targetUid) tx.delete(usernameRef)
       return { uid: targetSnap.id, username: data.username, role: targetRole }
     })
@@ -389,28 +390,89 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
   async function listNotifications({ actorUid, limit = 100, cursor = '' } = {}) {
     await requireRole(actorUid, 'viewer')
     const safeLimit = Math.max(1, Math.min(100, Number(limit) || 100))
-    let query = store.collection('notifications').orderBy('ts', 'desc').limit(safeLimit)
+    const scanLimit = 100
+    const scanCap = 500
+    let after = null
     if (cursor) {
       const snap = await store.doc(`notifications/${String(cursor).slice(0, 150)}`).get()
-      if (snap.exists) query = query.startAfter(snap)
+      if (snap.exists) after = snap
     }
-    const result = await query.get()
-    const items = result.docs.map((doc) => {
-      const data = doc.data() || {}
-      return {
-        id: doc.id,
-        scope: data.scope === 'global' ? 'global' : 'private',
-        type: String(data.type || 'private'),
-        title: String(data.title || '').slice(0, 120),
-        body: String(data.body || '').slice(0, 500),
-        targets: Array.isArray(data.targets) ? data.targets : [],
-        createdBy: String(data.createdBy || ''),
-        ts: timestampMillis(data.ts),
-        createdAt: timestampMillis(data.createdAt) || timestampMillis(data.ts),
-        readByCount: Array.isArray(data.readBy) ? data.readBy.length : 0,
+
+    const items = []
+    let scanned = 0
+    let nextCursor = null
+    let finished = false
+    while (items.length < safeLimit && !finished && scanned < scanCap) {
+      let query = store.collection('notifications').orderBy('ts', 'desc').limit(scanLimit)
+      if (after) query = query.startAfter(after)
+      const result = await query.get()
+      if (!result.size) break
+
+      let reachedLimit = false
+      for (let index = 0; index < result.docs.length; index += 1) {
+        const doc = result.docs[index]
+        scanned += 1
+        const data = doc.data() || {}
+        const scope = data.scope === 'global' ? 'global' : data.scope === 'private' ? 'private' : ''
+        const type = String(data.type || (scope === 'global' ? 'global' : 'private'))
+        if (scope && type !== 'invite') {
+          items.push({
+            id: doc.id,
+            scope,
+            type,
+            title: String(data.title || '').slice(0, 120),
+            body: String(data.body || '').slice(0, 500),
+            targets: Array.isArray(data.targets) ? data.targets : [],
+            createdBy: String(data.createdBy || ''),
+            ts: timestampMillis(data.ts),
+            createdAt: timestampMillis(data.createdAt) || timestampMillis(data.ts),
+            readByCount: Array.isArray(data.readBy) ? data.readBy.length : 0,
+          })
+        }
+        after = doc
+        if (items.length >= safeLimit || scanned >= scanCap) {
+          const moreInBatch = index < result.docs.length - 1
+          nextCursor = moreInBatch || result.size === scanLimit ? doc.id : null
+          reachedLimit = true
+          break
+        }
       }
+      if (reachedLimit) break
+      if (result.size < scanLimit) {
+        finished = true
+        nextCursor = null
+      } else {
+        nextCursor = after?.id || null
+      }
+    }
+    return { items, nextCursor }
+  }
+
+  async function updateNotificationContent({ actorUid, notificationId, title, body } = {}) {
+    const actor = await requireRole(actorUid, 'admin')
+    const id = String(notificationId || '')
+    const cleanTitle = String(title || '').trim()
+    const cleanBody = String(body || '').trim()
+    if (!id || id.length > 150) fail(400, 'invalid-notification', 'The notification reference is invalid.')
+    if (!cleanTitle || cleanTitle.length > 120 || !cleanBody || cleanBody.length > 500) {
+      fail(400, 'invalid-notification-content', 'Provide a title of up to 120 characters and a message of up to 500 characters.')
+    }
+    const ref = store.doc(`notifications/${id}`)
+    return store.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists) fail(404, 'notification-not-found', 'That notification no longer exists.')
+      const note = snap.data() || {}
+      const scope = note.scope === 'global' || note.scope === 'private' ? note.scope : ''
+      const type = String(note.type || (scope === 'global' ? 'global' : 'private'))
+      if (!scope || type === 'invite') fail(409, 'notification-not-editable', 'Game invites and other system notifications cannot be edited here.')
+      tx.set(ref, {
+        title: cleanTitle,
+        body: cleanBody,
+        contentEditedAt: now(),
+        contentEditedByUid: actorUid,
+      }, { merge: true })
+      return { id, title: cleanTitle, body: cleanBody, updatedByRole: actor.role }
     })
-    return { items, nextCursor: result.size === safeLimit ? result.docs[result.docs.length - 1].id : null }
   }
 
   async function updateNotificationTimestamp({ actorUid, notificationId, ts } = {}) {
@@ -443,6 +505,7 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
     restoreOldAccount,
     deleteUser,
     listNotifications,
+    updateNotificationContent,
     updateNotificationTimestamp,
     profileFor,
     roleOf,

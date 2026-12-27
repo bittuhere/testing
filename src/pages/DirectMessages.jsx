@@ -1,9 +1,10 @@
 // Arcade Hub — one-to-one messages between accepted friends.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, MessageCircle, Search, Send, Users } from 'lucide-react'
+import { ArrowLeft, BellOff, BellRing, MessageCircle, Search, Send, Users } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping } from '../services/db.js'
+import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, listMutedDirectMessageSenders, setDirectMessagePushMuted } from '../services/db.js'
+import { pushSupported } from '../services/fcm.js'
 import { useUI } from '../context/UIContext.jsx'
 import Avatar from '../components/Avatar.jsx'
 import SEO from '../components/SEO.jsx'
@@ -25,6 +26,12 @@ function formatListTime(value) {
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
 }
 
+function browserPushEnabled(uid) {
+  if (!uid || !pushSupported() || Notification.permission !== 'granted') return false
+  try { return localStorage.getItem(`ah.push.enabled.v2.${uid}`) === '1' }
+  catch { return false }
+}
+
 export default function DirectMessages() {
   const { friendUid } = useParams()
   const { profile, mode } = useAuth()
@@ -43,6 +50,11 @@ export default function DirectMessages() {
   const [sendBusy, setSendBusy] = useState(false)
   const [peerTyping, setPeerTyping] = useState(false)
   const [presenceByUid, setPresenceByUid] = useState({})
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [mutedSenders, setMutedSenders] = useState([])
+  const [muteSettingsLoading, setMuteSettingsLoading] = useState(false)
+  const [muteSettingsError, setMuteSettingsError] = useState('')
+  const [muteSaving, setMuteSaving] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
   const feedRef = useRef(null)
   const inputRef = useRef(null)
@@ -50,6 +62,41 @@ export default function DirectMessages() {
   const typingTimerRef = useRef(null)
   const typingActiveRef = useRef(false)
   const typingChatRef = useRef(null)
+
+  useEffect(() => {
+    const syncPush = () => setPushEnabled(browserPushEnabled(profile?.uid))
+    syncPush()
+    window.addEventListener('storage', syncPush)
+    window.addEventListener('ah:push-enabled', syncPush)
+    return () => {
+      window.removeEventListener('storage', syncPush)
+      window.removeEventListener('ah:push-enabled', syncPush)
+    }
+  }, [profile?.uid])
+
+  useEffect(() => {
+    if (!pushEnabled || !profile?.uid) {
+      setMutedSenders([])
+      setMuteSettingsError('')
+      setMuteSettingsLoading(false)
+      return undefined
+    }
+    let alive = true
+    setMutedSenders([])
+    setMuteSettingsError('')
+    setMuteSettingsLoading(true)
+    listMutedDirectMessageSenders().then((items) => {
+      if (alive) setMutedSenders(items)
+    }).catch((error) => {
+      if (alive) {
+        setMuteSettingsError(error?.userMessage || 'Direct-message push settings could not load.')
+        console.warn('[messages] DM push preferences unavailable:', error?.message)
+      }
+    }).finally(() => {
+      if (alive) setMuteSettingsLoading(false)
+    })
+    return () => { alive = false }
+  }, [pushEnabled, profile?.uid])
 
   useEffect(() => {
     let alive = true
@@ -133,6 +180,21 @@ export default function DirectMessages() {
     }
     return map
   }, [chats, profile?.uid])
+  const activeChat = chats.find((chat) => chat.id === selectedChat?.id) || selectedChat
+  const lastSeenOutgoingIndex = useMemo(() => {
+    const receipt = activeChat?.readReceipts?.[selectedFriend?.uid]
+    if (!receipt || !messages.length) return -1
+    let seenThroughIndex = messages.findIndex((message) => message.id === receipt.messageId)
+    if (seenThroughIndex < 0 && Number(receipt.messageAt) > 0) {
+      seenThroughIndex = messages.reduce((last, message, index) => (
+        Number(message.createdAt) <= Number(receipt.messageAt) ? index : last
+      ), -1)
+    }
+    for (let index = seenThroughIndex; index >= 0; index -= 1) {
+      if (messages[index].senderUid === profile?.uid) return index
+    }
+    return -1
+  }, [activeChat?.readReceipts, messages, profile?.uid, selectedFriend?.uid])
 
   const sortedFriends = useMemo(() => [...friends].sort((a, b) => {
     const aTime = chatByFriend.get(a.uid)?.updatedAt || 0
@@ -199,6 +261,15 @@ export default function DirectMessages() {
     if (feed) feed.scrollTop = feed.scrollHeight
   }, [messages, selectedChat?.id])
 
+  useEffect(() => {
+    if (!selectedChat?.id || !profile?.uid || messagesLoading || chatError || !messages.length) return
+    const latest = messages[messages.length - 1]
+    if (!latest?.id || latest.pending) return
+    markDirectChatRead(selectedChat.id, latest.id).catch((error) => {
+      console.warn('[messages] read receipt could not be updated:', error?.message)
+    })
+  }, [chatError, messages, messagesLoading, profile?.uid, selectedChat?.id])
+
   const send = useCallback(async (event) => {
     event.preventDefault()
     const text = draft.trim()
@@ -218,6 +289,28 @@ export default function DirectMessages() {
       setSendBusy(false)
     }
   }, [draft, friendUid, profile?.banned, sendBusy, toast, selectedChat?.id, stopTyping])
+
+  const selectedFriendMuted = !!selectedFriend && mutedSenders.includes(String(selectedFriend.uid))
+  const toggleDirectPushMute = async () => {
+    if (!selectedFriend || !pushEnabled || muteSaving || muteSettingsLoading || muteSettingsError) return
+    const nextMuted = !selectedFriendMuted
+    setMuteSaving(true)
+    try {
+      const result = await setDirectMessagePushMuted(selectedFriend.uid, nextMuted)
+      setMutedSenders(Array.isArray(result?.mutedDirectMessageSenders)
+        ? result.mutedDirectMessageSenders.map(String)
+        : nextMuted
+          ? [...new Set([...mutedSenders, String(selectedFriend.uid)])]
+          : mutedSenders.filter((uid) => uid !== String(selectedFriend.uid)))
+      toast(nextMuted
+        ? `Muted direct-message push from @${selectedFriend.username}. Operator notices still come through.`
+        : `Unmuted direct-message push from @${selectedFriend.username}.`, 'success')
+    } catch (error) {
+      toast(error?.userMessage || 'Could not update this friend’s push setting.', 'error')
+    } finally {
+      setMuteSaving(false)
+    }
+  }
 
   const canSend = !!selectedFriend && !!selectedChat && !!draft.trim() && draft.length <= MAX_MESSAGE_LENGTH && !sendBusy && !profile?.banned
   const remaining = MAX_MESSAGE_LENGTH - draft.length
@@ -256,6 +349,11 @@ export default function DirectMessages() {
           {!friendsLoading && sortedFriends.map((friend) => {
             const chat = chatByFriend.get(friend.uid)
             const isLastMine = chat?.lastSenderUid === profile?.uid
+            const receipt = chat?.readReceipts?.[profile?.uid]
+            const unread = !!chat?.lastMessage && !isLastMine && (chat.lastMessageId
+              ? chat.lastMessageId !== receipt?.messageId
+              : chat.lastMessageAt > Number(receipt?.messageAt || 0))
+            const muted = pushEnabled && mutedSenders.includes(String(friend.uid))
             const friendOnline = presenceByUid[friend.uid]?.online ?? !!friend.online
             return (
               <Link key={friend.uid} to={`/messages/${encodeURIComponent(friend.uid)}`} className={`direct-contact${friend.uid === friendUid ? ' active' : ''}`} aria-current={friend.uid === friendUid ? 'page' : undefined}>
@@ -264,8 +362,11 @@ export default function DirectMessages() {
                   <span className={`presence-dot${friendOnline ? ' online' : ''}`} />
                 </span>
                 <span className="direct-contact-copy">
-                  <span className="direct-contact-top"><strong>@{friend.username}</strong><time>{chat?.updatedAt ? formatListTime(chat.updatedAt) : ''}</time></span>
-                  <span className="direct-contact-preview">{chat?.lastMessage ? `${isLastMine ? 'You: ' : ''}${chat.lastMessage}` : 'Start a conversation'}</span>
+                  <span className="direct-contact-top"><strong>@{friend.username}</strong>{muted && <BellOff size={12} aria-label="Direct-message push muted" title="Direct-message push muted" />}<time>{chat?.updatedAt ? formatListTime(chat.updatedAt) : ''}</time></span>
+                  <span className={`direct-contact-preview${unread ? ' unread' : ''}`}>
+                    <span>{chat?.lastMessage ? `${isLastMine ? 'You: ' : ''}${chat.lastMessage}` : 'Start a conversation'}</span>
+                    {unread && <span className="direct-unread-badge" aria-label="Unread message">New</span>}
+                  </span>
                 </span>
               </Link>
             )
@@ -292,8 +393,23 @@ export default function DirectMessages() {
                     : <strong>Friend conversation</strong>}
                   <span>{peerTyping ? `@${selectedFriend?.username} is typing…` : selectedFriendOnline ? 'Online now' : selectedFriend ? 'Private chat · friends only' : 'Checking friend status…'}</span>
                 </div>
+                {pushEnabled && selectedFriend && (
+                  <button
+                    type="button"
+                    className="direct-push-toggle"
+                    onClick={toggleDirectPushMute}
+                    disabled={muteSaving || muteSettingsLoading || !!muteSettingsError}
+                    aria-pressed={selectedFriendMuted}
+                    aria-label={selectedFriendMuted ? `Unmute direct-message push from @${selectedFriend.username}` : `Mute direct-message push from @${selectedFriend.username}`}
+                    title={muteSettingsError || (selectedFriendMuted ? 'Allow direct-message push from this friend' : 'Mute direct-message push from this friend; operator notices remain enabled')}
+                  >
+                    {muteSaving ? <span className="chat-spinner" /> : selectedFriendMuted ? <BellRing size={15} /> : <BellOff size={15} />}
+                    <span>{muteSettingsLoading ? 'Loading…' : selectedFriendMuted ? 'Unmute push' : 'Mute push'}</span>
+                  </button>
+                )}
                 {selectedFriend && <Link to="/friends" className="direct-thread-friends">Friends</Link>}
               </header>
+              {pushEnabled && selectedFriend && muteSettingsError && <p className="direct-push-settings-error" role="status">{muteSettingsError} Reload Friends Chat to retry.</p>}
 
               {chatError && !selectedChat && !friendsLoading && (
                 <div className="direct-thread-error" role="alert">
@@ -311,14 +427,16 @@ export default function DirectMessages() {
                     {!messagesLoading && !chatError && messages.length === 0 && (
                       <div className="direct-thread-state direct-first-message"><div className="direct-empty-icon"><MessageCircle size={25} /></div><strong>Say hi to @{selectedFriend.username}</strong><span>This is a private chat between friends. Keep it kind.</span></div>
                     )}
-                    {messages.map((message) => {
+                    {messages.map((message, index) => {
                       const own = message.senderUid === profile?.uid
+                      const seen = own && index === lastSeenOutgoingIndex && !message.pending
                       return (
                         <article key={message.id} className={`direct-message${own ? ' own' : ''}`}>
                           {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} role={selectedFriend?.role} />}
                           <div className="direct-message-body">
                             <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong>{own && message.pending && <small className="direct-message-pending">Saving…</small>}<time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
                             <p className="direct-message-bubble">{message.text}</p>
+                            {seen && <small className="direct-message-seen" aria-label={`Seen by @${selectedFriend.username}`}>Seen</small>}
                           </div>
                         </article>
                       )

@@ -1,7 +1,7 @@
 {
   "id": "./",
   "name": "Arcade Hub",
-  "short_name": "Arcade",
+  "short_name": "Arcade Hub",
   "description": "Free online arcade games, friends, multiplayer and leaderboards.",
   "start_url": "./",
   "scope": "./",
