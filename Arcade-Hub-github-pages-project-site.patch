@@ -1,0 +1,983 @@
+diff --git a/.env.example b/.env.example
+index 93ecd2610469d1412feebaff96b57a876c2cdae9..4a9cbcc35323b550fbd23785c8284a4c009e4343 100644
+--- a/.env.example
++++ b/.env.example
+@@ -1,7 +1,7 @@
+ # ── Arcade Hub environment (.env) ──────────────────────────────────────────
+ # Copy this file to .env and fill in your values. Never commit .env.
+ # A static build has no runtime .env: VITE_* values are compiled into public browser files.
+-# Configure public build values in Cloudflare Pages → Settings → Variables and Secrets.
++# GitHub Pages builds use Actions; configure public VITE_* values as repository Actions variables.
+ 
+ # Firebase web app config (prefilled with the production project — see src/config.js)
+ VITE_FIREBASE_API_KEY=AIzaSyDCxIwIqiYc2FxT8qq1fbAsm2ym5DaFmsw
+@@ -31,7 +31,7 @@ VITE_ADSENSE_SLOT_LEADERBOARD=
+ VITE_H5_ADS=
+ 
+ # Canonical site URL (no trailing slash)
+-VITE_SITE_URL=https://bittuhere.pages.dev
++VITE_SITE_URL=https://bittuhere.github.io/testing
+ 
+ ## FCM web push (optional — enables friend-message, operator-broadcast, and game-invite pushes)
+ # Firebase console → Project settings → Cloud Messaging → Web Push certificates → Key pair
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index eeddac17f019140f22156bb1a0ec8451f80b2e9f..ee753f08674ce5e19a820bf36cc8853fdb8ca201 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -1,7 +1,7 @@
+-# Build, smoke-test, and deploy the Arcade Hub root-site to GitHub Pages.
++# Build, smoke-test, and deploy the Arcade Hub project site to GitHub Pages.
+ # One-time setup: repository Settings → Pages → Source → GitHub Actions.
+-# If the public origin changes, set the repository Actions variable VITE_SITE_URL
+-# (no trailing slash). Do not set it to a project URL unless that is the real canonical URL.
++# Current production URL is this project site. Update this value only with an intentional
++# hosting/domain change and keep it aligned with verify.yml and the static URL references.
+ name: Build and deploy Arcade Hub
+ 
+ on:
+@@ -19,6 +19,9 @@ concurrency:
+ jobs:
+   build:
+     runs-on: ubuntu-latest
++    env:
++      # Public client origin includes this repository's GitHub Pages project path.
++      VITE_SITE_URL: https://bittuhere.github.io/testing
+     steps:
+       - uses: actions/checkout@v4
+       - uses: actions/setup-node@v4
+@@ -48,7 +51,6 @@ jobs:
+           VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY || secrets.VITE_FIREBASE_VAPID_KEY }}
+           VITE_APPS_SCRIPT_URL: ${{ vars.VITE_APPS_SCRIPT_URL || secrets.VITE_APPS_SCRIPT_URL }}
+           VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL || secrets.VITE_SOCKET_URL }}
+-          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || secrets.VITE_SITE_URL || 'https://bittuhere.github.io' }}
+           VITE_ADSENSE_CLIENT: ${{ vars.VITE_ADSENSE_CLIENT }}
+           VITE_ADSENSE_SLOT_HOME: ${{ vars.VITE_ADSENSE_SLOT_HOME }}
+           VITE_ADSENSE_SLOT_GAME: ${{ vars.VITE_ADSENSE_SLOT_GAME }}
+diff --git a/.github/workflows/verify.yml b/.github/workflows/verify.yml
+index e432bb600ee2745561cf992f51a792723dcd5ac2..dcdb43e10ce8e301bbf38c5a4a5c5f7090520901 100644
+--- a/.github/workflows/verify.yml
++++ b/.github/workflows/verify.yml
+@@ -1,4 +1,4 @@
+-# Build and verify Arcade Hub. Cloudflare Pages deploys through its own Git integration;
++# Build and verify Arcade Hub. Publishing is handled separately by deploy.yml on GitHub Pages;
+ # this CI workflow intentionally runs tests only and never publishes a site.
+ name: Build and verify Arcade Hub
+ 
+@@ -21,7 +21,7 @@ jobs:
+     runs-on: ubuntu-latest
+     env:
+       # Public build-time client origin. Both Vite build and smoke test use this same value.
+-      VITE_SITE_URL: https://bittuhere.pages.dev
++      VITE_SITE_URL: https://bittuhere.github.io/testing
+     steps:
+       - uses: actions/checkout@v4
+       - uses: actions/setup-node@v4
+diff --git a/HOSTING_CHECKLIST.md b/HOSTING_CHECKLIST.md
+index 23fbcf6e2c9d7aecf34948b754c917c7ae177739..bd93d7a54567aeec8da8a298a626c96b2098d0d2 100644
+--- a/HOSTING_CHECKLIST.md
++++ b/HOSTING_CHECKLIST.md
+@@ -1,33 +1,33 @@
+ # Arcade Hub — pre-hosting checklist
+ 
+-Target production origin: **https://bittuhere.pages.dev/**
++Target GitHub Pages project URL: **https://bittuhere.github.io/testing/**
+ 
+ A successful build is not a production launch. Items marked **must confirm** require account/service configuration or a human rights/privacy decision that cannot be completed from source alone. No site or backend has been deployed as part of this source patch.
+ 
+ ## Prepared in the source
+ 
+-- [x] Root-hosted Vite build with relative asset paths, Cloudflare Pages output directory `build/`, Node 24 pin, and a production Pages origin default.
++- [x] GitHub Pages project-site build with relative assets, `build/` artifact, Node 24 pin, and the `/testing/` production URL.
+ - [x] Canonical URL, Open Graph/Twitter metadata, JSON-LD, and a 1200×630 social-preview image target the configured build origin.
+ - [x] `robots.txt`, a HashRouter-root sitemap, PWA manifest/icons, a themed 404 page, and `/.well-known/security.txt`.
+ - [x] Custom proprietary, personal-use-only license for original project work plus a third-party notice inventory. The license grants no rights to third-party material and is not an open-source license.
+-- [x] `.github/workflows/verify.yml` runs smoke tests and a production build only; it does not deploy. Cloudflare Pages Git integration performs deployment after a project is connected and configured.
+-- [x] Multiplayer server defaults to the production Pages origin plus local development origins, rather than wildcard CORS; production requires Firebase Admin credentials.
++- [x] `.github/workflows/deploy.yml` builds and publishes to GitHub Pages; `.github/workflows/verify.yml` runs checks only and never deploys.
++- [x] Multiplayer server defaults to the GitHub Pages origin plus local development origins, rather than wildcard CORS; production requires Firebase Admin credentials.
+ 
+ ## Must confirm before publishing
+ 
+-### 1. Cloudflare Pages project and origin
++### 1. GitHub Pages project URL and origin
+ 
+-- Create/connect a Cloudflare Pages project for this repository. Use project name **`bittuhere`** if the intended production hostname should be `https://bittuhere.pages.dev/`.
+-- Configure the repository root as the root directory, `npm run build` as the build command, and **`build`** as the output directory. Vite is explicitly configured for `build/`; Cloudflare's generic Vite preset may suggest `dist/`, which is not correct for this project.
+-- Use Node.js `24` (`.node-version` pins it). Set the production build variable `VITE_SITE_URL=https://bittuhere.pages.dev` (no trailing slash is preferred). This is a **public** value. The source defaults to the same origin if it is omitted.
+-- Connect the production branch only when ready: Cloudflare Pages Git integration builds/deploys on pushes to that branch, with separate preview builds for other branches. The GitHub Actions workflow in this source is CI-only and will not publish.
+-- The client uses **HashRouter**: app URLs keep routes after `/#/`, so no catch-all `_redirects` rule is needed. `public/404.html` supplies the missing-file page. Confirm the deployed `/`, `/404.html`, `/robots.txt`, `/sitemap.xml`, `/manifest.webmanifest`, `/firebase-messaging-sw.js`, `/notification-badge-96.png`, `/favicon.ico`, `/LICENSE.txt`, `/THIRD_PARTY_NOTICES.txt`, `/assets/og-arcade-hub.jpg`, and `/.well-known/security.txt` paths.
++- This repository is named `testing`, so its GitHub Pages project URL is `https://bittuhere.github.io/testing/`. In repository Settings → Pages, select **GitHub Actions** as the publishing source.
++- The `deploy.yml` workflow runs `npm run build` from the repository root and uploads **`build/`**. Keep the `.node-version` pin at Node 24.
++- Both workflows pin the public build value `VITE_SITE_URL=https://bittuhere.github.io/testing` (no trailing slash). If changing domains later, update both workflow files, the Vite default, and the static references together in a reviewed URL migration.
++- `deploy.yml` publishes on pushes to `main` and manual dispatch. `verify.yml` tests pushes and pull requests but never publishes. Do not merge a hosting change until you intend its resulting production build.
++- The client uses **HashRouter**: app URLs keep routes after `/#/`, so no catch-all rewrite is needed. `public/404.html` supplies the missing-file page. Confirm `/testing/`, `/testing/404.html`, `/testing/robots.txt`, `/testing/sitemap.xml`, `/testing/manifest.webmanifest`, `/testing/firebase-messaging-sw.js`, `/testing/notification-badge-96.png`, `/testing/favicon.ico`, `/testing/LICENSE.txt`, `/testing/THIRD_PARTY_NOTICES.txt`, `/testing/assets/og-arcade-hub.jpg`, and `/testing/.well-known/security.txt` on the deployed site.
+ - Test the deployed share card using the destination platform's preview/debugger after the image is live; social crawlers may cache previews.
+ - If changing to a custom domain later, update the plain-text/static origin references in `public/robots.txt`, `public/sitemap.xml`, `public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase authorized domains, and Render `ALLOWED_ORIGINS`/`CURRENT_URL`; `VITE_SITE_URL` alone does not rewrite those files.
+ 
+ ### 2. Build variables are not private secrets
+ 
+-Vite compiles values used through `import.meta.env.VITE_*` into browser files. Users can inspect those values in the downloaded JavaScript and network requests; storing a value as encrypted in a build dashboard does **not** make it safe if the build embeds it. Put only public client configuration in `VITE_*` variables. Configure values in Cloudflare Pages **Settings → Variables and Secrets** for the relevant Production/Preview build environment and run a new build after changing them.
++Vite compiles values used through `import.meta.env.VITE_*` into browser files. Users can inspect those values in downloaded JavaScript and network requests; storing a value as encrypted in a build dashboard does **not** make it safe if the build embeds it. Put only public client configuration in `VITE_*` variables. Use GitHub Actions repository variables for public build values and run a new build after changing them.
+ 
+ - Browser Firebase web-app configuration, a referrer-restricted Google Drive API key, the Apps Script URL, `VITE_SOCKET_URL`, AdSense IDs, and the VAPID public key are client configuration, not private credentials. Restrict browser API keys and rely on Firebase Auth/Firestore Rules and backend authorization.
+ - Never put a Firebase service-account JSON/key, `MAIL_SECRET`, Apps Script mail credentials, operator bootstrap code, or any other server credential in `VITE_*`, client source, a public `.env`, or the static build.
+@@ -36,10 +36,10 @@ Vite compiles values used through `import.meta.env.VITE_*` into browser files. U
+ 
+ ### 3. Firebase, Google APIs, and multiplayer backend
+ 
+-- In Firebase Authentication, enable only the intended providers and add `bittuhere.pages.dev` to authorized domains. Test Google OAuth, email verification, password reset, and return links on the live HTTPS origin.
++- In Firebase Authentication, enable only the intended providers and add `bittuhere.github.io` to authorized domains (domains do not include a path). Test Google OAuth, email verification, password reset, and return links on the live HTTPS site.
+ - Publish the reviewed `firestore.rules` and required indexes. Run the Firestore Rules Emulator smoke test before production. Verify the Firebase project, budgets/quotas, backups/exports, and operator bootstrap process.
+-- Restrict Google API keys by API and HTTP referrer. In particular, allow `https://bittuhere.pages.dev/*` for the Drive API key; do not treat a browser API key as a secret or leave it unrestricted.
+-- For the Render server, set `NODE_ENV=production`, `ALLOWED_ORIGINS=https://bittuhere.pages.dev`, `CURRENT_URL=https://bittuhere.pages.dev`, and a valid `FIREBASE_SERVICE_ACCOUNT_JSON`. Set the required Apps Script/mail environment values if email actions are enabled. The server generates a fresh 40-character one-time operator bootstrap code on startup and prints it to Render logs while the claim remains open; do not configure or expose a client-side code. Use the optional signup field to claim the permanent operator role. Do not run the server in its unauthenticated development mode.
++- Restrict Google API keys by API and HTTP referrer. In particular, allow `https://bittuhere.github.io/testing/*` for the Drive API key; do not treat a browser API key as a secret or leave it unrestricted.
++- For the Render server, set `NODE_ENV=production`, `ALLOWED_ORIGINS=https://bittuhere.github.io` (origin only), `CURRENT_URL=https://bittuhere.github.io/testing`, and a valid `FIREBASE_SERVICE_ACCOUNT_JSON`. Set the required Apps Script/mail environment values if email actions are enabled. The server generates a fresh 40-character one-time operator bootstrap code on startup and prints it to Render logs while the claim remains open; do not configure or expose a client-side code. Use the optional signup field to claim the permanent operator role. Do not run the server in its unauthenticated development mode.
+ - Confirm Render's health endpoint and test game rooms, authenticated friend messaging, push opt-in, bans, and account actions from the live site. Remove testing origins from production allowlists.
+ - If enabling web push, configure the production VAPID key and Firebase messaging service-worker origin; test permission-denied and unsupported browsers. On a real Android Chrome device, install via **Install app** (not only a browser shortcut), verify the installed app and notification attribution use “Arcade Hub,” and test the contextual action/deep link. Chrome may show its own one-tap **Unsubscribe** control; this is browser-owned and cannot be removed by the site. After changing manifest identity/name, let Chrome refresh the installed WebAPK or reinstall it before checking the label.
+ 
+@@ -60,4 +60,4 @@ Vite compiles values used through `import.meta.env.VITE_*` into browser files. U
+ 
+ ## Response headers
+ 
+-Cloudflare Pages can serve a `public/_headers` file, but this source does not add custom response headers. If you add CSP, HSTS, or other policies, test them against Firebase, Google APIs/Fonts, FormSubmit, the Socket.IO backend, and embedded game content before enabling them in production. A restrictive CSP can break these integrations.
++GitHub Pages does not process a repository `_headers` file or provide arbitrary response-header rules. If you later move to a host that supports custom headers, test CSP, HSTS, and other policies against Firebase, Google APIs/Fonts, FormSubmit, the Socket.IO backend, and embedded game content before enabling them. A restrictive CSP can break these integrations.
+diff --git a/PATCH-README.txt b/PATCH-README.txt
+index 7532f0abe8ab140d177bebf02845da50e208cb9d..68e7e40518664c5910dd87b59bdabc94e1aebee2 100644
+--- a/PATCH-README.txt
++++ b/PATCH-README.txt
+@@ -1,149 +1,47 @@
+-Arcade Hub source update
+-========================
++Arcade Hub — GitHub Pages project-site continuity update
++======================================================
+ 
+ Base repository: bittuhere/testing
+-Base commit: 6f5234ee39345dae32cfb7fb264b2d3ca1ac62c1
+-Base URL: https://github.com/bittuhere/testing/commit/6f5234ee39345dae32cfb7fb264b2d3ca1ac62c1
++Base commit: d8e41e6cc96bf4bdcfc7d57f3325bf723fe1a3d2
++Current site: https://bittuhere.github.io/testing/
+ 
+-This cumulative update changes 74 files (58 modified, 15 added, 1 deleted).
+-Apply `Arcade-Hub-production-source.patch` with `git apply` from the recorded
+-base. The ZIP is a source overlay and includes this README plus a packaging-only
+-`DELETE-FILES.txt`; when extracting it, remove each path listed there. The patch
+-itself applies the deletion automatically. SHA-256 values are in the `.sha256`
+-sidecars.
++This source update preserves GitHub Pages as the active host, makes the build,
++metadata, static references, and hosting instructions use the confirmed project
++URL, and keeps `.github/workflows/deploy.yml` as the publisher. It does not
++remove or replace that workflow and does not deploy, push, or merge anything.
+ 
+ Included work
+ -------------
+-- Direct-message UX and safety: local date separators, 12-hour timestamps,
+-  private-chat system pill, safe Markdown, quoted replies and outgoing-only
+-  message info/actions, delivery/read receipts based on recipient acknowledgments,
+-  push-mute distinctions, composer expansion/formatting, and mobile gestures.
+-- Shared in-memory profile cache capped at 7 MiB/six seconds with request
+-  coalescing, LRU eviction, isolated values, and recursive private-field exclusion.
+-- Role presentation: viewer/admin/operator badges use opaque, solid fills. Game
+-  panel leaderboard previews hydrate current profile roles and use that hydrated
+-  role, so a stale OPERATOR score snapshot cannot mask a current ADMIN role.
+-- Fair Copies: measured streamed bytes and current total are shown in the header
+-  and loading state; a real percentage is shown only when byte progress and a
+-  total are available. Unknown progress is indeterminate, randomized progress is
+-  removed, and saving the loaded PDF is enabled after the measured transfer ends.
+-- Cloudflare Pages static hosting: root-relative output compatibility, `build/`
+-  output directory, Node 24 pin, `bittuhere.pages.dev` canonical/social metadata,
+-  sitemap/robots/security links, Pages backend CORS/email defaults, and setup
+-  instructions. The old GitHub Pages deploy workflow is replaced by CI-only
+-  verification; this patch does not publish or deploy anything. CI pins the public
+-  `VITE_SITE_URL` at job scope so the build and smoke test use the same origin.
+-- Bundled Pac-Man docs/comments now describe the game as part of Arcade Hub,
+-  remove the former standalone GitHub Pages hosting assumptions, and explain
+-  same-origin storage/header limits. PDF.js MIME guidance is host-neutral; the
+-  branded sample PDF now displays the current `bittuhere.pages.dev` origin.
+-- Hosting/security guidance explains that all `VITE_*` values used by the build
+-  are visible in the downloaded browser code. Public client config belongs in
+-  those variables; Firebase service-account keys, mail credentials, and operator
+-  bootstrap codes belong only in a backend/private runtime.
+-- Earlier related source changes remain included: server-enforced operator
+-  bootstrap and authorization, push preferences, Firestore rules, license and
+-  third-party notice routes, PWA push handling, and smoke coverage.
++- Pin `VITE_SITE_URL` to `https://bittuhere.github.io/testing` in the Vite
++  default and both GitHub workflows; retain the relative-asset build for the
++  `/testing/` project path.
++- Update static SEO/security/sitemap/robots/email references and the bundled
++  demo PDF to the current hostname and project path.
++- Resolve Vite's relative base correctly for password-reset, account-repair, and
++  push deep links so they retain the `/testing/` prefix.
++- Keep the GitHub Pages deploy workflow active and assert that in the site smoke
++  test; make the CI-only verify workflow test the same URL.
++- Make top-level 404 navigation explicitly target `/testing/`; keep the bundled
++  Pac-Man 404 links and assets relative to its project-site directory.
++- Refresh hosting, server, privacy, and AdSense instructions for the current
++  GitHub Pages/Render arrangement.
+ 
+-Validation completed locally; no production deployment was performed
+----------------------------------------------------------------------
+-- CI-equivalent public-origin build/smoke with `VITE_SITE_URL=https://bittuhere.pages.dev`
+-  set for both `npm run build` and `npm run test:site`.
+-- Root smoke suites: `npm run test:db`, `npm run test:room-liveness`,
+-  `npm run test:chat-markdown`, and `npm run test:shared-data-cache`.
+-- `npm test` in `server/` (admin/bootstrap, DM queue/retention, password hashes,
+-  production config, and push features).
+-- Playwright PDF transfer browser check with a mocked 3 MB stream: measured 1/3 MB
+-  and 2/3 MB updates, 33%/66%, exact completion, enabled save, and unknown-total
+-  indeterminate progress with no invented numeric percentage.
+-- Playwright static-host check: built root page and relative bundles loaded,
+-  Pages canonical/social metadata and HashRouter root behavior were correct,
+-  viewer/admin/operator fills were opaque, and required static/hidden files were
+-  served from the build output.
+-- The patch applied cleanly to the recorded base; the applied tree matched the
+-  source overlay byte-for-byte. The ZIP overlay, deletion manifest, whitespace,
+-  and SHA-256 sidecars passed verification.
++Validation run locally
++----------------------
++- `VITE_SITE_URL=https://bittuhere.github.io/testing npm run build`
++- `VITE_SITE_URL=https://bittuhere.github.io/testing npm run test:site`
++- `npm run test:db`, `npm run test:room-liveness`, `npm run test:chat-markdown`,
++  and `npm run test:shared-data-cache`
++- `npm test --prefix server`
+ 
+-The Firestore Rules Emulator suite remains unverified. A previous attempt could
+-not start the emulator with the sandbox's available Java runtime and installed
+-Firebase CLI; no successful emulator run is recorded and no Java-version claim
+-is made here. This local validation does not verify a live Cloudflare Pages
+-project, Firebase account, Render service, VAPID/FCM setup, or production
+-deployment.
++The build used the sandbox's Node 20.20.0 runtime and the installed Vite
++8.4.6 package. GitHub Actions remains pinned to Node 24. This local validation
++does not verify the live GitHub Pages deployment, GitHub repository settings,
++Firebase/Render runtime variables, or a Cloudflare migration.
+ 
+-Files included
+---------------
+-.env.example
+-.github/workflows/deploy.yml (deleted)
+-.github/workflows/verify.yml
+-.node-version
+-HOSTING_CHECKLIST.md
+-LICENSE
+-PATCH-README.txt
+-README.md
+-THIRD_PARTY_NOTICES.md
+-apps-script/Code.gs
+-firestore.rules
+-guides/ADSENSE_H5_GUIDE.md
+-index.html
+-package-lock.json
+-package.json
+-public/.well-known/security.txt
+-public/404.html
+-public/LICENSE.txt
+-public/THIRD_PARTY_NOTICES.txt
+-public/firebase-messaging-sw.js
+-public/games/pacman/404.html
+-public/games/pacman/README.md
+-public/games/pacman/SECURITY.md
+-public/games/pacman/index.html
+-public/games/pacman/src/main.js
+-public/games/pacman/style.css
+-public/manifest.webmanifest
+-public/notification-badge-96.png
+-public/notification-badge.svg
+-public/pdfjs6/README-ARCADE.md
+-public/pdfjs6/web/arcade-demo.pdf
+-public/robots.txt
+-public/sitemap.xml
+-server/.env.example
+-server/README.md
+-server/admin-control.js
+-server/chat-filter.js
+-server/direct-messages.js
+-server/index.js
+-server/package.json
+-server/push-preferences.js
+-server/tests/admin-control-smoke.cjs
+-server/tests/dm-queue-smoke.cjs
+-server/tests/production-config-smoke.cjs
+-server/tests/push-features-smoke.cjs
+-src/App.jsx
+-src/components/ChatMarkdown.jsx
+-src/components/Layout.jsx
+-src/components/PdfViewer.jsx
+-src/config.js
+-src/index.css
+-src/pages/About.jsx
+-src/pages/Admin.jsx
+-src/pages/CompleteProfile.jsx
+-src/pages/DirectMessages.jsx
+-src/pages/GamePlayer.jsx
+-src/pages/License.jsx
+-src/pages/Notifications.jsx
+-src/pages/Privacy.jsx
+-src/pages/Signup.jsx
+-src/pages/ThirdPartyNotices.jsx
+-src/services/db.js
+-src/services/fcm.js
+-src/services/push.js
+-src/services/room-liveness.js
+-src/services/shared-data-cache.js
+-src/utils/chat-markdown.js
+-tools/chat-markdown-smoke.mjs
+-tools/db-smoke.mjs
+-tools/firestore-rules-smoke.mjs
+-tools/room-liveness-smoke.mjs
+-tools/shared-data-cache-smoke.mjs
+-tools/site-smoke.mjs
+-vite.config.js
++Cloudflare migration is intentionally separate from this update. The requested
++plan is a sequential cutover: keep GitHub Pages active until a later Cloudflare
++migration PR is merged. A separate follow-up patch is prepared for that later
++cutover; apply it only after this continuity update is merged and the Cloudflare
++preview/configuration is verified. No Cloudflare account or live site has been
++verified from this workspace.
+diff --git a/README.md b/README.md
+index a7f22f7b11d0cc30926c68ae52ae9c688239c469..e7a503c4c1e32a9c0ce9ed2f457ddcb9f25c05df 100644
+--- a/README.md
++++ b/README.md
+@@ -26,47 +26,49 @@ With no Firebase credentials the app runs in **Local Demo Mode** — demo data i
+ create privileged roles; the admin console requires an explicitly trusted role and is not unlocked by
+ a special demo username.
+ 
+-## Static deployment (Cloudflare Pages)
++## Production deployment (GitHub Pages)
+ 
+-The `build/` folder is a complete static site. Create a Cloudflare Pages project connected to this
+-repository and use:
++The `build/` folder is the static site artifact. This repository uses the GitHub Pages project-site
++URL **https://bittuhere.github.io/testing/**. In repository Settings → Pages, select **GitHub Actions**
++as the publishing source. The existing `deploy.yml` workflow builds and publishes this artifact; the
++separate `verify.yml` workflow runs tests and builds only.
+ 
+ | Setting | Value |
+-|---|---|
+-| Project name | `bittuhere` (to receive `https://bittuhere.pages.dev/`) |
+-| Root directory | repository root |
++| --- | --- |
++| Pages URL | `https://bittuhere.github.io/testing/` |
+ | Build command | `npm run build` |
+-| Build output directory | `build` (Vite is configured to emit here, not its default `dist/`) |
++| Build output directory | `build` |
+ | Node.js | `24` (pinned in `.node-version`) |
+-| Production `VITE_SITE_URL` | `https://bittuhere.pages.dev` |
++| Production `VITE_SITE_URL` | `https://bittuhere.github.io/testing` (public) |
+ 
+-The app uses **HashRouter** (`/#/...`), so app routes stay at the site root and do not need a catch-all
+-`_redirects` rule. `public/404.html` is the custom missing-file page. Cloudflare Pages' Git integration
+-handles its own builds/deployments; `.github/workflows/verify.yml` runs tests and builds only, and does
+-not publish anything.
++Vite uses relative asset paths, so the project-site `/testing/` prefix is preserved. The app uses
++**HashRouter** (`/#/...`), so app routes stay under the site root and do not need a catch-all rewrite.
++`public/404.html` is the custom missing-file page.
+ 
+ ```bash
+ npm ci
+ npm run test:db
+ npm ci --prefix server
+ npm test --prefix server
+-npm run build     # emits ./build (relative assets + HashRouter)
+-npm run test:site # checks built metadata, license copies, sitemap, icons and security.txt
++npm run build     # emits ./build
++npm run test:site # checks built metadata, legal copies, sitemap, icons and security.txt
+ ```
+ 
+-The intended production origin is **https://bittuhere.pages.dev/**. `VITE_SITE_URL` sets the SPA and
+-root-document crawler metadata at build time; the default is the same Pages origin. If changing to a
+-custom host later, also update the static origin references in `public/robots.txt`, `public/sitemap.xml`,
+-`public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase, and Render.
+-See [HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) for Firebase, backend, and publishing checks.
++`VITE_SITE_URL` sets the canonical/social metadata at build time. If the Pages URL changes, update the
++workflow variable and static references in `public/robots.txt`, `public/sitemap.xml`,
++`public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase and Render.
++`VITE_SITE_URL` alone does not rewrite those files. See [HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md)
++for the publishing and service-configuration checklist.
+ 
+ ### Browser configuration is public; keep secrets server-side
+ 
+ Vite replaces every `VITE_*` value used by the app while building. Those values can be read from the
+ published JavaScript and network requests, even if entered into a dashboard field called “Secret.”
+-Use Cloudflare Pages **Settings → Variables and Secrets** for public build configuration in the
+-Production/Preview environments, then rebuild after changes. Set `VITE_SITE_URL` as above; other
+-public values are documented in `.env.example` and `src/config.js`.
++Set public build values in GitHub Actions repository variables when `deploy.yml` reads them from
++`vars`; values compiled into the static site are visible, so treat them as public. Re-run the build
++after changes. `VITE_SITE_URL` is pinned to the current project URL in both workflows; change it only
++as part of a reviewed URL migration. Other public values are documented in `.env.example` and
++`src/config.js`.
+ 
+ Firebase web-app settings, a referrer-restricted Google Drive browser API key, the Apps Script URL,
+ `VITE_SOCKET_URL`, AdSense IDs, and the VAPID public key are client configuration—not private
+@@ -146,9 +148,10 @@ encrypted runtime binding there; the static browser app cannot read a secret saf
+    TTL deletes require billing and are not included in the free quota. If billing is enabled later,
+    TTL on `messages.expiresAt` is an optional asynchronous backup while Render is asleep. Socket
+    history, pending writes and the bounded hot cache mask/prune expired contents either way.
+-8. **Cloudflare Pages origin + rights review** — the intended origin is `https://bittuhere.pages.dev/`.
+-   Name the Pages project `bittuhere`, add `bittuhere.pages.dev` to Firebase Authentication's
+-   authorized domains, and set the Render origin allowlist/`CURRENT_URL` to the same site origin.
++8. **GitHub Pages project URL + rights review** — the intended URL is `https://bittuhere.github.io/testing/`.
++   Add `bittuhere.github.io` to Firebase Authentication's authorized domains, set Render
++   `ALLOWED_ORIGINS=https://bittuhere.github.io` (origin only), and set `CURRENT_URL` to
++   `https://bittuhere.github.io/testing` (project-site base URL).
+    Then check `HOSTING_CHECKLIST.md` and `THIRD_PARTY_NOTICES.md`. In particular, the bundled
+    Minecraft/Eaglercraft client has no local license notice in this checkout; verify
+    hosting/distribution rights before making it public.
+@@ -184,7 +187,7 @@ public/
+ server/         Node.js + Socket.IO multiplayer backend for Render (see server/README.md)
+ apps-script/    Code.gs — email verification codes (GmailApp)
+ tools/          db-smoke.mjs — demo-mode data layer test (npm i --no-save jsdom first)
+-build/          production output (npm run build) — publish with Cloudflare Pages
++build/          production output (npm run build) — publish with GitHub Pages Actions
+ ```
+ 
+ ## Verification notes
+diff --git a/apps-script/Code.gs b/apps-script/Code.gs
+index e13429d36b476ca5bd74aaf4fc3d526aac9af7cf..4bc5dc875a067e1338d2c7e3603f56d33b7d9ca2 100644
+--- a/apps-script/Code.gs
++++ b/apps-script/Code.gs
+@@ -157,7 +157,7 @@ function wrapEmail_({ kicker, title, bodyHtml, footnote }) {
+     +       '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.65;color:#C9C9D6">' + bodyHtml + '</div>'
+     +     '</td></tr>'
+     +     '<tr><td style="padding:16px 32px 24px 32px;border-top:1px solid #23232F">'
+-    +       '<p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">' + footnote + '<br>Arcade Hub · <a href="https://bittuhere.pages.dev/" style="color:#8AE0FF;text-decoration:none">bittuhere.pages.dev</a></p>'
++    +       '<p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">' + footnote + '<br>Arcade Hub · <a href="https://bittuhere.github.io/testing/" style="color:#8AE0FF;text-decoration:none">bittuhere.github.io/testing</a></p>'
+     +     '</td></tr>'
+     +   '</table>'
+     + '</td></tr></table></body></html>';
+diff --git a/guides/ADSENSE_H5_GUIDE.md b/guides/ADSENSE_H5_GUIDE.md
+index a7db431e350eb35edebeffb65e56015dd79e3554..1903b7b56f51885d2655efa459b00797dd1d4ad3 100644
+--- a/guides/ADSENSE_H5_GUIDE.md
++++ b/guides/ADSENSE_H5_GUIDE.md
+@@ -16,7 +16,7 @@ This is the monetisation switchboard. Everything is OFF until you set variables
+ 
+ ## Step 1 — AdSense account + site approval
+ 1. https://www.google.com/adsense → sign in / sign up (use the same Google account you use for Firebase/Drive — fewer surprises).
+-2. Add your site: **bittuhere.pages.dev**. If AdSense asks for its account-verification meta tag, add it to the `<head>` in `index.html` and rebuild the Cloudflare Pages site.
++2. Add your site: **bittuhere.github.io/testing**. If AdSense asks for its account-verification meta tag, add it to the `<head>` in `index.html` and rebuild the GitHub Pages site.
+ 3. Wait for approval (usually 1–14 days; subdomains/free hosts sometimes get "low value content" rejections — see Step 6).
+ 4. Once approved, ads themselves need **no further code** — this build already contains the AdSense units.
+ 
+@@ -39,8 +39,8 @@ H5 Games Ads is an AdSense program for HTML5 games; it powers the **Watch ad ·
+ 3. **Important:** set `VITE_H5_ADS=ON` exactly — anything else (e.g. `true`, `1`, `on` vs `ON`) — the build accepts `on` case-insensitively (`/^on$/i`), but keep it `ON`.
+ 4. Reward flow verified in code against the official Ad Placement API (adBreak → beforeReward(showAdFn) → adViewed / adDismissed / adBreakDone).
+ 
+-## Step 4 — Wire the public build variables (Cloudflare Pages)
+-Cloudflare dashboard → **Workers & Pages → bittuhere → Settings → Variables and Secrets**. Add these as public build variables for the Production environment:
++## Step 4 — Wire the public build variables (GitHub Actions)
++GitHub repository → **Settings → Secrets and variables → Actions → Variables**. Add these as public build variables used by `deploy.yml`:
+ 
+ ```
+ VITE_ADSENSE_CLIENT          = ca-pub-1234567890123456
+@@ -49,17 +49,17 @@ VITE_ADSENSE_SLOT_GAME       = 2222222222
+ VITE_ADSENSE_SLOT_LEADERBOARD= 3333333333
+ VITE_H5_ADS                  = ON          ← set OFF/unset and rebuild to hide the ArcCoins economy
+ ```
+-These are public client-side values, not secrets. Vite embeds them in the built JavaScript. Do not put private credentials in any `VITE_*` variable. A new Cloudflare Pages build is required after changing a build variable.
++These are public client-side values, not secrets. Vite embeds them in the built JavaScript. Do not put private credentials in any `VITE_*` variable. Run a new GitHub Pages Actions build after changing a build variable.
+ 
+ ## Step 5 — Rebuild + verify
+-1. Trigger a new Cloudflare Pages production build (push to its configured production branch or retry a deployment after saving variables).
++1. Run the GitHub Pages `deploy.yml` workflow (push to `main` or use **workflow_dispatch**) to build and publish the new client bundle.
+ 2. Home: an "ADVERTISEMENT" slot renders under the hero; game sidebar; leaderboard bottom.
+ 3. With `VITE_H5_ADS=ON`: navbar coin chip appears; sign in → `/arc` shows the vault; die in Flappy Bird → revive panel shows **Watch ad · +5** → fullscreen ad → on completion **+5 ArcCoins**.
+ 4. With `VITE_H5_ADS` unset/OFF: no chip, `/arc` shows "ArcCoins are coming soon", and game-over shows the classic Play again / Leaderboard buttons. Nothing about coins is reachable for players.
+ 5. Hard-refresh (Ctrl+Shift+R) if the previous client bundle is still cached.
+ 
+ ## Step 6 — If AdSense rejects the site
+-- "Low value content" on `*.pages.dev`: extremely common. Remedies: (a) custom domain (~₹800–1000/yr) — massively improves approval odds; (b) keep ads off until approved; (c) ship ad-free until approved — there is nothing else wired in anymore.
++- If AdSense rejects a free project-site URL for low-value content, keep ads disabled until the site is approved or move to a custom domain; do not add ads or tracking that has not been reviewed.
+ 
+ ## Testing checklist before & after enabling
+ - [ ] `VITE_H5_ADS` unset → zero mention of coins in UI (nav, game-over, wallet)
+diff --git a/public/.well-known/security.txt b/public/.well-known/security.txt
+index 87706523f1ca63f5b37862ccfb1c141472b20dc4..ba49da2888734926302b9601943f92b161f3bb14 100644
+--- a/public/.well-known/security.txt
++++ b/public/.well-known/security.txt
+@@ -1,4 +1,4 @@
+ Contact: mailto:anurag670singh@gmail.com
+ Expires: 2027-11-13T00:00:00.000Z
+ Preferred-Languages: en
+-Canonical: https://bittuhere.pages.dev/.well-known/security.txt
++Canonical: https://bittuhere.github.io/testing/.well-known/security.txt
+diff --git a/public/404.html b/public/404.html
+index aab62aedf4c7fce4f3cee7f257fd535cfdf0e0d6..b6ba2875e81f28c89f8037ac65b914006de62dae 100644
+--- a/public/404.html
++++ b/public/404.html
+@@ -11,7 +11,7 @@
+   <meta property="og:title" content="404 — Game Over | Arcade Hub" />
+   <meta property="og:description" content="The cabinet you're looking for was unplugged, moved, or never existed." />
+   <meta property="og:type" content="website" />
+-  <meta property="og:image" content="https://bittuhere.pages.dev/assets/og-arcade-hub.jpg" />
++  <meta property="og:image" content="https://bittuhere.github.io/testing/assets/og-arcade-hub.jpg" />
+   <meta property="og:image:width" content="1200" />
+   <meta property="og:image:height" content="630" />
+   <meta property="og:image:alt" content="Arcade Hub — a colorful online arcade." />
+@@ -65,13 +65,13 @@
+     <h2 class="notfound-sub">GAME OVER — page not found</h2>
+     <p class="notfound-text">The cabinet you're looking for was unplugged, moved, or never existed. The rest of the arcade is still lit up.</p>
+     <div class="hero-ctas" style="justify-content: center">
+-      <a href="/" class="btn btn-primary btn-lg">
++      <a href="/testing/" class="btn btn-primary btn-lg">
+         <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+           <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+         </svg>
+         Back to the lobby
+       </a>
+-      <a href="/#/games" class="btn btn-ghost btn-lg">
++      <a href="/testing/#/games" class="btn btn-ghost btn-lg">
+         <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+           <line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>
+         </svg>
+diff --git a/public/games/pacman/404.html b/public/games/pacman/404.html
+index 077a372c5304e9e82cf14ed34a21979c29ebf478..02552adebab07c41638f9fa7c695b7b19427c941 100644
+--- a/public/games/pacman/404.html
++++ b/public/games/pacman/404.html
+@@ -2,16 +2,16 @@
+ <html lang="en" data-theme="classic">
+ <head>
+   <meta charset="UTF-8">
+-  <!-- Standalone-game 404 page; root-relative paths assume a /arcade-game/ mount point. -->
++  <!-- Standalone-game 404 page; relative paths work under the GitHub Pages project-site prefix. -->
+   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+   <meta name="referrer" content="no-referrer">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="theme-color" content="#060811">
+   <meta name="robots" content="noindex">
+   <title>Page not found · Pac-Man Arcade</title>
+-  <link rel="icon" href="/arcade-game/assets/icons/icon.svg" type="image/svg+xml">
+-  <link rel="stylesheet" href="/arcade-game/assets/fonts/fonts.css">
+-  <link rel="stylesheet" href="/arcade-game/style.css">
++  <link rel="icon" href="./assets/icons/icon.svg" type="image/svg+xml">
++  <link rel="stylesheet" href="./assets/fonts/fonts.css">
++  <link rel="stylesheet" href="./style.css">
+ </head>
+ <body>
+   <main class="not-found">
+@@ -19,7 +19,7 @@
+     <h1>404</h1>
+     <p lang="en">This page got eaten by a ghost.</p>
+     <p lang="pt-BR">Esta página foi comida por um fantasma.</p>
+-    <a class="btn-primary" href="/arcade-game/">PLAY · JOGAR</a>
++    <a class="btn-primary" href="./">PLAY · JOGAR</a>
+   </main>
+ </body>
+ </html>
+diff --git a/public/games/pacman/README.md b/public/games/pacman/README.md
+index 4d6d2c93146466a6841af154dcb169c0a208f2c7..4cc7739eb8be6875c95f153a215f25dfa0779743 100644
+--- a/public/games/pacman/README.md
++++ b/public/games/pacman/README.md
+@@ -57,9 +57,8 @@ sw.js                   Service worker (offline support)
+ 
+ This bundled copy lives under `public/games/pacman/` in Arcade Hub and ships
+ with the parent site's static build. Deploy the parent Arcade Hub project using
+-its Cloudflare Pages configuration; this directory has no independent GitHub
+-Pages deployment workflow. See [SECURITY.md](SECURITY.md) for how to report a
+-security problem.
++its GitHub Pages Actions workflow; this directory has no independent deployment
++workflow. See [SECURITY.md](SECURITY.md) for how to report a security problem.
+ 
+ ## License
+ 
+diff --git a/public/games/pacman/SECURITY.md b/public/games/pacman/SECURITY.md
+index ea15e11609a1b55e9dbaab9426f71205ea893b5a..6850036c74533d6210bdd4418001f0205fdf3dfa 100644
+--- a/public/games/pacman/SECURITY.md
++++ b/public/games/pacman/SECURITY.md
+@@ -12,7 +12,7 @@ Only the latest bundled copy on `main` receives fixes.
+ ## Scope and design notes
+ 
+ - The game is a static site: no backend, no accounts, no cookies, no analytics, and the game itself
+-  sends no data anywhere. This copy ships as part of Arcade Hub on Cloudflare Pages; the static host
++  sends no data anywhere. This copy ships as part of Arcade Hub on GitHub Pages; the static host
+   may keep standard request logs (including IP addresses) under its own privacy statement.
+ - High scores, settings and progress live in the browser's `localStorage`, per device. They are not
+   tamper-proof and do not need to be: there is no shared leaderboard to cheat. An online leaderboard
+diff --git a/public/pdfjs6/web/arcade-demo.pdf b/public/pdfjs6/web/arcade-demo.pdf
+index 2f3702f0e070016bc3e31d3a9c5c98beccad8f88..18410af252bfa87c2ff860a40b018483d198b0a7 100644
+--- a/public/pdfjs6/web/arcade-demo.pdf
++++ b/public/pdfjs6/web/arcade-demo.pdf
+@@ -17,7 +17,7 @@ stream
+ 0.06 0.06 0.06 rg 0 0 595 842 re f
+ 1 1 1 rg 48 632 499 4 re f
+ BT /F2 64 Tf 60 722 Td (ARCADE HUB) Tj ET
+-BT /F1 20 Tf 62 682 Td (bittuhere.pages.dev) Tj ET
++BT /F1 20 Tf 62 682 Td (bittuhere.github.io) Tj ET
+ BT /F2 22 Tf 60 542 Td (Official PDF.js v6.2.108 viewer) Tj ET
+ BT /F1 15 Tf 60 516 Td (This is the DEFAULT demo document of the customized viewer.) Tj ET
+ BT /F1 15 Tf 60 494 Td (Toolbar stripped: no highlight, text, draw, image,) Tj ET
+@@ -381,7 +381,7 @@ BT /F2 34 Tf 60 702 Td (END OF DEMO) Tj ET
+ 1 1 1 rg 60 682 475 2 re f
+ BT /F1 15 Tf 60 632 Td (If you can read this, zoom, search and jump pages,) Tj ET
+ BT /F1 15 Tf 60 610 Td (the customized official PDF.js v6 viewer works.) Tj ET
+-BT /F2 18 Tf 60 542 Td (ARCADE HUB - bittuhere.pages.dev) Tj ET
++BT /F2 18 Tf 60 542 Td (ARCADE HUB - bittuhere.github.io) Tj ET
+ endstream
+ endobj
+ 30 0 obj
+diff --git a/public/robots.txt b/public/robots.txt
+index c8ce82112a7de0f5126ff147b3a662cb73b0f4ea..1e88c1d61ee9bf9c774fc7f2ecafd0be9e308ee2 100644
+--- a/public/robots.txt
++++ b/public/robots.txt
+@@ -1,3 +1,3 @@
+ User-agent: *
+ Allow: /
+-Sitemap: https://bittuhere.pages.dev/sitemap.xml
++Sitemap: https://bittuhere.github.io/testing/sitemap.xml
+diff --git a/public/sitemap.xml b/public/sitemap.xml
+index cca547d49e59b218f9ba918d5af08d32466d7fb2..182564b2fce8b728a55da34a1aec86dd2db25c16 100644
+--- a/public/sitemap.xml
++++ b/public/sitemap.xml
+@@ -2,7 +2,7 @@
+ <!-- Arcade Hub uses HashRouter; the root document is the only server-addressable canonical URL. -->
+ <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+   <url>
+-    <loc>https://bittuhere.pages.dev/</loc>
++    <loc>https://bittuhere.github.io/testing/</loc>
+     <changefreq>weekly</changefreq>
+     <priority>1.0</priority>
+   </url>
+diff --git a/server/.env.example b/server/.env.example
+index 868346ad5eb178e6e4f48707e5db49d19535387e..addeff032b5455987b2a00aa9603c6289ed96216 100644
+--- a/server/.env.example
++++ b/server/.env.example
+@@ -5,7 +5,7 @@
+ PORT=3001
+ 
+ # Production: use the exact public site origin (no path). Do not use * in production.
+-ALLOWED_ORIGINS=https://bittuhere.pages.dev
++ALLOWED_ORIGINS=https://bittuhere.github.io
+ # Set NODE_ENV=production in Render. The server then refuses to start without a valid
+ # Firebase Admin service account instead of silently accepting unauthenticated clients.
+ NODE_ENV=production
+diff --git a/server/README.md b/server/README.md
+index 9149d784be72c9246ae62d93d4f40a4e547e17f9..9bdb593c642840fd1dc56fc4f3ec7a804b91ae14 100644
+--- a/server/README.md
++++ b/server/README.md
+@@ -34,9 +34,9 @@ free quota. No public community-chat data is stored.
+    | Instance Type | Free |
+ 4. Environment variables (Render → Environment):
+    - `NODE_ENV` = `production` (the service refuses to start in production if Firebase Admin authentication is missing or invalid)
+-   - `ALLOWED_ORIGINS` = `https://bittuhere.pages.dev` (the exact Cloudflare Pages production origin; comma-separate another trusted origin only if needed. Never use `*` in production.)
++   - `ALLOWED_ORIGINS` = `https://bittuhere.github.io` (the GitHub Pages origin; CORS origins do not include `/testing/`. Comma-separate another trusted origin only if needed. Never use `*` in production.)
+    - `FIREBASE_SERVICE_ACCOUNT_JSON` = your Firebase service-account JSON **on one line** (Project Settings → Service accounts → Generate new private key). Required for verified Socket.IO identity, direct chat/presence, FCM pushes, password verification and Firestore retention cleanup. Without it, production startup fails closed; unauthenticated identity mode is for local development only.
+-   - `CURRENT_URL` = `https://bittuhere.pages.dev` (used as the safe fallback for email action links).
++   - `CURRENT_URL` = `https://bittuhere.github.io/testing` (used as the safe fallback for email action links).
+ 5. Deploy. Note the public URL, e.g. `https://arcade-hub-server.onrender.com`.
+ 6. Put that URL into the frontend as `VITE_SOCKET_URL` (`.env` or `src/config.js → socketUrl`) and rebuild.
+ 
+diff --git a/server/index.js b/server/index.js
+index 2325405b4efcbc38cea84cd30e756957097fb8f9..7b22f9c1b9be4f4c55e26e370de4d9734e2cdf0e 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -62,8 +62,8 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.ARCAD
+ // Origins must be scheme://host[:port] — NEVER a path. Use a narrow default
+ // allowlist; production deployments should set their exact site origin in Render.
+ const DEFAULT_ALLOWED_ORIGINS = IS_PRODUCTION
+-  ? 'https://bittuhere.pages.dev'
+-  : 'https://bittuhere.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'
++  ? 'https://bittuhere.github.io'
++  : 'https://bittuhere.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'
+ // If someone pastes "https://host/path" into the dashboard, strip the path and
+ // warn, because an Origin header never carries one.
+ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS)
+@@ -430,14 +430,14 @@ app.post('/verify-password', async (req, res) => {
+ //  Environment variables (Render → Environment):
+ //    APPS_SCRIPT_URL   — the deployed GAS web app /exec URL
+ //    MAIL_SECRET       — shared secret; must match GAS Script Property MAIL_SECRET
+-//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.pages.dev
++//    CURRENT_URL       — active site origin+base, e.g. https://bittuhere.github.io/testing
+ //                        (the client ALSO sends its live baseUrl; see safeBaseUrl)
+ // ══════════════════════════════════════════════════════════════════════════
+ 
+-const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.pages.dev').trim()
++const SITE_FALLBACK = (process.env.CURRENT_URL || process.env.SITE_URL || 'https://bittuhere.github.io/testing').trim()
+ const SITE_FALLBACK_HOST = (() => {
+   try { return new URL(SITE_FALLBACK).hostname.toLowerCase() }
+-  catch { return 'bittuhere.pages.dev' }
++  catch { return 'bittuhere.github.io' }
+ })()
+ const GAS_MAIL_URL = (process.env.APPS_SCRIPT_URL || '').trim()
+ const MAIL_SECRET = (process.env.MAIL_SECRET || '').trim()
+@@ -509,7 +509,7 @@ function mailHtml({ kicker, title, bodyHtml, ctaText, ctaUrl, footnote }) {
+       </td></tr>
+       ${button}
+       <tr><td style="padding:18px 32px 24px 32px;border-top:1px solid #23232F;margin-top:18px">
+-        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">${footnote}<br>Arcade Hub · <a href="https://bittuhere.pages.dev/" style="color:#8AE0FF;text-decoration:none">bittuhere.pages.dev</a></p>
++        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#6E6E84">${footnote}<br>Arcade Hub · <a href="https://bittuhere.github.io/testing/" style="color:#8AE0FF;text-decoration:none">bittuhere.github.io/testing</a></p>
+       </td></tr>
+     </table>
+   </td></tr>
+diff --git a/server/tests/production-config-smoke.cjs b/server/tests/production-config-smoke.cjs
+index e06e9360d87970a1d4469640dbf8d79ea0ab4ade..394e0a9985acd1c278bede8f110d209e4f6a5b28 100644
+--- a/server/tests/production-config-smoke.cjs
++++ b/server/tests/production-config-smoke.cjs
+@@ -16,7 +16,7 @@ function runWith(env) {
+ 
+ const missingCredentials = runWith({
+   NODE_ENV: 'production',
+-  ALLOWED_ORIGINS: 'https://bittuhere.pages.dev',
++  ALLOWED_ORIGINS: 'https://bittuhere.github.io',
+   FIREBASE_SERVICE_ACCOUNT_JSON: '',
+ })
+ assert.notEqual(missingCredentials.status, 0, 'production must refuse to boot without Firebase Admin credentials')
+@@ -32,7 +32,7 @@ assert.match(wildcardCors.stderr, /Wildcard ALLOWED_ORIGINS is forbidden in prod
+ 
+ const invalidCredentials = runWith({
+   NODE_ENV: 'production',
+-  ALLOWED_ORIGINS: 'https://bittuhere.pages.dev',
++  ALLOWED_ORIGINS: 'https://bittuhere.github.io',
+   FIREBASE_SERVICE_ACCOUNT_JSON: 'not-valid-json',
+ })
+ assert.notEqual(invalidCredentials.status, 0, 'production must refuse malformed Firebase Admin credentials')
+diff --git a/src/config.js b/src/config.js
+index 69e60bd8315a486a8f664ca8c231675739643c32..23d44305c3ec135cc2b58388efd3b8800ea4ad72 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -7,9 +7,9 @@ const env = (key) => String(import.meta.env?.[key] ?? (typeof process !== 'undef
+ 
+ export const CONFIG = {
+   siteName: 'Arcade Hub',
+-  // Canonical production origin. Vite also injects this into static crawler
+-  // metadata; use the live origin in-browser only when no build value is set.
+-  siteUrl: (env('VITE_SITE_URL') || (typeof window !== 'undefined' ? window.location.origin : 'https://bittuhere.pages.dev')).replace(/\/+$/, ''),
++  // Canonical production site URL, including GitHub Pages' /testing/ path.
++  // Vite also injects it into static crawler metadata; dev uses the live origin.
++  siteUrl: (env('VITE_SITE_URL') || (import.meta.env?.DEV && typeof window !== 'undefined' ? window.location.origin : 'https://bittuhere.github.io/testing')).replace(/\/+$/, ''),
+   contactEmail: 'anurag670singh@gmail.com',
+ 
+   // ── Firebase (client SDK) — Arcade Hub production project ──────────────
+diff --git a/src/pages/AuthAction.jsx b/src/pages/AuthAction.jsx
+index 94b23c78200aef89168d8953c6288b0afca26ec4..f829f639167590f2fcbf19ca52b22ba5b0fabdf2 100644
+--- a/src/pages/AuthAction.jsx
++++ b/src/pages/AuthAction.jsx
+@@ -15,14 +15,12 @@ import SEO from '../components/SEO.jsx'
+ import { sfx } from '../services/sfx.js'
+ import { validateEmail } from '../utils/validation.js'
+ import { finishPasswordReset } from '../services/db.js'
++import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
+ import {
+   BadgeCheck, KeyRound, Loader2, AlertTriangle, MailCheck, ArrowRight, ShieldCheck, Eye, EyeOff, Sparkles,
+ } from 'lucide-react'
+ 
+-const clientBaseUrl = () => {
+-  const base = import.meta.env.BASE_URL || '/'
+-  return window.location.origin + (base.endsWith('/') ? base : `${base}/`)
+-}
++const clientBaseUrl = () => resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
+ 
+ const friendlyAuthError = (err) => {
+   const code = String(err?.code || '')
+diff --git a/src/pages/FixAccount.jsx b/src/pages/FixAccount.jsx
+index 29083d60ed34c5bc72935a688b254f0fe46efcf9..83500ea9ee741dc4b9e6b23c1547a308e6ebb938 100644
+--- a/src/pages/FixAccount.jsx
++++ b/src/pages/FixAccount.jsx
+@@ -8,15 +8,13 @@ import { Link } from 'react-router-dom'
+ import CONFIG from '../config.js'
+ import SEO from '../components/SEO.jsx'
+ import { validateEmail } from '../utils/validation.js'
++import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
+ import { sfx } from '../services/sfx.js'
+ import {
+   Wrench, MailQuestion, CheckCircle2, Loader2, AlertTriangle, ArrowRight, ShieldCheck, LogIn, Sparkles,
+ } from 'lucide-react'
+ 
+-const clientBaseUrl = () => {
+-  const base = import.meta.env.BASE_URL || '/'
+-  return window.location.origin + (base.endsWith('/') ? base : `${base}/`)
+-}
++const clientBaseUrl = () => resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
+ 
+ const post = async (path, body) => {
+   const res = await fetch(`${CONFIG.socketUrl}${path}`, {
+diff --git a/src/pages/Login.jsx b/src/pages/Login.jsx
+index cade59eb4932f2f6fe23326d699281f2cf322a2c..16281f4e2561e994173fc9e8c74ca7912d576595 100644
+--- a/src/pages/Login.jsx
++++ b/src/pages/Login.jsx
+@@ -6,6 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
+ import SEO from '../components/SEO.jsx'
+ import { sfx } from '../services/sfx.js'
+ import { validateEmail, normalizeUsername } from '../utils/validation.js'
++import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
+ import { auth } from '../firebase.js'
+ import { isFirebaseConfigured } from '../config.js'
+ import { sendPasswordResetEmail } from 'firebase/auth'
+@@ -89,7 +90,7 @@ export default function Login() {
+     })
+     if (!email) return
+     const target = email.trim().toLowerCase()
+-    const baseUrl = window.location.origin + ((import.meta.env.BASE_URL || '/').endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`)
++    const baseUrl = resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
+     try {
+       const res = await fetch(`${CONFIG.socketUrl}/auth/send-link`, {
+         method: 'POST',
+diff --git a/src/pages/Privacy.jsx b/src/pages/Privacy.jsx
+index f710bb10be5b41b1e48d57db8d513c6d032ed638..77318feb9ee6f5922f2e6aef15b6c792ee823810 100644
+--- a/src/pages/Privacy.jsx
++++ b/src/pages/Privacy.jsx
+@@ -38,7 +38,7 @@ export default function Privacy() {
+         <p>You may request a copy, correction, or deletion of your account data at any time via the <a href="#/contact">contact page</a>. Operators can delete accounts and leaderboard entries; Firebase Authentication records may additionally be removed on request.</p>
+ 
+         <h2>6. Advertising &amp; third parties</h2>
+-        <p>Google AdSense, as a third-party ad network, may use cookies or similar technologies to serve and measure ads on this site, including ads based on visits to this and/or other sites. You can control cookies through your browser settings; disabling them may show fewer relevant ads but will not block the arcade. Third parties include: Google AdSense (advertising, when enabled), Google Firebase (auth + database), Google Drive API (Fair Copies), FormSubmit (contact delivery), Render (multiplayer server + email links), and Cloudflare Pages (static hosting). Rewarded ads (ArcCoins), when enabled, are served by Google (H5 Games Ads) and/or the display network; watching is always optional and never required to play.</p>
++        <p>Google AdSense, as a third-party ad network, may use cookies or similar technologies to serve and measure ads on this site, including ads based on visits to this and/or other sites. You can control cookies through your browser settings; disabling them may show fewer relevant ads but will not block the arcade. Third parties include: Google AdSense (advertising, when enabled), Google Firebase (auth + database), Google Drive API (Fair Copies), FormSubmit (contact delivery), Render (multiplayer server + email links), and GitHub Pages (static hosting). Rewarded ads (ArcCoins), when enabled, are served by Google (H5 Games Ads) and/or the display network; watching is always optional and never required to play.</p>
+ 
+         <h2>7. Children</h2>
+         <p>Arcade Hub may be played by children but accounts should be created with a parent&apos;s or guardian&apos;s knowledge. We collect the minimum data necessary; leaderboard usernames are visible publicly.</p>
+diff --git a/src/services/fcm.js b/src/services/fcm.js
+index 4bb5f6f7324267a3e8097c3b0db4aeefa7dcab57..c2436436d8818a705a6d72787761e150b6263b91 100644
+--- a/src/services/fcm.js
++++ b/src/services/fcm.js
+@@ -5,6 +5,7 @@
+ // generates a Web Push certificate key pair (Firebase console → Cloud
+ // Messaging → Web Push certificates) and sets VITE_FIREBASE_VAPID_KEY.
+ import CONFIG, { isFirebaseConfigured } from '../config.js'
++import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
+ import { saveFcmToken } from './db.js'
+ import { acknowledgeDirectMessagePush } from './push.js'
+ 
+@@ -19,11 +20,7 @@ export function pushSupported() {
+ }
+ 
+ function getAppBaseUrl() {
+-  const base = new URL(import.meta.env.BASE_URL || './', window.location.href)
+-  base.search = ''
+-  base.hash = ''
+-  if (!base.pathname.endsWith('/')) base.pathname += '/'
+-  return base
++  return resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href)
+ }
+ 
+ function notificationActionFor(type, data) {
+diff --git a/src/utils/site-base-url.js b/src/utils/site-base-url.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4d7afd84ed39eb47ace2622c6d0b820b0fbf4b6
+--- /dev/null
++++ b/src/utils/site-base-url.js
+@@ -0,0 +1,9 @@
++// Resolve Vite's base URL against the current document so project sites such as
++// https://user.github.io/repo/ keep their repository path in emailed action links.
++export function resolveSiteBaseUrl(basePath, pageHref) {
++  const base = new URL(String(basePath || './'), String(pageHref))
++  base.search = ''
++  base.hash = ''
++  if (!base.pathname.endsWith('/')) base.pathname += '/'
++  return base
++}
+diff --git a/tools/site-smoke.mjs b/tools/site-smoke.mjs
+index 3dea8af51dd0065a2eeaa9864ca4a041459c2e83..d22d621bf7cf8b2fa5c9d06c45e2b6ec4e0dc809 100644
+--- a/tools/site-smoke.mjs
++++ b/tools/site-smoke.mjs
+@@ -5,12 +5,14 @@ import { runInNewContext } from 'node:vm'
+ import { resolve } from 'node:path'
+ import { loadEnv } from 'vite'
+ import { SHARED_DATA_CACHE_MAX_BYTES, SHARED_DATA_CACHE_TTL_MS } from '../src/services/shared-data-cache.js'
++import { resolveSiteBaseUrl } from '../src/utils/site-base-url.js'
+ 
+ const root = resolve('build')
+ const read = (relative) => readFileSync(resolve(root, relative), 'utf8')
+ const exists = (relative) => assert.ok(existsSync(resolve(root, relative)), `missing build/${relative}`)
+ const buildEnv = loadEnv('production', process.cwd(), 'VITE_')
+-const siteOrigin = String(buildEnv.VITE_SITE_URL || 'https://bittuhere.pages.dev').trim().replace(/\/+$/, '')
++const siteOrigin = String(buildEnv.VITE_SITE_URL || 'https://bittuhere.github.io/testing').trim().replace(/\/+$/, '')
++assert.equal(siteOrigin, 'https://bittuhere.github.io/testing', 'site smoke must validate the confirmed GitHub Pages project URL')
+ const siteUrl = `${siteOrigin}/`
+ 
+ function verifyMonochromeBadge(bytes) {
+@@ -88,9 +90,13 @@ const gamePlayerSource = readFileSync(resolve('src/pages/GamePlayer.jsx'), 'utf8
+ const avatarSource = readFileSync(resolve('src/components/Avatar.jsx'), 'utf8')
+ const roleCssSource = readFileSync(resolve('src/index.css'), 'utf8')
+ const privacySource = readFileSync(resolve('src/pages/Privacy.jsx'), 'utf8')
++const loginSource = readFileSync(resolve('src/pages/Login.jsx'), 'utf8')
++const authActionSource = readFileSync(resolve('src/pages/AuthAction.jsx'), 'utf8')
++const fixAccountSource = readFileSync(resolve('src/pages/FixAccount.jsx'), 'utf8')
+ const pdfViewerSource = readFileSync(resolve('src/components/PdfViewer.jsx'), 'utf8')
+ const viteConfigSource = readFileSync(resolve('vite.config.js'), 'utf8')
+ const verifyWorkflowSource = readFileSync(resolve('.github/workflows/verify.yml'), 'utf8')
++const deployWorkflowSource = readFileSync(resolve('.github/workflows/deploy.yml'), 'utf8')
+ const dmServerSource = readFileSync(resolve('server/direct-messages.js'), 'utf8')
+ const chatMarkdownSource = readFileSync(resolve('src/utils/chat-markdown.js'), 'utf8')
+ const sharedCacheSource = readFileSync(resolve('src/services/shared-data-cache.js'), 'utf8')
+@@ -128,14 +134,22 @@ assert.ok(!index.includes('__ARCADE_HUB_SITE_URL__'), 'the configured production
+ assert.ok(index.includes('<meta name="author" content="bittuhere"'), 'public author metadata must use the online name')
+ assert.ok(index.includes(`<meta property="og:url" content="${siteUrl}"`), 'Open Graph URL must match the production origin')
+ assert.ok(index.includes(`<meta property="og:image" content="${siteUrl}assets/og-arcade-hub.jpg"`), 'Open Graph image must be absolute and canonical')
+-assert.equal(readFileSync(resolve('.node-version'), 'utf8').trim(), '24', 'Cloudflare Pages and CI use the pinned Node 24 build runtime')
+-assert.ok(viteConfigSource.includes("outDir: 'build'") && viteConfigSource.includes("base: './'"), 'Cloudflare Pages receives the configured root-hosted build directory and relative asset paths')
+-assert.ok(!existsSync(resolve('.github/workflows/deploy.yml')) && !/deploy-pages|wrangler pages deploy/.test(verifyWorkflowSource), 'source CI verifies the build but contains no automatic deploy step')
++assert.equal(readFileSync(resolve('.node-version'), 'utf8').trim(), '24', 'GitHub Pages and CI use the pinned Node 24 build runtime')
++assert.equal(resolveSiteBaseUrl('./', 'https://bittuhere.github.io/testing/#/login').href, 'https://bittuhere.github.io/testing/', 'relative Vite base resolves to the GitHub Pages project path, not the hostname root')
++assert.equal(resolveSiteBaseUrl('./', 'https://bittuhere.github.io/testing/index.html?source=mail#/auth/action').href, 'https://bittuhere.github.io/testing/', 'auth return links must discard page query/hash while retaining the project path')
++assert.equal(resolveSiteBaseUrl('./', 'http://localhost:5173/#/login').href, 'http://localhost:5173/', 'relative app base must still resolve at the development root')
++assert.ok([loginSource, authActionSource, fixAccountSource, pushClientSource].every((source) => source.includes('resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href)')), 'password reset, auth action, account repair, and push links must use the project-aware base resolver')
++assert.ok(viteConfigSource.includes("outDir: 'build'") && viteConfigSource.includes("base: './'"), 'GitHub Pages receives the project-site build directory and relative asset paths')
++assert.ok(viteConfigSource.includes("const DEFAULT_SITE_URL = 'https://bittuhere.github.io/testing'"), 'Vite defaults to the confirmed GitHub Pages project URL')
++assert.ok(!/deploy-pages|wrangler pages deploy/.test(verifyWorkflowSource), 'the verification workflow must not publish; GitHub Pages deployment is handled separately')
++assert.ok(deployWorkflowSource.includes('actions/deploy-pages@v4'), 'the active GitHub Pages deployment workflow must remain available')
++assert.ok(deployWorkflowSource.includes('VITE_SITE_URL: https://bittuhere.github.io/testing'), 'the publishing workflow must build metadata for the confirmed project URL')
++assert.ok(verifyWorkflowSource.includes('VITE_SITE_URL: https://bittuhere.github.io/testing'), 'CI must validate the same production URL as the publishing workflow')
+ assert.ok(index.includes('<meta property="og:image:width" content="1200"'), 'Open Graph width must be set')
+ assert.ok(index.includes('<meta property="og:image:height" content="630"'), 'Open Graph height must be set')
+ assert.ok(index.includes('<meta name="twitter:card" content="summary_large_image"'), 'Twitter card must use a large image')
+ assert.ok(!index.includes('yourdomain.com'), 'placeholder site URLs must not ship')
+-assert.ok(index.includes('bittuhere.pages.dev') || buildEnv.VITE_SITE_URL, 'static metadata should target the default Cloudflare Pages origin unless a build override is configured')
++assert.ok(index.includes('bittuhere.github.io/testing'), 'static metadata must include the exact GitHub Pages project path')
+ 
+ const appBundles = readdirSync(resolve(root, 'assets')).filter((name) => name.endsWith('.js'))
+ assert.ok(appBundles.length > 0, 'production JavaScript bundles must exist')
+@@ -269,16 +283,17 @@ notificationClickHandler({
+ })
+ await clickPromise
+ assert.equal(navigatedTo, inviteTarget, 'the contextual Join game action should open the invitation deep link')
+-assert.ok(robots.includes(`Sitemap: ${siteUrl}sitemap.xml`))
+-assert.ok(!robots.includes('github.io'), 'robots metadata must not retain the former GitHub Pages origin')
+-assert.ok(privacySource.includes('Cloudflare Pages (static hosting)') && !privacySource.includes('GitHub Pages (hosting)'), 'privacy page names the configured static host')
+-assert.ok(pacmanReadme.includes('Cloudflare Pages configuration') && !pacmanReadme.includes('publish it to GitHub Pages'), 'bundled Pac-Man instructions describe the parent Pages deployment, not a removed standalone workflow')
+-assert.ok(pacmanSecurity.includes('share an origin') && !pacmanSecurity.includes('GitHub Pages'), 'bundled Pac-Man security notes describe the current same-origin static hosting model')
+-assert.ok(!/GitHub Pages/.test(`${pacmanHtml}\n${pacmanFrameCheck}\n${pacman404}\n${pacmanStyles}\n${pdfjsReadme}`), 'bundled hosting comments and PDF.js notes must not retain the former host assumptions')
+-assert.ok(demoPdf.includes(Buffer.from('bittuhere.pages.dev')) && !demoPdf.includes(Buffer.from('bittuhere.github.io')), 'branded demo PDF must use the current origin, not the former GitHub Pages host')
++assert.ok(robots.includes(`Sitemap: ${siteUrl}sitemap.xml`), 'robots sitemap URL must use the current GitHub Pages project URL')
++assert.ok(privacySource.includes('GitHub Pages (static hosting)') && !privacySource.includes('Cloudflare Pages (static hosting)'), 'privacy page names the current static host')
++assert.ok(pacmanReadme.includes('parent site\'s static build') && pacmanReadme.includes('GitHub Pages'), 'bundled Pac-Man instructions describe the current parent-site deployment')
++assert.ok(pacmanSecurity.includes('share an origin') && pacmanSecurity.includes('GitHub Pages'), 'bundled Pac-Man security notes describe the current same-origin static hosting model')
++assert.ok(!/Cloudflare Pages/.test([pacmanHtml, pacmanFrameCheck, pacman404, pacmanStyles, pdfjsReadme].join('\n')), 'bundled hosting comments and PDF.js notes must not retain the deferred Cloudflare-host assumptions')
++assert.ok(demoPdf.includes(Buffer.from('bittuhere.github.io')) && !demoPdf.includes(Buffer.from('bittuhere.pages.dev')), 'branded demo PDF must use the current GitHub Pages hostname')
+ assert.ok(sitemap.includes(`<loc>${siteUrl}</loc>`))
+ assert.match(notFound, /<meta name="robots" content="noindex, nofollow"/)
+ assert.ok(!/rel="canonical"/.test(notFound), '404 document must not canonicalize to itself or the homepage')
++assert.ok(notFound.includes('href="/testing/"') && notFound.includes('href="/testing/#/games"'), '404 navigation must return to the GitHub Pages /testing/ project path from any missing URL')
++assert.ok(pacman404.includes('href="./"') && pacman404.includes('href="./style.css"') && !pacman404.includes('/arcade-game/'), 'bundled Pac-Man 404 paths must remain relative under the project-site prefix')
+ 
+ assert.ok(gamePlayerSource.includes('getLeaderboard(scoreBoardId, 5, { includeCurrentRoles: true })'), 'game panels request current leaderboard roles')
+ assert.ok(gamePlayerSource.includes('role={entry.role}') && !gamePlayerSource.includes('entry.uid === profile?.uid ? profile?.role : entry.role'), 'game-panel badges use the hydrated entry role instead of a possibly stale local profile')
+@@ -354,4 +369,4 @@ const security = read('.well-known/security.txt')
+ assert.ok(security.includes('Contact: mailto:'))
+ assert.ok(security.includes(`Canonical: ${siteUrl}.well-known/security.txt`))
+ 
+-console.log('Site smoke passed: Cloudflare Pages build settings/origin, no automatic deploy, current role badges/leaderboard previews, truthful PDF transfer UI, canonical metadata, bundled host documentation/demo-PDF origin, legal routes, signup/security contracts, PWA assets, 404, sitemap/robots, and security.txt.')
++console.log('Site smoke passed: GitHub Pages project-site build/origin and active deployment workflow, project-aware auth/push links, role badges/leaderboard previews, truthful PDF transfer UI, canonical metadata, bundled host documentation/demo-PDF origin, legal routes, signup/security contracts, PWA assets, project-relative 404 routes, sitemap/robots, and security.txt.')
+diff --git a/vite.config.js b/vite.config.js
+index 9313e2d3f24db590ac8915e060e1918485bf5f65..e11268adc9f498f09ddc90d1b3161b00934bc819 100644
+--- a/vite.config.js
++++ b/vite.config.js
+@@ -2,8 +2,8 @@ import { defineConfig, loadEnv } from 'vite'
+ import react from '@vitejs/plugin-react'
+ 
+ // Arcade Hub — Vite configuration
+-// Build output goes to ./build for Cloudflare Pages (set that directory in the Pages project).
+-const DEFAULT_SITE_URL = 'https://bittuhere.pages.dev'
++// GitHub Pages publishes ./build via .github/workflows/deploy.yml.
++const DEFAULT_SITE_URL = 'https://bittuhere.github.io/testing'
+ 
+ export default defineConfig(({ mode }) => {
+   // Vite's HTML shell needs an absolute canonical/social origin for crawlers
+@@ -21,8 +21,8 @@ export default defineConfig(({ mode }) => {
+         },
+       },
+     ],
+-    base: './', // relative assets support the root-hosted Cloudflare Pages site and HashRouter
+-    preview: { allowedHosts: true }, // accept any host (Cloudflare Pages preview / e2b proxy)
++    base: './', // relative assets work under GitHub Pages' /testing/ project path and HashRouter
++    preview: { allowedHosts: true }, // accept GitHub Pages preview hosts and the e2b proxy
+     server: { allowedHosts: true },
+     resolve: {
+       // Belt-and-braces against duplicate Firebase copies sneaking into the
