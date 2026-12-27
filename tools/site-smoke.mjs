@@ -77,6 +77,13 @@ const index = read('index.html')
 const manifest = JSON.parse(read('manifest.webmanifest'))
 const pushWorker = read('firebase-messaging-sw.js')
 const pushClientSource = readFileSync(resolve('src/services/fcm.js'), 'utf8')
+const pushBridgeSource = readFileSync(resolve('src/services/push.js'), 'utf8')
+const dmPageSource = readFileSync(resolve('src/pages/DirectMessages.jsx'), 'utf8')
+const dmDataSource = readFileSync(resolve('src/services/db.js'), 'utf8')
+const dmServerSource = readFileSync(resolve('server/direct-messages.js'), 'utf8')
+const noticesPageSource = readFileSync(resolve('src/pages/ThirdPartyNotices.jsx'), 'utf8')
+const signupSource = readFileSync(resolve('src/pages/Signup.jsx'), 'utf8')
+const completeProfileSource = readFileSync(resolve('src/pages/CompleteProfile.jsx'), 'utf8')
 const serverSource = readFileSync(resolve('server/index.js'), 'utf8')
 const sitemap = read('sitemap.xml')
 const robots = read('robots.txt')
@@ -134,10 +141,24 @@ assert.ok(pushClientSource.includes("title: 'Open chat'"))
 assert.ok(pushClientSource.includes("title: 'Join game'"))
 assert.ok(pushClientSource.includes("title: 'View update'"))
 assert.ok(serverSource.includes("badge: './notification-badge-96.png'"), 'FCM server payload must select the dedicated badge')
+assert.ok(serverSource.includes("deliveryAckUrl: `${SERVER_PUBLIC_URL}/push/direct-message/ack`"), 'DM push must include a service-worker receipt endpoint')
+assert.ok(serverSource.includes("app.post('/push/direct-message/ack'"), 'server must accept signed, one-message push receipts')
+assert.ok(dmServerSource.includes('deliveryRequiresAck: true'), 'every new DM must wait for recipient acknowledgement, regardless of push settings')
+assert.ok(dmServerSource.includes('const deliveryAckToken = pushEnabled ?'), 'the push receipt capability is minted only when background push is enabled')
+assert.ok(dmServerSource.includes('markChatDeliveredBatch'), 'the server must persist authenticated recipient delivery acknowledgements')
+assert.ok(dmDataSource.includes("socket.emit('dm:delivered'"), 'the open recipient app must acknowledge received messages')
+assert.ok(dmPageSource.includes('onContextMenu=') && dmPageSource.includes('onTouchStart='), 'message timestamps must open on desktop right-click and mobile long-press')
+assert.ok(dmPageSource.includes('CheckCheck') && dmPageSource.includes('direct-message-ticks'), 'the DM UI must render WhatsApp-style sent/delivered/read ticks')
+assert.ok(dmPageSource.includes('const delivered = read || Number(message.deliveredAt) > 0'), 'double ticks require a recipient delivery/read receipt')
+assert.ok(dmPageSource.includes('Number(message.createdAt) < Number(receipt.messageAt)'), 'timestamp fallback must not mark same-millisecond later messages read')
+assert.ok(!dmPageSource.includes('!message.deliveryRequiresAck'), 'lack of a required receipt must never be interpreted as delivered')
+assert.ok(pushClientSource.includes('acknowledgeDirectMessagePush'), 'foreground FCM receipts must be acknowledged by the app')
+assert.ok(pushBridgeSource.includes("postPush('/push/direct-message/ack'"), 'foreground receipt bridge must use the unguessable push capability')
 
 let backgroundHandler
 let notificationClickHandler
 const shownNotifications = []
+const receiptRequests = []
 let navigatedTo = ''
 const sameOriginClient = {
   url: siteUrl,
@@ -165,9 +186,13 @@ runInNewContext(pushWorker, {
   self: workerSelf,
   clients: { matchAll: async () => [sameOriginClient], openWindow: async (url) => { navigatedTo = url } },
   URL,
+  AbortController,
+  setTimeout,
+  clearTimeout,
+  fetch: async (url, options) => { receiptRequests.push({ url, options }); return { ok: true, status: 200 } },
   Notification: { maxActions: 2 },
   encodeURIComponent,
-  console: { log() {} },
+  console: { log() {}, warn() {} },
 })
 assert.equal(typeof backgroundHandler, 'function', 'FCM background handler should install')
 await backgroundHandler({ data: {
@@ -180,6 +205,20 @@ assert.equal(inviteNotification.options.actions[0].action, 'join-game')
 assert.equal(inviteNotification.options.actions[0].title, 'Join game')
 const inviteTarget = `${siteUrl}index.html#/game/ttt?room=ABC123`
 assert.equal(inviteNotification.options.data.actionUrls['join-game'], inviteTarget)
+const receiptToken = 'a'.repeat(64)
+await backgroundHandler({ data: {
+  type: 'direct-message',
+  fromUid: 'friend-uid',
+  chatId: 'chat-uid',
+  messageId: 'message-uid',
+  deliveryAckToken: receiptToken,
+  deliveryAckUrl: 'https://arcade-hub-bittuhere.onrender.com/push/direct-message/ack',
+  url: './index.html#/messages/friend-uid',
+} })
+assert.equal(receiptRequests.length, 1, 'service worker should acknowledge an FCM receipt after it receives it')
+assert.equal(receiptRequests[0].options.method, 'POST')
+assert.equal(JSON.parse(receiptRequests[0].options.body).deliveryAckToken, receiptToken)
+assert.equal(shownNotifications.at(-1).options.data.deliveryAckToken, undefined, 'ack capability must not be attached to notification click data')
 let clickPromise
 notificationClickHandler({
   action: 'join-game',
@@ -199,12 +238,20 @@ assert.ok(license.includes('All rights reserved.'), 'proprietary license must st
 assert.ok(layoutSource.includes('new Date().getFullYear()'), 'footer copyright year must be dynamic')
 assert.ok(layoutSource.includes('All rights reserved.'), 'footer copyright must include all-rights-reserved wording')
 assert.ok(layoutSource.includes('<Link to="/license">Source license</Link>'), 'source license must open inside the app router')
-assert.equal((layoutSource.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 1, 'only the standalone third-party-notices link remains a new-tab footer link')
-assert.ok(layoutSource.includes('./legal-document.html?doc=notices'))
+assert.equal((layoutSource.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 0, 'all legal footer links stay inside the app')
+assert.ok(layoutSource.includes('<Link to="/third-party-notices">Third-party notices</Link>'))
+assert.ok(!layoutSource.includes('./legal-document.html?doc=notices'))
 const appSource = readFileSync(resolve('src/App.jsx'), 'utf8')
 const licensePageSource = readFileSync(resolve('src/pages/License.jsx'), 'utf8')
 assert.match(appSource, /path="\/license" element=\{<License \/>\}/, 'license route must render inside the React app')
 assert.ok(licensePageSource.includes('className="prose license-page-content"'), 'license page must use the existing styled policy-page prose')
+assert.match(appSource, /path="\/third-party-notices" element=\{<ThirdPartyNotices \/>\}/, 'third-party notices must have an in-app route')
+assert.ok(noticesPageSource.includes('THIRD_PARTY_NOTICES.txt') && noticesPageSource.includes('renderLicense(notices)'), 'third-party notices must render inside the React app')
+for (const [name, source] of [['email signup', signupSource], ['Google profile completion', completeProfileSource]]) {
+  assert.ok(source.includes('registrationBootstrapStatus') && source.includes('operatorCode'), `${name} must support one-time bootstrap-code claim`)
+  assert.ok(source.includes('maxLength={40}'), `${name} must accept the complete 40-character code`)
+}
+assert.ok(licensePageSource.includes('/third-party-notices'), 'license references must link back into the app')
 assert.ok(licensePageSource.includes('LICENSE.txt'), 'in-app license must load the canonical public license copy')
 assert.ok(license.includes('private, personal, non-commercial use'))
 assert.ok(license.includes('prior written permission'))
@@ -240,4 +287,4 @@ const security = read('.well-known/security.txt')
 assert.ok(security.includes('Contact: mailto:'))
 assert.ok(security.includes(`Canonical: ${siteUrl}.well-known/security.txt`))
 
-console.log('Site smoke passed: canonical metadata, legal/license copies, PWA identity, push badge/action/click contracts, icons, 404, sitemap/robots, and security.txt.')
+console.log('Site smoke passed: canonical metadata, in-app license/notices routes, signup bootstrap-code fields, receipt-based DM ticks and timestamp gestures, service-worker DM acknowledgements, PWA push contracts, icons, 404, sitemap/robots, and security.txt.')

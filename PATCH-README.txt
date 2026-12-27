@@ -5,61 +5,61 @@ Base repository: bittuhere/testing
 Base commit: 6f5234ee39345dae32cfb7fb264b2d3ca1ac62c1
 Base URL: https://github.com/bittuhere/testing/commit/6f5234ee39345dae32cfb7fb264b2d3ca1ac62c1
 
-This is a source update patch, not a full repository archive. It updates or adds
-34 files at the repository root. It contains no dependency directories, build
-output, local environment files, or credentials. It does not delete files.
-
-Apply it only to a clean checkout of the base commit after making a backup or
-commit. Either extract Arcade-Hub-production-source-patch.zip at the repository
-root, or apply Arcade-Hub-production-source.patch with `git apply`. The ZIP's
-PATCH-README.txt replaces the older patch note already present in the base.
+This source update adds or updates 41 files at the repository root. It does not
+delete files and contains no dependency directories, build output, local
+credentials, or environment files other than the checked-in examples. Either
+extract Arcade-Hub-production-source-patch.zip at the repository root or apply
+Arcade-Hub-production-source.patch with `git apply`, starting from the recorded
+base commit. The ZIP's PATCH-README.txt replaces the note already in that base.
 
 Included work
 -------------
-- Android/PWA push improvements: dedicated transparent 96x96 monochrome badge,
-  app-base-scope FCM worker registration, full installed-app label, contextual
-  notification actions/deep links, docs, and static smoke assertions.
-- Private-message push excerpts: whitespace/control normalization and Unicode-
-  safe truncation of the already-filtered message; per-friend DM push mute
-  settings with authenticated server routes and server-only Firestore storage.
-  Muting suppresses only direct-message pushes, not operator notices or invites.
-- Direct-message read receipts: durable per-member cursors, unread inbox state,
-  “Seen” status, and coverage that verifies out-of-order reads do not regress
-  the cursor.
-- Admin notification history/content editing: excludes invites and preserves
-  creation time, display ordering, delivery-age/expiry data, and read receipts;
-  Firestore rules and server-side role checks enforce the edit boundary.
-- Room-liveness request reuse so rerenders do not strand active room checks;
-  the smoke test is also added to the Pages workflow.
-- In-app `/license` route using the canonical public license text.
+- Direct-message delivery receipts: all new messages begin sent-only; ticks
+  advance only after the recipient's authenticated app socket, foreground app,
+  or service worker acknowledges the specific message. FCM send acceptance is
+  not treated as delivery. A short-lived receipt capability is included only
+  with eligible push payloads; Firestore stores its hash. Added receipt-path
+  tests for both socket and push-enabled messages.
+- Message timestamps open with desktop right-click or mobile press-and-hold.
+  Read/delivered ticks require a recipient receipt, and the timestamp-only read
+  fallback avoids treating same-millisecond later messages as read.
+- Third-party notices now render at the in-app `/third-party-notices` route;
+  license and footer links stay inside the app, with a plain-text download.
+- Operator authorization is profile-role based only; usernames do not grant
+  privileges. The server generates a fresh 40-character one-time bootstrap
+  code and prints it to Render logs while the claim is open. A successful
+  claimant is protected from role demotion and deletion; the code is never
+  exposed by a client API or stored in a user profile. No `OPERATOR_CODE`
+  environment variable is used.
+- Signup, Google profile completion, admin guidance, deployment docs, and smoke
+  assertions reflect the one-time bootstrap flow and username-neutral roles.
+- Retains the earlier PWA/FCM badge, scoped worker and contextual actions,
+  normalized DM push excerpts and per-friend push mutes, durable read cursors,
+  notification editing protections, room-liveness fix, and Node 24 Pages
+  workflow.
 
-Validation completed (no production deployment performed)
----------------------------------------------------------
+Validation completed in the sandbox (no production deployment performed)
+------------------------------------------------------------------------
 - `npm run build`
 - `npm run test:site`
 - `npm run test:db`
 - `npm run test:room-liveness`
-- `npm test --prefix server`
-- Firestore rules smoke via Firebase Emulator:
-  `npx --yes firebase-tools@13.35.1 emulators:exec --only firestore --project demo-arcade-hub-security 'npm run test:firestore-rules'`
-- JavaScript syntax checks for changed server, worker, and smoke-test files;
-  package JSON and workflow YAML parsing.
-- `git diff --check` against the base commit.
+- `npm test` in `server/` (admin/bootstrap, DM queue/receipts, retention,
+  password-hash, production-config, and push-feature suites)
+- Firestore Rules Emulator:
+  `npx --yes firebase-tools@13.35.1 emulators:exec --only firestore --project demo-arcade-hub-security "npm run test:firestore-rules"`
+- JavaScript syntax checks for changed server and smoke-test files.
+- Patch whitespace check and `git apply --check` against the recorded base.
+- ZIP contents, base application, and SHA-256 sidecars verified.
 
-Release notes
--------------
-- Do not deploy as part of applying this patch. The client, server, and
-  Firestore rules should be released together; deploy the updated Firestore
-  rules and server before enabling the new client controls.
-- Emulator and smoke results do not certify live Firebase, Render, FCM/VAPID,
-  Android WebAPK presentation, or production deployment configuration.
-- Dependency installation on the sandbox's default Node 20.20.2 emitted engine
-  warnings because resolved Firebase packages declare Node >=24.12.0. Build and
-  smoke suites were also run under Node 24.12.0, and the Pages workflow now
-  targets Node 24 to match the declared engine requirement.
-- `npm ci` reported dependency audit advisories (root: 8, including 1 critical;
-  server: 14, including 1 critical). No automatic dependency upgrades were
-  applied because that would change unrelated dependency versions.
+The Firestore emulator prints `PERMISSION_DENIED` diagnostics for deliberate
+negative tests; the rules suite passes. The sandbox used Node 20.20.2. `npm ci`
+warned that resolved Firebase packages declare Node >=24.12.0, while the build
+and tests above passed under the sandbox version. The Pages workflow targets
+Node 24. npm reported dependency audit advisories (root: 8, including 1
+critical; server: 14, including 1 critical); no unrelated dependency upgrades
+were applied. Emulator/build results do not certify live Firebase, Render,
+FCM/VAPID, or a production deployment.
 
 Files included
 --------------
@@ -73,6 +73,7 @@ public/firebase-messaging-sw.js
 public/manifest.webmanifest
 public/notification-badge-96.png
 public/notification-badge.svg
+server/.env.example
 server/README.md
 server/admin-control.js
 server/chat-filter.js
@@ -85,15 +86,28 @@ server/tests/dm-queue-smoke.cjs
 server/tests/push-features-smoke.cjs
 src/App.jsx
 src/components/Layout.jsx
+src/config.js
 src/index.css
+src/pages/About.jsx
 src/pages/Admin.jsx
+src/pages/CompleteProfile.jsx
 src/pages/DirectMessages.jsx
 src/pages/License.jsx
 src/pages/Notifications.jsx
+src/pages/Signup.jsx
+src/pages/ThirdPartyNotices.jsx
 src/services/db.js
 src/services/fcm.js
+src/services/push.js
 src/services/room-liveness.js
 tools/db-smoke.mjs
 tools/firestore-rules-smoke.mjs
 tools/room-liveness-smoke.mjs
 tools/site-smoke.mjs
+
+Release note
+------------
+Do not deploy as part of applying this patch. Release the client, server, and
+Firestore rules together after reviewing the changes and confirming production
+configuration. Render log output, signup and FCM behavior still need live
+service validation; no live service was contacted for this patch verification.

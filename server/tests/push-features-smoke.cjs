@@ -68,7 +68,12 @@ async function main() {
   assert.equal(directMessagePushExcerpt('a'.repeat(300), 999).length, 160, 'custom maximum remains hard-capped')
 
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')
-  assert.equal((serverSource.match(/body:\s*directMessagePushExcerpt\(message\.text\)/g) || []).length, 2, 'both direct-message push paths use the safe excerpt')
+  const dmSource = fs.readFileSync(path.join(__dirname, '..', 'direct-messages.js'), 'utf8')
+  assert.equal((serverSource.match(/body:\s*directMessagePushExcerpt\(message\.text\)/g) || []).length, 1, 'server-side post-save delivery uses the safe message excerpt once')
+  assert.ok(serverSource.includes('deliveryAckToken: message.deliveryAckToken'), 'push payload carries the per-message acknowledgement capability')
+  assert.ok(serverSource.includes("app.post('/push/direct-message/ack'"), 'service-worker acknowledgement endpoint is registered')
+  assert.ok(dmSource.includes('deliveryAckTokenHash') && dmSource.includes('matchesDeliveryAckToken'), 'Firestore stores only a hash of the one-message receipt capability')
+  assert.ok(dmSource.includes("socket.on('dm:delivered'"), 'authenticated open-app receipts share the delivery tick path')
   assert.doesNotMatch(serverSource, /Open Arcade Hub to read it\./)
 
   console.log('Push-features smoke passed: per-friend DM muting, operator-notice exemption, and normalized/truncated excerpts.')

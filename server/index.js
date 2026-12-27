@@ -57,6 +57,7 @@ const { sha1Hex, sha256Hex, isRecentPasswordAuth, migrateSha1AfterPasswordLogin,
 const crypto = require('crypto')
 
 const PORT = process.env.PORT || 3001
+const SERVER_PUBLIC_URL = String(process.env.PUBLIC_SERVER_URL || process.env.RENDER_EXTERNAL_URL || 'https://arcade-hub-bittuhere.onrender.com').replace(/\/+$/, '')
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.ARCADE_HUB_PRODUCTION === 'true'
 // Origins must be scheme://host[:port] — NEVER a path. Use a narrow default
 // allowlist; production deployments should set their exact site origin in Render.
@@ -121,8 +122,21 @@ try {
   admin = null
 }
 
-const adminControl = admin ? createAdminControl({ admin }) : null
+// Every server boot creates a fresh 40-character, one-time setup code. It is
+// kept in process memory and printed only to the server log while the bootstrap
+// remains unclaimed; no client endpoint ever returns the secret.
+const OPERATOR_BOOTSTRAP_CODE = crypto.randomBytes(20).toString('hex')
+const adminControl = admin ? createAdminControl({ admin, operatorCode: OPERATOR_BOOTSTRAP_CODE }) : null
 const pushPreferenceService = admin ? createPushPreferenceService({ store: admin.firestore() }) : null
+if (adminControl) {
+  void adminControl.registrationStatus().then((status) => {
+    if (status.needsOperatorCode) {
+      console.log(`[bootstrap] One-time operator signup code (40 characters; enter during signup): ${OPERATOR_BOOTSTRAP_CODE}`)
+    }
+  }).catch((error) => {
+    console.warn('[bootstrap] Could not check operator setup status:', error?.code || error?.message || error)
+  })
+}
 
 // Server-side filter/sanitizer is authoritative. The browser applies the same
 // package before emit for immediate feedback, but every socket input is checked again.
@@ -784,7 +798,7 @@ app.post('/registration/complete', async (req, res) => {
   if (!decoded) return res.status(401).json({ ok: false, error: 'Sign in again to finish account setup.' })
   try {
     const status = await adminControl.registrationStatus()
-    if (status.needsOperatorCode) {
+    if (status.needsOperatorCode && String(req.body?.operatorCode || '').length > 0) {
       const key = `${String(req.ip || 'unknown').slice(0, 80)}:${decoded.uid}`
       try { await bootstrapAttemptLimiter.consume(key) }
       catch (limit) {
@@ -1278,58 +1292,32 @@ app.patch('/push/preferences/direct-message', async (req, res) => {
   }
 })
 
-app.post('/push/direct-message', async (req, res) => {
-  if (!admin) return res.status(503).json({ ok: false, error: 'Push delivery is not configured on the server.' })
-  const sender = await requireUser(req)
-  if (!sender) return res.status(401).json({ ok: false, error: 'Sign in to send a push notification.' })
+const directMessageReceiptLimiter = new RateLimiterMemory({ points: 120, duration: 60, blockDuration: 10, keyPrefix: 'dm-push-receipt' })
+app.post('/push/direct-message/ack', async (req, res) => {
+  if (!admin || !directMessageService) return res.status(503).json({ ok: false, error: 'Delivery receipts are not configured on the server.' })
   const chatId = req.body?.chatId
   const messageId = req.body?.messageId
-  if (!validFirestoreId(chatId) || !validFirestoreId(messageId, 160)) {
-    return res.status(400).json({ ok: false, error: 'Invalid message reference.' })
+  const deliveryAckToken = req.body?.deliveryAckToken
+  if (!validFirestoreId(chatId) || !validFirestoreId(messageId, 160)
+    || typeof deliveryAckToken !== 'string' || !/^[a-f0-9]{64}$/i.test(deliveryAckToken)) {
+    return res.status(400).json({ ok: false, error: 'Invalid delivery receipt.' })
   }
-
   try {
-    const store = admin.firestore()
-    const chatRef = store.doc(`directChats/${chatId}`)
-    const messageRef = store.doc(`directChats/${chatId}/messages/${messageId}`)
-    const [chatSnap, messageSnap] = await Promise.all([chatRef.get(), messageRef.get()])
-    if (!chatSnap.exists || !messageSnap.exists) return res.status(404).json({ ok: false, error: 'Message not found.' })
-    const members = chatSnap.data()?.members
-    if (!Array.isArray(members) || members.length !== 2 || !members.includes(sender.uid)) {
-      return res.status(403).json({ ok: false, error: 'You are not a member of this conversation.' })
-    }
-    const targetUid = members.find((uid) => uid !== sender.uid)
-    const message = messageSnap.data()
-    if (!targetUid || message.senderUid !== sender.uid) return res.status(403).json({ ok: false, error: 'Only the message sender can request its notification.' })
-    const expiresAt = message.expiresAt?.toMillis?.() || 0
-    const createdAt = message.createdAt?.toMillis?.() || 0
-    const now = Date.now()
-    if (!expiresAt || expiresAt <= now || !createdAt || now - createdAt > DIRECT_MESSAGE_RETENTION_MS) {
-      return res.status(410).json({ ok: false, error: 'This message has expired.' })
-    }
-
-    const [senderSnap, targetSnap] = await Promise.all([
-      store.doc(`users/${sender.uid}`).get(),
-      store.doc(`users/${targetUid}`).get(),
-    ])
-    if (!senderSnap.exists || !targetSnap.exists) return res.status(404).json({ ok: false, error: 'Conversation member not found.' })
-    const senderProfile = senderSnap.data()
-    const targetProfile = targetSnap.data()
-    if (senderProfile.banned) return res.status(403).json({ ok: false, error: 'This account cannot send notifications.' })
-    if (!(senderProfile.friendIds || []).includes(targetUid) || !(targetProfile.friendIds || []).includes(sender.uid)) {
-      return res.status(403).json({ ok: false, error: 'Direct messages require an accepted friendship.' })
-    }
-
-    const result = await sendPushToUser(
-      targetUid,
-      `dm:${chatId}:${messageId}`,
-      { title: `New message from @${String(senderProfile.username || 'friend').slice(0, 20)}`, body: directMessagePushExcerpt(message.text) },
-      { type: 'direct-message', fromUid: sender.uid, chatId, messageId, url: `./index.html#/messages/${encodeURIComponent(sender.uid)}` },
-    )
-    return res.json({ ok: true, ...result })
+    await directMessageReceiptLimiter.consume(String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 100))
+  } catch (limit) {
+    const retry = Math.max(1, Math.ceil(Number(limit?.msBeforeNext || 1000) / 1000))
+    res.set('Retry-After', String(retry))
+    return res.status(429).json({ ok: false, error: 'Too many delivery receipts. Please retry shortly.' })
+  }
+  try {
+    const result = await directMessageService.markChatDeliveredByToken(chatId, messageId, deliveryAckToken)
+    return res.json({ ok: true, delivered: !!result.deliveredAt })
   } catch (error) {
-    console.error('[push/direct-message]', error.code || error.message)
-    return res.status(500).json({ ok: false, error: 'Could not deliver the message notification.' })
+    const status = error?.dmCode === 'invalid-delivery-ack' ? 403
+      : ['message-missing', 'message-expired', 'thread-missing'].includes(error?.dmCode) ? 404
+        : 500
+    if (status >= 500) console.error('[push/direct-message/ack]', error?.code || error?.dmCode || error?.message)
+    return res.status(status).json({ ok: false, code: error?.dmCode || 'delivery-receipt-error', error: status < 500 ? error.message : 'Could not acknowledge message delivery.' })
   }
 })
 
@@ -1519,8 +1507,22 @@ const roomChatLimiter = new RateLimiterMemory({ points: 8, duration: 10, blockDu
 directMessageService = createDirectMessageService({
   admin,
   io,
+  isPushEnabledForFriend: async ({ senderUid, recipientUid }) => {
+    if (!admin || !senderUid || !recipientUid) return false
+    const store = admin.firestore()
+    const [tokenSnap, preferenceSnap] = await Promise.all([
+      store.collection('pushTokens').where('uid', '==', String(recipientUid)).limit(1).get(),
+      store.doc(`pushPreferences/${recipientUid}`).get(),
+    ])
+    const hasToken = tokenSnap.docs.some((item) => typeof item.data()?.token === 'string' && item.data().token.trim())
+    return hasToken && !shouldSuppressPushForMute(
+      { type: 'direct-message', fromUid: String(senderUid) },
+      preferenceSnap.exists ? preferenceSnap.data() : null,
+    )
+  },
   onMessageSaved: async (message) => {
-    if (!admin || !Array.isArray(message.members)) return
+    if (!admin || !Array.isArray(message.members) || !message.deliveryRequiresAck
+      || !message.deliveryAckToken || message.deliveredAt) return
     const targetUid = message.members.find((member) => member !== message.senderUid)
     if (!targetUid) return
     const store = admin.firestore()
@@ -1538,7 +1540,15 @@ directMessageService = createDirectMessageService({
       targetUid,
       `dm:${message.chatId}:${message.id}`,
       { title: `New message from @${String(sender.username || 'friend').slice(0, 20)}`, body: directMessagePushExcerpt(message.text) },
-      { type: 'direct-message', fromUid: message.senderUid, chatId: message.chatId, messageId: message.id, url: `./index.html#/messages/${encodeURIComponent(message.senderUid)}` },
+      {
+        type: 'direct-message',
+        fromUid: message.senderUid,
+        chatId: message.chatId,
+        messageId: message.id,
+        deliveryAckToken: message.deliveryAckToken,
+        deliveryAckUrl: `${SERVER_PUBLIC_URL}/push/direct-message/ack`,
+        url: `./index.html#/messages/${encodeURIComponent(message.senderUid)}`,
+      },
     )
   },
 })

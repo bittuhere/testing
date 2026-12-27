@@ -6,6 +6,7 @@
 // Messaging → Web Push certificates) and sets VITE_FIREBASE_VAPID_KEY.
 import CONFIG, { isFirebaseConfigured } from '../config.js'
 import { saveFcmToken } from './db.js'
+import { acknowledgeDirectMessagePush } from './push.js'
 
 export function pushSupported() {
   return !!(
@@ -53,9 +54,16 @@ export async function listenForForegroundPush() {
   ])
   if (!app) return () => {}
   return onMessage(getMessaging(app), async (payload) => {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return
     const data = payload.data || {}
     const type = data.type || ''
+    if (type === 'direct-message' && data.deliveryAckToken) {
+      void acknowledgeDirectMessagePush({
+        chatId: data.chatId,
+        messageId: data.messageId,
+        deliveryAckToken: data.deliveryAckToken,
+      }).catch((error) => console.warn('[fcm] foreground delivery receipt failed:', error?.message))
+    }
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
     const title = data.title || (type === 'direct-message' ? 'New friend message' : 'Arcade Hub')
     const body = data.body || (type === 'direct-message' ? 'New message' : 'You have a new Arcade Hub update.')
     const url = data.url || './index.html#/notifications'

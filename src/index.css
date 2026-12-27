@@ -1616,8 +1616,16 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-message-pending { color: #FFE08A; font: 700 .58rem var(--font-mono); }
 .direct-message.own .direct-message-meta strong { color: var(--accent); }
 .direct-message-meta time { font: 600 .59rem var(--font-mono); white-space: nowrap; }
+.direct-message-ticks { display:inline-flex; align-items:center; margin-left:-5px; color:#8290A3; line-height:0; }
+.direct-message-ticks.delivered { color:#A0AAB8; }
+.direct-message-ticks.read { color:#41C9F2; filter:drop-shadow(0 0 4px rgba(59,214,255,.26)); }
 .direct-message-seen { margin-right: 3px; color: var(--cyan); font: 800 .58rem var(--font-mono); letter-spacing: .04em; text-transform: uppercase; }
 .direct-message-bubble { max-width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 13px 13px 13px 4px; background: var(--panel-2); color: var(--text); font-size: .84rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.direct-message { touch-action:pan-y; -webkit-touch-callout:none; }
+.direct-message-timestamp-popover { display:flex; align-items:center; gap:8px; width:max-content; max-width:min(100%,360px); margin-top:3px; padding:6px 9px; border:1px solid var(--border-strong); border-radius:9px; background:var(--panel); color:var(--muted); box-shadow:0 8px 24px rgba(0,0,0,.32); font:650 .65rem var(--font-mono); }
+.direct-message-timestamp-popover time { overflow-wrap:anywhere; }
+.direct-message-timestamp-popover button { display:grid; width:22px; height:22px; flex:0 0 auto; place-items:center; border:1px solid var(--border); border-radius:6px; background:var(--panel-2); color:var(--muted); }
+.direct-message-timestamp-popover button:hover { color:var(--text); border-color:var(--cyan); }
 .direct-message.own .direct-message-bubble { border-color: rgba(255,180,0,.25); border-radius: 13px 13px 4px 13px; background: linear-gradient(145deg, #302711, #211c12); }
 .direct-form-error { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 7px 14px 0; color: #ffabab; font-size: .73rem; }
 .direct-form-error button { flex: 0 0 auto; padding: 4px 7px; border: 1px solid #78434b; border-radius: 7px; background: #361b20; color: #ffd0d0; font-size: .68rem; font-weight: 800; }

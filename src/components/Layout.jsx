@@ -257,7 +257,7 @@ export default function Layout({ children }) {
             <Link to="/privacy">Privacy policy</Link>
             <Link to="/terms">Terms of use</Link>
             <Link to="/license">Source license</Link>
-            <a href="./legal-document.html?doc=notices" target="_blank" rel="noopener noreferrer">Third-party notices</a>
+            <Link to="/third-party-notices">Third-party notices</Link>
           </nav>
         </div>
         <div className="container footer-ad"><AdUnit slot="homeTop" /></div>

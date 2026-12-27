@@ -1,7 +1,7 @@
 // Arcade Hub — one-to-one messages between accepted friends.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, BellOff, BellRing, MessageCircle, Search, Send, Users } from 'lucide-react'
+import { ArrowLeft, BellOff, BellRing, Check, CheckCheck, MessageCircle, Search, Send, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, listMutedDirectMessageSenders, setDirectMessagePushMuted } from '../services/db.js'
 import { pushSupported } from '../services/fcm.js'
@@ -15,6 +15,13 @@ function formatTime(value) {
   const date = new Date(value)
   return Number.isFinite(date.getTime())
     ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(date)
+    : ''
+}
+
+function formatExactTime(value) {
+  const date = new Date(value)
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
     : ''
 }
 
@@ -56,12 +63,14 @@ export default function DirectMessages() {
   const [muteSettingsError, setMuteSettingsError] = useState('')
   const [muteSaving, setMuteSaving] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
+  const [timestampMessageId, setTimestampMessageId] = useState(null)
   const feedRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
   const typingTimerRef = useRef(null)
   const typingActiveRef = useRef(false)
   const typingChatRef = useRef(null)
+  const longPressTimerRef = useRef(null)
 
   useEffect(() => {
     const syncPush = () => setPushEnabled(browserPushEnabled(profile?.uid))
@@ -168,6 +177,22 @@ export default function DirectMessages() {
     return () => stopTyping()
   }, [selectedChat?.id, stopTyping])
 
+  useEffect(() => {
+    if (!timestampMessageId) return undefined
+    const dismissOutside = (event) => {
+      if (event.target?.closest?.('.direct-message')?.dataset?.dmMessageId !== String(timestampMessageId)) {
+        setTimestampMessageId(null)
+      }
+    }
+    const dismissOnEscape = (event) => { if (event.key === 'Escape') setTimestampMessageId(null) }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [timestampMessageId])
+
   const selectedFriend = friends.find((friend) => friend.uid === friendUid) || null
   const selectedFriendOnline = selectedFriend
     ? (presenceByUid[selectedFriend.uid]?.online ?? !!selectedFriend.online)
@@ -181,20 +206,24 @@ export default function DirectMessages() {
     return map
   }, [chats, profile?.uid])
   const activeChat = chats.find((chat) => chat.id === selectedChat?.id) || selectedChat
-  const lastSeenOutgoingIndex = useMemo(() => {
+  const readThroughIndex = useMemo(() => {
     const receipt = activeChat?.readReceipts?.[selectedFriend?.uid]
     if (!receipt || !messages.length) return -1
-    let seenThroughIndex = messages.findIndex((message) => message.id === receipt.messageId)
-    if (seenThroughIndex < 0 && Number(receipt.messageAt) > 0) {
-      seenThroughIndex = messages.reduce((last, message, index) => (
-        Number(message.createdAt) <= Number(receipt.messageAt) ? index : last
-      ), -1)
-    }
-    for (let index = seenThroughIndex; index >= 0; index -= 1) {
-      if (messages[index].senderUid === profile?.uid) return index
+    const byId = messages.findIndex((message) => message.id === receipt.messageId)
+    if (byId >= 0) return byId
+    if (Number(receipt.messageAt) <= 0) return -1
+    // The timestamp-only fallback is strict: several messages can share one
+    // millisecond, so equality cannot prove that a later message was read.
+    return messages.reduce((last, message, index) => (
+      Number(message.createdAt) < Number(receipt.messageAt) ? index : last
+    ), -1)
+  }, [activeChat?.readReceipts, messages, selectedFriend?.uid])
+  const lastSeenOutgoingIndex = useMemo(() => {
+    for (let index = readThroughIndex; index >= 0; index -= 1) {
+      if (messages[index]?.senderUid === profile?.uid) return index
     }
     return -1
-  }, [activeChat?.readReceipts, messages, profile?.uid, selectedFriend?.uid])
+  }, [messages, profile?.uid, readThroughIndex])
 
   const sortedFriends = useMemo(() => [...friends].sort((a, b) => {
     const aTime = chatByFriend.get(a.uid)?.updatedAt || 0
@@ -210,6 +239,8 @@ export default function DirectMessages() {
     setMessages([])
     setChatError('')
     setDraft('')
+    setTimestampMessageId(null)
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
     if (!friendUid || friendsLoading || chatsOwnerUid !== profile?.uid) return undefined
     if (!selectedFriend) {
       setChatError('Direct messages are only available with accepted friends. Add this player from the Friends page first.')
@@ -263,9 +294,9 @@ export default function DirectMessages() {
 
   useEffect(() => {
     if (!selectedChat?.id || !profile?.uid || messagesLoading || chatError || !messages.length) return
-    const latest = messages[messages.length - 1]
-    if (!latest?.id || latest.pending) return
-    markDirectChatRead(selectedChat.id, latest.id).catch((error) => {
+    const latestIncoming = [...messages].reverse().find((message) => message.senderUid !== profile.uid)
+    if (!latestIncoming?.id || latestIncoming.pending) return
+    markDirectChatRead(selectedChat.id, latestIncoming.id).catch((error) => {
       console.warn('[messages] read receipt could not be updated:', error?.message)
     })
   }, [chatError, messages, messagesLoading, profile?.uid, selectedChat?.id])
@@ -429,14 +460,54 @@ export default function DirectMessages() {
                     )}
                     {messages.map((message, index) => {
                       const own = message.senderUid === profile?.uid
-                      const seen = own && index === lastSeenOutgoingIndex && !message.pending
+                      const read = own && index <= readThroughIndex
+                      const delivered = read || Number(message.deliveredAt) > 0
+                      const TickIcon = read || delivered ? CheckCheck : Check
+                      const tickLabel = read
+                        ? `Read by @${selectedFriend.username}`
+                        : delivered
+                          ? `Delivered to @${selectedFriend.username}`
+                          : 'Sent; waiting for the recipient app or service worker to acknowledge receipt'
+                      const seen = own && index === lastSeenOutgoingIndex && read
+                      const clearLongPress = () => {
+                        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current)
+                        longPressTimerRef.current = null
+                      }
                       return (
-                        <article key={message.id} className={`direct-message${own ? ' own' : ''}`}>
+                        <article
+                          key={message.id}
+                          data-dm-message-id={message.id}
+                          className={`direct-message${own ? ' own' : ''}`}
+                          title="Right-click or press and hold for the full timestamp"
+                          onContextMenu={(event) => {
+                            event.preventDefault()
+                            clearLongPress()
+                            setTimestampMessageId(message.id)
+                          }}
+                          onTouchStart={() => {
+                            clearLongPress()
+                            longPressTimerRef.current = setTimeout(() => setTimestampMessageId(message.id), 520)
+                          }}
+                          onTouchMove={clearLongPress}
+                          onTouchEnd={clearLongPress}
+                          onTouchCancel={clearLongPress}
+                        >
                           {!own && <Avatar name={message.senderName} color={message.avatarColor} size={30} role={selectedFriend?.role} />}
                           <div className="direct-message-body">
-                            <div className="direct-message-meta"><strong>{own ? 'You' : `@${message.senderName}`}</strong>{own && message.pending && <small className="direct-message-pending">Saving…</small>}<time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time></div>
+                            <div className="direct-message-meta">
+                              <strong>{own ? 'You' : `@${message.senderName}`}</strong>
+                              {own && message.pending && <small className="direct-message-pending">Saving…</small>}
+                              <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time>
+                              {own && <span className={`direct-message-ticks${read ? ' read' : delivered ? ' delivered' : ' sent'}`} aria-label={tickLabel} title={tickLabel}><TickIcon size={15} strokeWidth={2.5} /></span>}
+                            </div>
                             <p className="direct-message-bubble">{message.text}</p>
                             {seen && <small className="direct-message-seen" aria-label={`Seen by @${selectedFriend.username}`}>Seen</small>}
+                            {timestampMessageId === message.id && (
+                              <div className="direct-message-timestamp-popover" role="status">
+                                <time dateTime={new Date(message.createdAt).toISOString()}>{formatExactTime(message.createdAt)}</time>
+                                <button type="button" onClick={() => setTimestampMessageId(null)} aria-label="Hide timestamp"><X size={13} /></button>
+                              </div>
+                            )}
                           </div>
                         </article>
                       )

@@ -20,6 +20,7 @@ import About from './pages/About.jsx'
 import Privacy from './pages/Privacy.jsx'
 import Terms from './pages/Terms.jsx'
 import License from './pages/License.jsx'
+import ThirdPartyNotices from './pages/ThirdPartyNotices.jsx'
 import Login from './pages/Login.jsx'
 import Signup from './pages/Signup.jsx'
 import CompleteProfile from './pages/CompleteProfile.jsx'
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
         <Route path="/license" element={<License />} />
+        <Route path="/third-party-notices" element={<ThirdPartyNotices />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/complete-profile" element={<CompleteProfile />} />

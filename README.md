@@ -21,9 +21,10 @@ npm install
 npm run dev        # or: npm run build && npm run preview
 ```
 
-With no Firebase credentials the app runs in **Local Demo Mode** — every feature works, data is
-stored in your browser (localStorage). You can sign up, play, compete, open Fair Copies'
-Drive browser and visit `/#/admin` (operator = `anurag`).
+With no Firebase credentials the app runs in **Local Demo Mode** — demo data is stored in your browser
+(localStorage). You can sign up, play, compete, and open Fair Copies' Drive browser. Usernames never
+create privileged roles; the admin console requires an explicitly trusted role and is not unlocked by
+a special demo username.
 
 ## Production deployment (GitHub Pages)
 
@@ -59,10 +60,12 @@ Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io
    bans before chat history, writes, typing or presence. The server writes 15-day message expiries;
    the Admin cleanup sweep deletes expired records on Spark. Regular members read only their targeted
    private notices; viewer-and-higher roles can inspect admin history, admins may message members and
-   viewers, and only operators can broadcast globally. Profile creation is atomic through the server:
-   the first Firestore profile requires the server-only `OPERATOR_CODE`, and client writes cannot
-   forge roles, bans, verification or online-presence fields. Server admin routes enforce the role
-   hierarchy and last-operator guard. The retired public-chat collection and unclassified Pac-Man
+   viewers, and only operators can broadcast globally. Profile creation and role assignment are
+   server-owned: usernames never grant privileges, and client writes cannot forge roles, bans,
+   verification or online-presence fields. The first successful signup that submits the one-time
+   server bootstrap code receives operator status even if ordinary profiles already exist. Server
+   admin routes enforce the role hierarchy and protect the bootstrap claimant from demotion. The
+   retired public-chat collection and unclassified Pac-Man
    board are unavailable. Pac-Man leaderboard writes must match one of eight mode/difficulty
    categories and declare a Stage 1, non-revived ranked run. Score metadata checks do not prove
    gameplay; browser-reported scores are not cheat-proof.
@@ -74,9 +77,11 @@ Confirm repository Settings → Pages shows exactly `https://bittuhere.github.io
    Socket.IO; without Admin credentials, Firebase-mode DMs/presence are deliberately unavailable.
    The same service account verifies legacy passwords (`POST /verify-password`) without exposing
    `secrets`, completes profiles through `/registration/complete`, and authorizes `/admin/*` routes
-   from the current Firestore role. Set `OPERATOR_CODE` only in Render to bootstrap the first profile;
-   it is never shipped to the browser. SHA-1 migration is attempted only after Firebase Auth accepts
-   the password; reset completion likewise requires a fresh password-provider session before syncing
+   from the current Firestore role. Each server boot generates a fresh 40-character one-time
+   bootstrap code and prints it to Render logs while the claim is open; no code environment variable
+   is needed, and the secret is never returned by an API or shipped to the browser. Use the optional
+   signup field to claim the permanent operator role. SHA-1 migration is attempted only after Firebase
+   Auth accepts the password; reset completion likewise requires a fresh password-provider session before syncing
    the SHA-256 digest. The server also sends opted-in FCM friend-message, operator-broadcast and
    game-invite pushes. Persistent per-player/global push caps add cooldown during bursts. The bounded DM write-behind
    queue is tuned for Render's 512 MiB free instance: defaults are 4 MiB/400 queued messages plus a

@@ -22,6 +22,35 @@ function getNotificationAction(type, data) {
   return { action: 'open-arcade', title: 'Open Arcade Hub' }
 }
 
+function acknowledgeDirectMessageReceipt(data) {
+  if (data.type !== 'direct-message' || !data.chatId || !data.messageId
+    || !/^[a-f0-9]{64}$/i.test(String(data.deliveryAckToken || '')) || !data.deliveryAckUrl) {
+    return Promise.resolve()
+  }
+  var endpoint
+  try { endpoint = new URL(data.deliveryAckUrl) } catch (_) { return Promise.resolve() }
+  if (endpoint.protocol !== 'https:') return Promise.resolve()
+  var controller = new AbortController()
+  var timer = setTimeout(function () { controller.abort() }, 5000)
+  return fetch(endpoint.href, {
+    method: 'POST',
+    mode: 'cors',
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chatId: data.chatId,
+      messageId: data.messageId,
+      deliveryAckToken: data.deliveryAckToken,
+    }),
+    signal: controller.signal,
+  }).then(function (response) {
+    if (!response.ok) console.warn('[firebase-messaging-sw] Delivery receipt was not accepted:', response.status)
+  }).catch(function (err) {
+    console.warn('[firebase-messaging-sw] Delivery receipt could not reach the server:', err && err.name || 'network-error')
+  }).finally(function () { clearTimeout(timer) })
+}
+
 try {
   firebase.initializeApp(firebaseConfig)
   var messaging = firebase.messaging()
@@ -68,7 +97,9 @@ try {
     if (typeof Notification !== 'undefined' && Number(Notification.maxActions) > 0) {
       options.actions = [action]
     }
-    return self.registration.showNotification(title, options)
+    var notificationPromise = self.registration.showNotification(title, options)
+    var receiptPromise = acknowledgeDirectMessageReceipt(data)
+    return Promise.all([notificationPromise, receiptPromise]).then(function () { return undefined })
   })
 
   self.addEventListener('notificationclick', function (event) {

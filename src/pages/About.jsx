@@ -30,7 +30,7 @@ export default function About() {
         </ul>
 
         <h2>Who runs it</h2>
-        <p>Arcade Hub is operated by <strong>bittuhere</strong>. Every admin action, broadcast and moderation decision traces back to this operator account. Reach out any time — <Link to="/contact">the contact form</Link> goes straight to the operator&apos;s inbox.</p>
+        <p>Arcade Hub is built and maintained by <strong>bittuhere</strong>. Administrative actions are performed by accounts with trusted roles; a username is only a display name and never grants operator access. Reach out any time — <Link to="/contact">the contact form</Link> goes straight to the operator&apos;s inbox.</p>
 
         <h2>The road ahead</h2>
         <p>More ranked games, seasonal tournaments, richer profiles and tighter friend integrations are on the board. Ship fast, break no scores.</p>

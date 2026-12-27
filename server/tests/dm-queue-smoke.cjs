@@ -95,7 +95,7 @@ function makeSocket(uid, username) {
   return socket
 }
 
-function loadService(env, holdFirstCommit = false) {
+function loadService(env, holdFirstCommit = false, pushEnabled = false) {
   for (const key of QUEUE_ENV_KEYS) {
     if (Object.prototype.hasOwnProperty.call(env, key)) process.env[key] = String(env[key])
     else delete process.env[key]
@@ -108,6 +108,7 @@ function loadService(env, holdFirstCommit = false) {
   const service = createDirectMessageService({
     admin: fake.admin,
     io,
+    isPushEnabledForFriend: async () => pushEnabled,
     logger: { error() {}, warn() {}, info() {} },
   })
   const socket = makeSocket('alice', 'alice')
@@ -175,15 +176,32 @@ async function finish(loaded) {
   assert.deepEqual(chunkTest.commits.map((batch) => batch.writes.length), [50, 50, 20])
   assert.ok(chunkTest.commits.every((batch) => batch.writes.length <= 50))
 
-  // Graceful shutdown: one message below the periodic flush threshold is still persisted.
+  // Recipients without registered push still must acknowledge over the live
+  // app socket; FCM configuration never selects a pre-delivered tick state.
   const shutdownTest = loadService({ ...common, DM_PENDING_MAX_MESSAGES: 400, DM_PENDING_MAX_BYTES: 4194304 }, false)
-  assert.equal((await send(shutdownTest.socket, 'shutdown-flush')).ok, true)
+  const shutdownPeer = makeSocket('bobby', 'bobby')
+  shutdownTest.service.attachSocket(shutdownPeer)
+  const shutdownMessage = await send(shutdownTest.socket, 'shutdown-flush')
+  assert.equal(shutdownMessage.ok, true)
+  assert.equal(shutdownMessage.message.deliveryRequiresAck, true, 'every message requires recipient acknowledgement')
+  assert.equal(shutdownMessage.message.deliveredAt, 0, 'sending to the server alone remains one gray tick')
+  assert.equal(Object.hasOwn(shutdownMessage.message, 'deliveryAckToken'), false, 'socket message does not expose a push capability')
   assert.equal(shutdownTest.service.stats().pendingMessages, 1)
   assert.equal(shutdownTest.commits.length, 0)
+  const socketDeliveryHandler = shutdownPeer.handlers.get('dm:delivered')
+  let socketDeliveryResult
+  await socketDeliveryHandler({ chatId: shutdownMessage.message.chatId, messageIds: [shutdownMessage.message.id] }, (value) => { socketDeliveryResult = value })
+  assert.equal(socketDeliveryResult?.ok, true)
+  assert.equal(socketDeliveryResult.deliveredCount, 1)
+  assert.ok(shutdownTest.events.some((event) => event.event === 'dm:delivery' && event.payload.messageId === shutdownMessage.message.id))
   const shutdownResult = await shutdownTest.service.flushOnShutdown(2000)
   assert.equal(shutdownResult.flushed, true)
   assert.equal(shutdownResult.pendingMessages, 0)
-  assert.deepEqual(shutdownTest.commits.map((batch) => batch.writes.length), [1])
+  assert.deepEqual(shutdownTest.commits.map((batch) => batch.writes.length), [1, 0])
+  assert.equal(shutdownTest.commits[1].updates.length, 1, 'the queued recipient receipt must be applied after the message commit')
+  const socketDeliveredStored = shutdownTest.docs.get(`directChats/${shutdownMessage.message.chatId}/messages/${shutdownMessage.message.id}`)
+  assert.equal(socketDeliveredStored.deliveryRequiresAck, true)
+  assert.ok(socketDeliveredStored.deliveredAt instanceof Date, 'socket acknowledgement received before persistence is flushed')
 
   // A recipient opening the thread writes a durable read cursor and sends the
   // updated receipt to both participants' conversation lists.
@@ -216,5 +234,31 @@ async function finish(loaded) {
     && event.payload.readReceipts?.bobby?.messageId === newest.message.id), 'sender inbox receives the updated seen receipt')
   await receiptTest.service.flushOnShutdown(2000)
 
-  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, durable read receipts, and monotonic cursor ordering.`)
+  // Push-enabled recipients start at one gray tick; an authenticated app
+  // acknowledgement advances to delivered and is persisted without exposing
+  // the service-worker capability token to either socket participant.
+  const deliveryTest = loadService({ ...common, DM_PENDING_MAX_MESSAGES: 400, DM_PENDING_MAX_BYTES: 4194304 }, false, true)
+  const deliveryPeer = makeSocket('bobby', 'bobby')
+  deliveryTest.service.attachSocket(deliveryPeer)
+  const queuedPushMessage = await send(deliveryTest.socket, 'push-ack-test')
+  assert.equal(queuedPushMessage.ok, true)
+  assert.equal(queuedPushMessage.message.deliveryRequiresAck, true)
+  assert.equal(queuedPushMessage.message.deliveredAt, 0)
+  assert.equal(Object.hasOwn(queuedPushMessage.message, 'deliveryAckToken'), false, 'client message payload must not expose the receipt capability')
+  const deliveredHandler = deliveryPeer.handlers.get('dm:delivered')
+  assert.equal(typeof deliveredHandler, 'function')
+  let deliveryResult
+  await deliveredHandler({ chatId: queuedPushMessage.message.chatId, messageIds: [queuedPushMessage.message.id] }, (value) => { deliveryResult = value })
+  assert.equal(deliveryResult?.ok, true)
+  assert.equal(deliveryResult.deliveredCount, 1)
+  assert.ok(deliveryTest.events.some((event) => event.event === 'dm:delivery' && event.payload.messageId === queuedPushMessage.message.id))
+  await deliveryTest.service.flushPending('delivery-test')
+  const storedPushMessage = deliveryTest.docs.get(`directChats/${queuedPushMessage.message.chatId}/messages/${queuedPushMessage.message.id}`)
+  assert.equal(storedPushMessage.deliveryRequiresAck, true)
+  assert.ok(storedPushMessage.deliveredAt instanceof Date, 'an acknowledgement received before persistence must be durably flushed')
+  assert.match(storedPushMessage.deliveryAckTokenHash, /^[a-f0-9]{64}$/i)
+  assert.equal(Object.hasOwn(storedPushMessage, 'deliveryAckToken'), false, 'Firestore stores only the token hash')
+  await deliveryTest.service.flushOnShutdown(2000)
+
+  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, push delivery acknowledgements, durable read receipts, and monotonic cursor ordering.`)
 })().catch((error) => { console.error(error); process.exitCode = 1 })

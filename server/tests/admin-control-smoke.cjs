@@ -102,7 +102,9 @@ class FakeStore {
   }
 }
 
-function fixture({ operatorCode = 'exact-secret-code' } = {}) {
+const BOOTSTRAP_TEST_CODE = '0123456789abcdef0123456789abcdef01234567'
+
+function fixture({ operatorCode = BOOTSTRAP_TEST_CODE } = {}) {
   const store = new FakeStore()
   const authUsers = new Map()
   let generated = 0
@@ -130,31 +132,58 @@ async function rejectsCode(promise, code) {
 }
 
 async function main() {
-  // Orphan Auth users do not count; Firestore profile documents decide the gate.
+  // The one-time code remains claimable when existing Arcade Hub profiles are
+  // present. A normal signup does not consume it; the first signup that submits
+  // the valid 40-character code becomes the protected bootstrap operator.
+  assert.equal(BOOTSTRAP_TEST_CODE.length, 40)
   const gate = fixture()
   gate.authUsers.set('orphan-auth', { uid: 'orphan-auth', email: 'orphan@example.com', emailVerified: true })
+  gate.authUsers.set('existing-member-auth', { uid: 'existing-member-auth', email: 'member@example.com', emailVerified: true })
   assert.deepEqual(await gate.control.registrationStatus(), { needsOperatorCode: true, operatorCodeConfigured: true })
   await rejectsCode(gate.control.completeRegistration({ uid: 'orphan-auth', email: 'orphan@example.com', username: 'first_player', operatorCode: 'wrong' }), 'invalid-operator-code')
   assert.equal(gate.store.docs.has('users/orphan-auth'), false)
-  const first = await gate.control.completeRegistration({ uid: 'orphan-auth', email: 'orphan@example.com', username: 'first_player', operatorCode: 'exact-secret-code' })
+  const regularSignup = await gate.control.completeRegistration({ uid: 'existing-member-auth', email: 'member@example.com', username: 'existing_member', operatorCode: '' })
+  assert.equal(regularSignup.role, 'member')
+  assert.equal((await gate.control.registrationStatus()).needsOperatorCode, true, 'a standard signup must not consume the bootstrap code')
+  const first = await gate.control.completeRegistration({ uid: 'orphan-auth', email: 'orphan@example.com', username: 'first_player', operatorCode: BOOTSTRAP_TEST_CODE })
   assert.equal(first.role, 'operator')
   assert.equal(gate.store.docs.get('users/orphan-auth').role, 'operator')
-  assert.equal(JSON.stringify(first).includes('exact-secret-code'), false)
+  assert.equal(JSON.stringify(first).includes(BOOTSTRAP_TEST_CODE), false)
+  assert.deepEqual(await gate.control.registrationStatus(), { needsOperatorCode: false, operatorCodeConfigured: true })
 
   gate.authUsers.set('second-auth', { uid: 'second-auth', email: 'second@example.com', emailVerified: true })
+  await rejectsCode(gate.control.completeRegistration({ uid: 'second-auth', email: 'second@example.com', username: 'second_player', operatorCode: BOOTSTRAP_TEST_CODE }), 'operator-code-used')
   const second = await gate.control.completeRegistration({ uid: 'second-auth', email: 'second@example.com', username: 'second_player', operatorCode: '' })
   assert.equal(second.role, 'member')
 
-  // Two simultaneous profile creations produce at most one bootstrap operator.
+  // A legacy username is ordinary text in both role resolution and signup.
+  const usernames = fixture()
+  assert.equal(usernames.control.roleOf({ username: 'anurag' }), 'member')
+  usernames.authUsers.set('legacy-name-auth', { uid: 'legacy-name-auth', email: 'name@example.com' })
+  const legacyNamedSignup = await usernames.control.completeRegistration({ uid: 'legacy-name-auth', email: 'name@example.com', username: 'bittuhere', operatorCode: '' })
+  assert.equal(legacyNamedSignup.role, 'member')
+
+  // A legacy marker written by the former migration path does not block the
+  // new first-code claimant when the old marker never identified an operator.
+  const migrated = fixture()
+  migrated.store.docs.set('system/registrationBootstrap', { state: 'complete', claimedUid: 'legacy-existing-users' })
+  migrated.store.docs.set('users/old-profile', { uid: 'old-profile', username: 'old_player', role: 'member' })
+  migrated.authUsers.set('new-claimant', { uid: 'new-claimant', email: 'claim@example.com' })
+  assert.equal((await migrated.control.registrationStatus()).needsOperatorCode, true)
+  const migratedClaim = await migrated.control.completeRegistration({ uid: 'new-claimant', email: 'claim@example.com', username: 'new_claimant', operatorCode: BOOTSTRAP_TEST_CODE })
+  assert.equal(migratedClaim.role, 'operator')
+
+  // Simultaneous code submissions can only establish one permanent operator.
   const concurrent = fixture()
   concurrent.authUsers.set('race-a', { uid: 'race-a', email: 'a@example.com' })
   concurrent.authUsers.set('race-b', { uid: 'race-b', email: 'b@example.com' })
   const race = await Promise.allSettled([
-    concurrent.control.completeRegistration({ uid: 'race-a', email: 'a@example.com', username: 'racer_one', operatorCode: 'exact-secret-code' }),
-    concurrent.control.completeRegistration({ uid: 'race-b', email: 'b@example.com', username: 'racer_two', operatorCode: '' }),
+    concurrent.control.completeRegistration({ uid: 'race-a', email: 'a@example.com', username: 'racer_one', operatorCode: BOOTSTRAP_TEST_CODE }),
+    concurrent.control.completeRegistration({ uid: 'race-b', email: 'b@example.com', username: 'racer_two', operatorCode: BOOTSTRAP_TEST_CODE }),
   ])
   assert.equal([...concurrent.store.docs.entries()].filter(([key, value]) => key.startsWith('users/') && value.role === 'operator').length, 1)
-  assert.ok(race.some((result) => result.status === 'fulfilled'))
+  assert.equal(race.filter((result) => result.status === 'fulfilled').length, 1)
+  assert.equal(race.filter((result) => result.status === 'rejected').length, 1)
 
   // Admin rank: can moderate/assign lower roles, cannot control peer or higher roles.
   const roles = fixture()
@@ -163,14 +192,15 @@ async function main() {
   roles.store.docs.set('users/viewer', { uid: 'viewer', username: 'observer', role: 'viewer' })
   roles.store.docs.set('users/member', { uid: 'member', username: 'player_one', role: 'member' })
   roles.store.docs.set('users/peer-admin', { uid: 'peer-admin', username: 'other_admin', role: 'admin' })
+  roles.store.docs.set('system/registrationBootstrap', { state: 'complete', claimedUid: 'op', claimedUsername: 'root_operator' })
   roles.store.docs.set('usernames/root_operator', { uid: 'op' })
   const promoted = await roles.control.setRole({ actorUid: 'admin', targetUid: 'member', role: 'viewer' })
   assert.equal(promoted.role, 'viewer')
   await rejectsCode(roles.control.setRole({ actorUid: 'admin', targetUid: 'member', role: 'admin' }), 'role-hierarchy')
   await rejectsCode(roles.control.setRole({ actorUid: 'admin', targetUid: 'peer-admin', role: 'member' }), 'role-hierarchy')
   await rejectsCode(roles.control.setBanned({ actorUid: 'admin', targetUid: 'peer-admin', banned: true }), 'role-hierarchy')
-  await rejectsCode(roles.control.setRole({ actorUid: 'op', targetUid: 'op', role: 'member' }), 'last-operator-guard')
-  await rejectsCode(roles.control.deleteUser({ actorUid: 'op', targetUid: 'op' }), 'last-operator-guard')
+  await rejectsCode(roles.control.setRole({ actorUid: 'admin', targetUid: 'op', role: 'member' }), 'bootstrap-operator-protected')
+  await rejectsCode(roles.control.deleteUser({ actorUid: 'op', targetUid: 'op' }), 'bootstrap-operator-protected')
 
   // Timestamp edits change visible ts, while immutable createdAt and read receipts remain intact.
   roles.store.docs.set('notifications/n1', { scope: 'private', targets: ['member'], ts: 2000, createdAt: 1000, expiresAt: 9000, deliveryAgeAnchor: 1000, readBy: ['member'] })
@@ -223,9 +253,18 @@ async function main() {
   assert.match(rules, /match \/secrets\/\{uid\}[\s\S]*?allow read, write: if false/)
   assert.match(rules, /match \/users\/\{uid\}[\s\S]*?allow create: if false/)
   assert.match(rules, /function roleRank\(role\)/)
+  assert.doesNotMatch(rules, /legacyOperatorUid|usernames\/anurag|usernames\/bittuhere/)
+  const serverAdminSource = fs.readFileSync(path.join(__dirname, '..', 'admin-control.js'), 'utf8')
+  assert.doesNotMatch(serverAdminSource, /legacyOperatorSet|DEFAULT_LEGACY_OPERATORS|process\.env\.OPERATOR_CODE/)
+  const serverEntrypoint = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')
+  assert.match(serverEntrypoint, /crypto\.randomBytes\(20\)\.toString\('hex'\)/, 'the server generates a 40-character one-time bootstrap code')
+  assert.ok(serverEntrypoint.includes('One-time operator signup code (40 characters; enter during signup)'), 'the unclaimed bootstrap code is written to server logs')
+  const registrationStatusRoute = serverEntrypoint.match(/app\.get\('\/registration\/status',[\s\S]*?\n\}\)/)?.[0] || ''
+  assert.ok(registrationStatusRoute, 'registration status route must exist')
+  assert.doesNotMatch(registrationStatusRoute, /OPERATOR_BOOTSTRAP_CODE/, 'the one-time secret must not be returned by a client endpoint')
   assert.match(rules, /contentEditedAt/)
   assert.match(rules, /resource\.data\.get\('type', ''\) != 'invite'/)
-  console.log('Admin-control smoke passed: bootstrap gate, concurrent first profile, rank checks, operator guard, immutable notification time, protected content edits, invite exclusion, legacy restore, and sensitive-rule guards.')
+  console.log('Admin-control smoke passed: optional one-time bootstrap-code claim with existing users, server-generated/logged 40-character code, username-neutral roles, concurrent claims, immutable bootstrap operator, rank checks, notification protections, legacy restore, and sensitive-rule guards.')
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

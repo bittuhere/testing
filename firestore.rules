@@ -11,9 +11,9 @@ rules_version = '2';
 //    split public/private profiles before a big public launch.
 //  - `usernames/{name}` is publicly readable (signup availability checks) and
 //    contains only { uid, createdAt }. Doc ids are `^[a-z0-9_]{3,20}$`.
-//  - The operator (usernames `anurag` / `bittuhere`) is resolved via the usernames
-//    collection - no custom claims required. exists() guards are used so a MISSING
-//    operator doc never breaks rule evaluation for everyone else.
+//  - Operator authority comes only from the server-created profile role. The
+//    first signup to submit the one-time server bootstrap code claims that role;
+//    usernames never grant privileges.
 //  - Direct-chat metadata, history, typing and presence are handled only by the
 //    authenticated Render Socket.IO service; browser clients cannot access DM docs.
 //  - Notifications are recipient-scoped; viewers may inspect them. Clients can
@@ -78,18 +78,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
-    function legacyOperatorUid(uid) {
-      return (exists(/databases/$(database)/documents/usernames/anurag)
-          && get(/databases/$(database)/documents/usernames/anurag).data.uid == uid)
-        || (exists(/databases/$(database)/documents/usernames/bittuhere)
-          && get(/databases/$(database)/documents/usernames/bittuhere).data.uid == uid);
-    }
-
     function userRole(uid) {
-      return legacyOperatorUid(uid) ? 'operator'
-        : (exists(profilePath(uid))
-          ? get(profilePath(uid)).data.get('role', 'member')
-          : 'member');
+      return exists(profilePath(uid))
+        ? get(profilePath(uid)).data.get('role', 'member')
+        : 'member';
     }
 
     function roleRank(role) {

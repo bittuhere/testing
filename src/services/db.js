@@ -44,13 +44,12 @@ const ROLE_LEVEL = Object.freeze({ member: 0, viewer: 1, admin: 2, operator: 3 }
 const validRole = (value) => Object.hasOwn(ROLE_LEVEL, String(value || '').toLowerCase())
 const profileRole = (cur) => {
   if (!cur) return 'member'
-  if (CONFIG.operators.includes(normalizeUsername(cur.username || ''))) return 'operator'
   const role = String(cur.role || '').toLowerCase()
   return validRole(role) ? role : 'member'
 }
 const roleAtLeast = (role, minimum) => (ROLE_LEVEL[role] ?? -1) >= (ROLE_LEVEL[minimum] ?? 99)
 
-/** Operator check that also honours CONFIG.operators (covers legacy accounts without role set). */
+/** Operator authority is profile-role based; usernames never grant privileges. */
 const isOperatorProfile = (cur) => !!cur && profileRole(cur) === 'operator'
 
 /** Authenticated HTTP bridge to the trusted Arcade Hub server. */
@@ -216,7 +215,7 @@ function buildProfile({ uid: uid_, username, email, provider }) {
   // intentionally omit role, ban, verification and presence fields: those may
   // only be derived from trusted policy or written by the authenticated server.
   if (!isFirebaseConfigured) Object.assign(profile, {
-    role: CONFIG.operators.includes(profile.username) ? 'operator' : 'member',
+    role: 'member',
     banned: false,
     verified: true,
     online: false,
@@ -257,7 +256,7 @@ export async function signUpWithEmail({ username, email, password, operatorCode 
   }
 
   // Firebase Auth owns credentials; the authenticated server atomically creates
-  // the profile and username, enforcing the first-profile OPERATOR_CODE gate.
+  // the profile and username, enforcing the one-time bootstrap-code claim.
   let cred
   try {
     cred = await createUserWithEmailAndPassword(auth, em, password)
@@ -1022,6 +1021,8 @@ function normalizeDirectMessage(id, data) {
     expiresAt: toMillis(data.expiresAt) || createdAt + DIRECT_MESSAGE_RETENTION_MS,
     pending: data.pending === true,
     flagged: data.flagged === true,
+    deliveryRequiresAck: data.deliveryRequiresAck === true,
+    deliveredAt: toMillis(data.deliveredAt),
   }
 }
 
@@ -1212,7 +1213,21 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
   let active = true
   let socket = null
   let initialized = false
+  let currentUid = ''
   let messageMap = new Map()
+  const deliveryAcked = new Set()
+  const acknowledgeMessages = (items) => {
+    if (!active || !socket?.connected || !currentUid) return
+    const ids = [...new Set((Array.isArray(items) ? items : [items])
+      .filter((message) => message && message.deliveryRequiresAck && !message.deliveredAt
+        && String(message.senderUid || '') !== currentUid && message.id && !deliveryAcked.has(String(message.id)))
+      .map((message) => String(message.id)))].slice(0, 50)
+    if (!ids.length) return
+    ids.forEach((id) => deliveryAcked.add(id))
+    socket.emit('dm:delivered', { chatId: String(chatId), messageIds: ids }, (response) => {
+      if (!response?.ok) ids.forEach((id) => deliveryAcked.delete(id))
+    })
+  }
   const publish = () => {
     const at = now()
     for (const [id, item] of messageMap) {
@@ -1229,6 +1244,16 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
     const message = normalizeDirectMessage(payload.id, payload)
     if (!isDirectMessageFresh(message)) return
     messageMap.set(message.id, message)
+    publish()
+    acknowledgeMessages(message)
+  }
+  const onDelivery = (payload) => {
+    if (String(payload?.chatId || '') !== String(chatId)) return
+    const id = String(payload?.messageId || '')
+    const message = messageMap.get(id)
+    if (!message) return
+    messageMap.set(id, { ...message, deliveredAt: Number(payload.deliveredAt) || now() })
+    deliveryAcked.delete(id)
     publish()
   }
   const onSaved = (payload) => {
@@ -1251,23 +1276,30 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
     if (!active) return
     if (!response?.ok) throw socketResponseError(response, 'Messages could not be loaded. Please retry.')
     messageMap = new Map()
+    const incoming = []
     for (const item of response.messages || []) {
       const message = normalizeDirectMessage(item.id, item)
-      if (isDirectMessageFresh(message)) messageMap.set(message.id, message)
+      if (!isDirectMessageFresh(message)) continue
+      messageMap.set(message.id, message)
+      if (message.deliveryRequiresAck && !message.deliveredAt && message.senderUid !== currentUid) incoming.push(message)
     }
     publish()
+    acknowledgeMessages(incoming)
   }
   const onConnect = () => {
     if (initialized) void loadMessages().catch((error) => { if (active) onError(error) })
   }
   const onDisconnect = () => {
+    deliveryAcked.clear()
     if (active) onError(err('The chat connection dropped. Reconnecting… your messages will refresh automatically.'))
   }
   const start = async () => {
     const profile = await thisGetCurrent()
     if (!active || !profile) return
+    currentUid = String(profile.uid || '')
     socket = currentSocket(profile)
     socket.on('dm:message', acceptMessage)
+    socket.on('dm:delivery', onDelivery)
     socket.on('dm:message:saved', onSaved)
     socket.on('dm:message:expired', onExpired)
     socket.on('dm:typing', onTypingEvent)
@@ -1280,6 +1312,7 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
     active = false
     if (socket) {
       socket.off('dm:message', acceptMessage)
+      socket.off('dm:delivery', onDelivery)
       socket.off('dm:message:saved', onSaved)
       socket.off('dm:message:expired', onExpired)
       socket.off('dm:typing', onTypingEvent)

@@ -80,8 +80,24 @@ function normalizeMessage(id, chatId, data, now = Date.now()) {
     expiresAt,
     pending: !!data.pending,
     flagged: !!data.flagged,
+    deliveryRequiresAck: data.deliveryRequiresAck === true,
+    deliveredAt: toMillis(data.deliveredAt),
     fresh: expiresAt > now && createdAt > now - RETENTION_MS,
   }
+}
+
+function clientMessage(message) {
+  const { deliveryAckToken, deliveryAckTokenHash, deliveryAckTokenExpiresAt, ...safe } = message || {}
+  return safe
+}
+
+function matchesDeliveryAckToken(token, expectedHash) {
+  const value = String(token || '')
+  const hash = String(expectedHash || '')
+  if (!/^[a-f0-9]{64}$/i.test(value) || !/^[a-f0-9]{64}$/i.test(hash)) return false
+  const actual = crypto.createHash('sha256').update(value).digest()
+  const expected = Buffer.from(hash, 'hex')
+  return expected.length === actual.length && crypto.timingSafeEqual(actual, expected)
 }
 
 function asSocketError(error, fallback = 'The friends chat service could not complete that request.') {
@@ -98,7 +114,7 @@ function dmError(code, message) {
   return error
 }
 
-function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logger = console }) {
+function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPushEnabledForFriend = async () => false, logger = console }) {
   const enabled = !!(admin && io)
   const store = enabled ? admin.firestore() : null
   const pending = []
@@ -235,7 +251,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
 
     const previous = entry.get(message.id)
     if (previous) hotCacheBytes -= Buffer.byteLength(JSON.stringify(previous), 'utf8')
-    const copy = { ...message }
+    const copy = clientMessage(message)
     delete copy.fresh
     entry.set(copy.id, copy)
     hotCacheBytes += Buffer.byteLength(JSON.stringify(copy), 'utf8')
@@ -311,7 +327,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
   }
 
   function pendingForChat(chatId) {
-    return pending.filter((item) => item.message.chatId === chatId).map((item) => ({ ...item.message, fresh: true }))
+    return pending.filter((item) => item.message.chatId === chatId).map((item) => ({ ...clientMessage(item.message), fresh: true }))
   }
 
   function pruneExpiredPending(at = Date.now()) {
@@ -410,6 +426,16 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
           chunk = buildChunk().chunk
           if (!chunk.length) return true
           await commitChunk(chunk)
+          const queuedAcks = chunk.filter((item) => item.message.deliveryRequiresAck && item.message.deliveredAt > 0)
+          if (queuedAcks.length) {
+            const receiptBatch = store.batch()
+            for (const item of queuedAcks) {
+              receiptBatch.update(store.doc(`directChats/${item.message.chatId}/messages/${item.message.id}`), {
+                deliveredAt: timestamp(item.message.deliveredAt),
+              })
+            }
+            await receiptBatch.commit()
+          }
         } catch (error) {
           logger.error(`[dm-cache] ${reason} flush failed; retaining ${pending.length} queued message(s):`, error?.code || error?.message || error)
           scheduleRetry()
@@ -445,9 +471,17 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
     }
   }
 
-  function queueMessage(socket, chat, profiles, textResult, callback) {
+  function queueMessage(socket, chat, profiles, textResult, callback, pushEnabled = false) {
     const uid = String(socket.data.uid)
     const now = Date.now()
+    // Every message starts as sent-only. A recipient socket or the service
+    // worker must explicitly acknowledge it before the sender sees delivery.
+    // Mint the extra one-message capability only when a background push may be sent.
+    const deliveryAckToken = pushEnabled ? crypto.randomBytes(32).toString('hex') : ''
+    const deliveryAckTokenHash = deliveryAckToken
+      ? crypto.createHash('sha256').update(deliveryAckToken).digest('hex')
+      : ''
+    const deliveryAckTokenExpiresAt = deliveryAckToken ? now + 48 * 60 * 60 * 1000 : 0
     const message = {
       id: crypto.randomUUID(),
       chatId: chat.id,
@@ -459,6 +493,9 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
       expiresAt: now + RETENTION_MS,
       pending: true,
       flagged: textResult.flagged,
+      deliveryRequiresAck: true,
+      deliveredAt: 0,
+      ...(deliveryAckToken ? { deliveryAckToken, deliveryAckTokenHash, deliveryAckTokenExpiresAt } : {}),
       fresh: true,
     }
     const firestoreMessage = {
@@ -469,8 +506,13 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
       createdAt: timestamp(message.createdAt),
       expiresAt: timestamp(message.expiresAt),
       flagged: message.flagged,
+      deliveryRequiresAck: message.deliveryRequiresAck,
+      ...(deliveryAckTokenHash ? {
+        deliveryAckTokenHash,
+        deliveryAckTokenExpiresAt: timestamp(deliveryAckTokenExpiresAt),
+      } : {}),
     }
-    const bytes = Buffer.byteLength(JSON.stringify({ message, firestoreMessage }), 'utf8') + 512
+    const bytes = Buffer.byteLength(JSON.stringify({ message: clientMessage(message), firestoreMessage }), 'utf8') + 512
     if (pending.length >= PENDING_MAX_MESSAGES || pendingBytes + bytes > PENDING_MAX_BYTES) {
       return ack(socket, callback, {
         ok: false,
@@ -492,9 +534,10 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
       lastMessageId: message.id,
       updatedAt: message.createdAt,
     })
+    const safeMessage = clientMessage(message)
     emitChatUpdate(updated)
-    io.to(dmRoom(chat.id)).emit('dm:message', { ...message, fresh: undefined })
-    ack(socket, callback, { ok: true, queued: true, message: { ...message, fresh: undefined } })
+    io.to(dmRoom(chat.id)).emit('dm:message', safeMessage)
+    ack(socket, callback, { ok: true, queued: true, message: safeMessage })
 
     if (pending.length >= FLUSH_COUNT) void flushPending('count')
     else scheduleFlush()
@@ -543,6 +586,144 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
     return { chat: access.chat, messages }
   }
 
+  async function markChatDelivered(uid, chatId, messageId, ackToken = '') {
+    const access = await assertChatAccess(uid, chatId)
+    const id = String(messageId || '')
+    if (!id || id.length > 160 || id.includes('/')) {
+      throw dmError('invalid-message', 'Choose a valid message to acknowledge.')
+    }
+    const queuedItem = pending.find((item) => item.message.chatId === chatId && item.message.id === id)
+    const cached = hotCache.get(chatId)?.get(id)
+    const messageRef = store.doc(`directChats/${chatId}/messages/${id}`)
+    let rawMessage = queuedItem?.message || (!ackToken ? cached : null) || null
+    if (!rawMessage) {
+      const messageSnap = await messageRef.get()
+      if (!messageSnap.exists) throw dmError('message-missing', 'That message is no longer available.')
+      rawMessage = messageSnap.data() || {}
+    }
+    const message = normalizeMessage(id, chatId, rawMessage)
+    if (!message.fresh) throw dmError('message-expired', 'That message has expired.')
+    if (message.senderUid === String(uid)) throw dmError('not-recipient', 'Only the other conversation member can acknowledge delivery.')
+    if (!message.deliveryRequiresAck) return { ok: true, skipped: true, chatId, messageId: id, deliveredAt: 0 }
+
+    const validateToken = (data) => {
+      if (!ackToken) return true
+      const tokenExpiry = toMillis(data.deliveryAckTokenExpiresAt)
+      return tokenExpiry > Date.now() && matchesDeliveryAckToken(ackToken, data.deliveryAckTokenHash)
+    }
+    if (!validateToken(rawMessage)) {
+      throw dmError('invalid-delivery-ack', 'This delivery acknowledgement is invalid or expired.')
+    }
+
+    let deliveredAt = message.deliveredAt
+    let changed = false
+    if (!deliveredAt && queuedItem) {
+      deliveredAt = Date.now()
+      queuedItem.message.deliveredAt = deliveredAt
+      queuedItem.firestoreMessage.deliveredAt = timestamp(deliveredAt)
+      changed = true
+    } else if (!deliveredAt) {
+      deliveredAt = Date.now()
+      const result = await store.runTransaction(async (tx) => {
+        const snap = await tx.get(messageRef)
+        if (!snap.exists) throw dmError('message-missing', 'That message is no longer available.')
+        const current = snap.data() || {}
+        const currentMessage = normalizeMessage(id, chatId, current)
+        if (!currentMessage.fresh) throw dmError('message-expired', 'That message has expired.')
+        if (currentMessage.senderUid === String(uid)) throw dmError('not-recipient', 'Only the other conversation member can acknowledge delivery.')
+        if (!currentMessage.deliveryRequiresAck) return { deliveredAt: 0, changed: false }
+        if (!validateToken(current)) throw dmError('invalid-delivery-ack', 'This delivery acknowledgement is invalid or expired.')
+        if (currentMessage.deliveredAt) return { deliveredAt: currentMessage.deliveredAt, changed: false }
+        tx.set(messageRef, { deliveredAt: timestamp(deliveredAt) }, { merge: true })
+        return { deliveredAt, changed: true }
+      })
+      deliveredAt = result.deliveredAt
+      changed = result.changed
+    }
+
+    if (deliveredAt) {
+      rememberMessage({ ...message, deliveredAt, fresh: true })
+      if (changed) {
+        io.to(dmRoom(chatId)).emit('dm:delivery', { chatId, messageId: id, deliveredAt })
+      }
+    }
+    return { ok: true, chatId, messageId: id, deliveredAt, changed }
+  }
+
+  async function markChatDeliveredBatch(uid, chatId, rawMessageIds) {
+    const access = await assertChatAccess(uid, chatId)
+    const ids = [...new Set((Array.isArray(rawMessageIds) ? rawMessageIds : [rawMessageIds])
+      .map((value) => String(value || ''))
+      .filter((value) => value && value.length <= 160 && !value.includes('/')))].slice(0, HISTORY_LIMIT)
+    const queued = []
+    const persisted = []
+    for (const id of ids) {
+      const item = pending.find((entry) => entry.message.chatId === chatId && entry.message.id === id)
+      if (item) {
+        const message = normalizeMessage(id, chatId, item.message)
+        if (message.fresh && message.senderUid !== String(uid) && message.deliveryRequiresAck && !message.deliveredAt) {
+          const deliveredAt = Date.now()
+          item.message.deliveredAt = deliveredAt
+          item.firestoreMessage.deliveredAt = timestamp(deliveredAt)
+          queued.push({ id, deliveredAt, message })
+        }
+      } else {
+        persisted.push({ id, ref: store.doc(`directChats/${chatId}/messages/${id}`) })
+      }
+    }
+
+    let saved = []
+    if (persisted.length) {
+      saved = await store.runTransaction(async (tx) => {
+        const snapshots = await Promise.all(persisted.map((item) => tx.get(item.ref)))
+        const changes = []
+        for (let index = 0; index < snapshots.length; index += 1) {
+          const snap = snapshots[index]
+          if (!snap.exists) continue
+          const raw = snap.data() || {}
+          const message = normalizeMessage(persisted[index].id, chatId, raw)
+          if (!message.fresh || message.senderUid === String(uid) || !message.deliveryRequiresAck || message.deliveredAt) continue
+          const deliveredAt = Date.now()
+          tx.set(persisted[index].ref, { deliveredAt: timestamp(deliveredAt) }, { merge: true })
+          changes.push({ id: message.id, deliveredAt, message })
+        }
+        return changes
+      })
+    }
+
+    for (const item of [...queued, ...saved]) {
+      rememberMessage({ ...item.message, deliveredAt: item.deliveredAt, fresh: true })
+      io.to(dmRoom(chatId)).emit('dm:delivery', { chatId, messageId: item.id, deliveredAt: item.deliveredAt })
+    }
+    return { ok: true, chatId, deliveredCount: queued.length + saved.length }
+  }
+
+  async function markChatDeliveredByToken(chatId, messageId, ackToken) {
+    const id = String(messageId || '')
+    const cleanChatId = String(chatId || '')
+    if (!cleanChatId || cleanChatId.length > 300 || cleanChatId.includes('/')
+      || !id || id.length > 160 || id.includes('/')) {
+      throw dmError('invalid-message', 'Choose a valid message to acknowledge.')
+    }
+    const messageRef = store.doc(`directChats/${cleanChatId}/messages/${id}`)
+    const messageSnap = await messageRef.get()
+    if (!messageSnap.exists) throw dmError('message-missing', 'That message is no longer available.')
+    const message = messageSnap.data() || {}
+    if (!matchesDeliveryAckToken(ackToken, message.deliveryAckTokenHash)
+      || toMillis(message.deliveryAckTokenExpiresAt) <= Date.now()) {
+      throw dmError('invalid-delivery-ack', 'This delivery acknowledgement is invalid or expired.')
+    }
+    const chatSnap = await store.doc(`directChats/${cleanChatId}`).get()
+    if (!chatSnap.exists) throw dmError('thread-missing', 'This conversation could not be found.')
+    const members = Array.isArray(chatSnap.data()?.members) ? chatSnap.data().members.map(String) : []
+    if (members.length !== 2 || !members.includes(String(message.senderUid))) {
+      throw dmError('thread-invalid', 'This conversation has invalid membership data.')
+    }
+    const recipientUid = members.find((member) => member !== String(message.senderUid))
+    if (!recipientUid) throw dmError('thread-invalid', 'This conversation has invalid membership data.')
+    return markChatDelivered(recipientUid, cleanChatId, id, ackToken)
+  }
+
   async function markChatRead(uid, chatId, messageId) {
     const access = await assertChatAccess(uid, chatId)
     const id = String(messageId || '')
@@ -560,6 +741,11 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
     }
     const message = normalizeMessage(id, chatId, rawMessage)
     if (!message.fresh) throw dmError('message-expired', 'That message has expired.')
+    if (message.senderUid === String(uid)) throw dmError('not-recipient', 'Only an incoming message can be marked as read.')
+
+    if (message.deliveryRequiresAck && !message.deliveredAt) {
+      await markChatDelivered(uid, chatId, id)
+    }
 
     const readAt = Date.now()
     const chat = await store.runTransaction(async (tx) => {
@@ -698,6 +884,15 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
       } catch (error) { await handleSocketError(socket, callback, error, 'Messages could not be loaded. Check the connection and retry.') }
     })
 
+    socket.on('dm:delivered', async (payload, callback) => {
+      if (!await takeRate(readLimiter, uid, callback, socket)) return
+      try {
+        if (!enabled) throw dmError('server-auth-unavailable', 'Private chat requires Firebase Admin authentication and a configured Render service account.')
+        const result = await markChatDeliveredBatch(uid, String(payload?.chatId || ''), payload?.messageIds || payload?.messageId)
+        ack(socket, callback, { ok: true, ...result })
+      } catch (error) { await handleSocketError(socket, callback, error, 'The delivery receipt could not be saved. Please retry.') }
+    })
+
     socket.on('dm:read', async (payload, callback) => {
       if (!await takeRate(readLimiter, uid, callback, socket)) return
       try {
@@ -730,7 +925,13 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
         if (!filtered.text) throw dmError('empty-message', 'Write a message before sending.')
         const profiles = await assertMutualFriends(uid, friendUid)
         const chat = await getOrCreateChat(uid, friendUid, profiles)
-        queueMessage(socket, chat, profiles, filtered, callback)
+        let pushEnabled = false
+        try {
+          pushEnabled = !!(await isPushEnabledForFriend({ senderUid: uid, recipientUid: friendUid }))
+        } catch (error) {
+          logger.warn('[dm] recipient push status unavailable; background push skipped, recipient acknowledgement still required:', error?.code || error?.message || error)
+        }
+        queueMessage(socket, chat, profiles, filtered, callback, pushEnabled)
       } catch (error) { await handleSocketError(socket, callback, error, 'Your message could not be sent. Please retry in a moment.') }
     })
 
@@ -843,6 +1044,8 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, logg
     onDisconnect,
     flushPending,
     flushOnShutdown,
+    markChatDeliveredByToken,
+    markChatDeliveredBatch,
     stats,
     constants: {
       retentionMs: RETENTION_MS,

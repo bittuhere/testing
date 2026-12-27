@@ -3,24 +3,22 @@
 import { auth } from '../firebase.js'
 import CONFIG, { isFirebaseConfigured } from '../config.js'
 
-async function postPush(path, payload, timeoutMs) {
+async function postPush(path, payload, timeoutMs, { authRequired = true } = {}) {
   if (import.meta.env?.VITE_USE_FIREBASE_EMULATOR === 'true') {
     return { ok: false, reason: 'emulator' }
   }
-  if (!isFirebaseConfigured || !auth?.currentUser || typeof fetch !== 'function') {
+  if (!isFirebaseConfigured || (authRequired && !auth?.currentUser) || typeof fetch !== 'function') {
     return { ok: false, reason: 'push-unavailable' }
   }
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const token = await auth.currentUser.getIdToken()
+    const headers = { 'Content-Type': 'application/json' }
+    if (authRequired) headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`
     const response = await fetch(`${CONFIG.socketUrl.replace(/\/+$/, '')}${path}`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
@@ -38,9 +36,13 @@ export function registerPushToken(token) {
   return postPush('/push/register', { token: String(token || '').trim() }, 8_000)
 }
 
-/** Notify opted-in devices for a committed direct message; never blocks sending. */
-export function dispatchDirectMessagePush({ chatId, messageId }) {
-  return postPush('/push/direct-message', { chatId, messageId }, 4_000)
+/** Acknowledge a data-only DM push after the foreground app receives it. The
+ * one-message capability token is validated and consumed server-side. */
+export function acknowledgeDirectMessagePush({ chatId, messageId, deliveryAckToken }) {
+  if (!chatId || !messageId || !/^[a-f0-9]{64}$/i.test(String(deliveryAckToken || ''))) {
+    return Promise.resolve({ ok: false, reason: 'invalid-receipt' })
+  }
+  return postPush('/push/direct-message/ack', { chatId, messageId, deliveryAckToken }, 8_000, { authRequired: false })
 }
 
 /** Fan an already-persisted operator broadcast out to opted-in devices. */

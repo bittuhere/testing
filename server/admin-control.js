@@ -2,7 +2,6 @@
 
 const ROLE_LEVEL = Object.freeze({ member: 0, viewer: 1, admin: 2, operator: 3 })
 const VALID_ROLES = new Set(Object.keys(ROLE_LEVEL))
-const DEFAULT_LEGACY_OPERATORS = ['anurag', 'bittuhere']
 const USERNAME_RE = /^(?=.{3,20}$)[a-z0-9]+(?:_[a-z0-9]+)?$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MAX_DATE_MS = 8.64e15
@@ -28,17 +27,19 @@ const timestampMillis = (value) => {
   return 0
 }
 
-function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE || '', legacyOperators = DEFAULT_LEGACY_OPERATORS, now = Date.now } = {}) {
+function createAdminControl({ admin, operatorCode = '', now = Date.now } = {}) {
   if (!admin) throw new TypeError('Firebase Admin is required for admin control.')
   const store = admin.firestore()
   const auth = admin.auth()
   const bootstrapRef = store.doc('system/registrationBootstrap')
-  const legacyOperatorSet = new Set(legacyOperators.map(normalizeUsername))
 
   function roleOf(profile) {
-    const username = normalizeUsername(profile?.username)
-    if (legacyOperatorSet.has(username)) return 'operator'
     return normalizeRole(profile?.role)
+  }
+
+  function bootstrapClaimed(marker) {
+    const data = marker?.data?.() || {}
+    return data.state === 'complete' && !!data.claimedUid && data.claimedUid !== 'legacy-existing-users'
   }
 
   async function profileFor(uid) {
@@ -63,13 +64,9 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
   }
 
   async function registrationStatus() {
-    const [marker, firstUser] = await Promise.all([
-      bootstrapRef.get(),
-      store.collection('users').limit(1).get(),
-    ])
-    const complete = marker.exists && marker.data()?.state === 'complete'
+    const marker = await bootstrapRef.get()
     return {
-      needsOperatorCode: !complete && firstUser.empty,
+      needsOperatorCode: !bootstrapClaimed(marker),
       operatorCodeConfigured: !!operatorCode,
     }
   }
@@ -78,6 +75,7 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
     const cleanUsername = normalizeUsername(username)
     const cleanEmail = String(email || '').trim().toLowerCase()
     const cleanProvider = provider === 'google' ? 'google' : 'password'
+    const cleanOperatorCode = String(submittedCode || '')
     if (!uid || uid.length > 128 || !cleanEmail || cleanEmail.length > 320 || !EMAIL_RE.test(cleanEmail)) {
       fail(400, 'invalid-account', 'The signed-in account details are incomplete.')
     }
@@ -105,31 +103,18 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
         fail(409, 'username-taken', 'That username is already linked to another account.')
       }
 
-      let firstProfile = false
-      if (!marker.exists || marker.data()?.state !== 'complete') {
-        const anyProfile = await tx.get(store.collection('users').limit(1))
-        firstProfile = anyProfile.empty
-        if (!firstProfile) {
-          tx.set(bootstrapRef, {
-            state: 'complete',
-            claimedUid: 'legacy-existing-users',
-            completedAt: now(),
-            migration: 'existing-project',
-          }, { merge: true })
-        }
-      }
-
-      if (firstProfile) {
-        if (!operatorCode) fail(503, 'bootstrap-unconfigured', 'First-account setup is not configured on the server. Contact the operator.')
-        if (String(submittedCode || '') !== String(operatorCode)) {
+      let claimsOperator = false
+      if (cleanOperatorCode) {
+        if (!operatorCode) fail(503, 'bootstrap-unconfigured', 'Operator setup is not configured on the server. Contact the operator.')
+        if (bootstrapClaimed(marker)) fail(409, 'operator-code-used', 'The one-time operator setup code has already been claimed.')
+        if (cleanOperatorCode !== String(operatorCode)) {
           fail(403, 'invalid-operator-code', 'The operator setup code is incorrect.')
         }
-      } else if (legacyOperatorSet.has(cleanUsername)) {
-        fail(409, 'reserved-username', 'That reserved operator username cannot be claimed through standard registration.')
+        claimsOperator = true
       }
 
       const createdAt = now()
-      const role = firstProfile ? 'operator' : 'member'
+      const role = claimsOperator ? 'operator' : 'member'
       const profile = {
         uid,
         username: cleanUsername,
@@ -149,7 +134,7 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
       }
       tx.create(userRef, profile)
       if (!existingUsername.exists) tx.create(usernameRef, { uid, createdAt })
-      if (firstProfile) {
+      if (claimsOperator) {
         const bootstrap = {
           state: 'complete',
           claimedUid: uid,
@@ -171,11 +156,17 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
     const targetRef = store.doc(`users/${targetUid}`)
 
     return store.runTransaction(async (tx) => {
-      const [actorSnap, targetSnap] = await Promise.all([tx.get(actorRef), tx.get(targetRef)])
+      const [actorSnap, targetSnap, bootstrapSnap] = await Promise.all([
+        tx.get(actorRef), tx.get(targetRef), tx.get(bootstrapRef),
+      ])
       if (!actorSnap.exists) fail(403, 'profile-required', 'An Arcade Hub profile is required for this action.')
       if (!targetSnap.exists) fail(404, 'user-not-found', 'That player profile was not found.')
       const actorRole = roleOf(actorSnap.data())
       const targetRole = roleOf(targetSnap.data())
+      const bootstrapUid = bootstrapClaimed(bootstrapSnap) ? String(bootstrapSnap.data()?.claimedUid || '') : ''
+      if (String(targetUid) === bootstrapUid && cleanRequestedRole !== 'operator') {
+        fail(409, 'bootstrap-operator-protected', 'The bootstrap operator cannot be demoted.')
+      }
       if (ROLE_LEVEL[actorRole] < ROLE_LEVEL.admin) fail(403, 'forbidden', 'Your Arcade Hub role does not allow this action.')
       if (actorRole !== 'operator' && (!rankAllows(actorRole, targetRole) || ROLE_LEVEL[cleanRequestedRole] >= ROLE_LEVEL.admin)) {
         fail(403, 'role-hierarchy', 'Admins can assign member or viewer only to members and viewers.')
@@ -185,15 +176,9 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
       }
 
       if (targetRole === 'operator' && cleanRequestedRole !== 'operator') {
-        const [roleOperators, legacyRefs] = await Promise.all([
-          tx.get(store.collection('users').where('role', '==', 'operator').limit(10)),
-          Promise.all([...legacyOperatorSet].map((username) => tx.get(store.doc(`usernames/${username}`)))),
-        ])
+        const roleOperators = await tx.get(store.collection('users').where('role', '==', 'operator').limit(10))
         const anotherRoleOperator = roleOperators.docs.some((item) => item.id !== targetUid)
-        const anotherLegacyOperator = legacyRefs.some((item) => item.exists && item.data()?.uid !== targetUid)
-        if (!anotherRoleOperator && !anotherLegacyOperator) {
-          fail(409, 'last-operator-guard', 'At least one operator must remain. Promote another operator first.')
-        }
+        if (!anotherRoleOperator) fail(409, 'last-operator-guard', 'At least one operator must remain. Promote another operator first.')
       }
 
       tx.set(targetRef, { role: cleanRequestedRole, roleUpdatedAt: now(), roleUpdatedBy: actorUid }, { merge: true })
@@ -217,13 +202,9 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
         fail(403, 'role-hierarchy', 'Admins can manage only members and viewers; lower roles cannot act on equal or higher roles.')
       }
       if (value && targetRole === 'operator') {
-        const [roleOperators, legacyRefs] = await Promise.all([
-          tx.get(store.collection('users').where('role', '==', 'operator').limit(10)),
-          Promise.all([...legacyOperatorSet].map((username) => tx.get(store.doc(`usernames/${username}`)))),
-        ])
+        const roleOperators = await tx.get(store.collection('users').where('role', '==', 'operator').limit(10))
         const anotherRoleOperator = roleOperators.docs.some((item) => item.id !== targetUid)
-        const anotherLegacyOperator = legacyRefs.some((item) => item.exists && item.data()?.uid !== targetUid)
-        if (!anotherRoleOperator && !anotherLegacyOperator) fail(409, 'last-operator-guard', 'At least one operator must remain active.')
+        if (!anotherRoleOperator) fail(409, 'last-operator-guard', 'At least one operator must remain active.')
       }
       tx.set(targetRef, {
         banned: value,
@@ -268,7 +249,7 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
     const emailVerified = !!authUser.emailVerified
     const providerIds = (authUser.providerData || []).map((providerData) => providerData.providerId)
     const provider = providerIds.includes('password') ? 'password' : (providerIds[0] || 'password')
-    const role = legacyOperatorSet.has(cleanUsername) ? 'operator' : 'member'
+    const role = 'member'
 
     try {
       return await store.runTransaction(async (tx) => {
@@ -333,25 +314,21 @@ function createAdminControl({ admin, operatorCode = process.env.OPERATOR_CODE ||
     const usernameRefFor = (value) => store.doc(`usernames/${normalizeUsername(value)}`)
 
     const target = await store.runTransaction(async (tx) => {
-      const [actorSnap, targetSnap] = await Promise.all([tx.get(actorRef), tx.get(targetRef)])
+      const [actorSnap, targetSnap, bootstrapSnap] = await Promise.all([tx.get(actorRef), tx.get(targetRef), tx.get(bootstrapRef)])
       if (!actorSnap.exists || roleOf(actorSnap.data()) !== 'operator') {
         fail(403, 'forbidden', 'Only an operator can delete player accounts.')
       }
       if (!targetSnap.exists) fail(404, 'user-not-found', 'That player profile was not found.')
       const data = targetSnap.data() || {}
       const targetRole = roleOf(data)
+      const bootstrapUid = bootstrapClaimed(bootstrapSnap) ? String(bootstrapSnap.data()?.claimedUid || '') : ''
+      if (String(targetUid) === bootstrapUid) fail(409, 'bootstrap-operator-protected', 'The bootstrap operator cannot be deleted.')
       const usernameRef = usernameRefFor(data.username)
       const usernameSnap = await tx.get(usernameRef)
       if (targetRole === 'operator') {
-        const [roleOperators, legacyRefs] = await Promise.all([
-          tx.get(store.collection('users').where('role', '==', 'operator').limit(10)),
-          Promise.all([...legacyOperatorSet].map((username) => tx.get(store.doc(`usernames/${username}`)))),
-        ])
+        const roleOperators = await tx.get(store.collection('users').where('role', '==', 'operator').limit(10))
         const anotherRoleOperator = roleOperators.docs.some((item) => item.id !== targetUid)
-        const anotherLegacyOperator = legacyRefs.some((item) => item.exists && item.data()?.uid !== targetUid)
-        if (!anotherRoleOperator && !anotherLegacyOperator) {
-          fail(409, 'last-operator-guard', 'At least one operator must remain. Promote another operator first.')
-        }
+        if (!anotherRoleOperator) fail(409, 'last-operator-guard', 'At least one operator must remain. Promote another operator first.')
       }
       tx.delete(targetRef)
       tx.delete(store.doc(`secrets/${targetUid}`))

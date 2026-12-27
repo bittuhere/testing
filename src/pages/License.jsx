@@ -13,12 +13,14 @@ function renderInline(text, keyPrefix) {
     if (match[1] !== undefined) {
       const label = match[1]
       const target = match[2]
-      const href = target === 'THIRD_PARTY_NOTICES.md'
-        ? './legal-document.html?doc=notices'
-        : /^https?:\/\//i.test(target) ? target : null
-      parts.push(href
-        ? <a key={`${keyPrefix}-link-${index}`} href={href} {...(href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{label}</a>
-        : label)
+      const internalPath = target === 'THIRD_PARTY_NOTICES.md' ? '/third-party-notices'
+        : ['LICENSE', 'LICENSE.txt'].includes(target) ? '/license' : null
+      const href = /^https?:\/\//i.test(target) ? target : null
+      parts.push(internalPath
+        ? <Link key={`${keyPrefix}-link-${index}`} to={internalPath}>{label}</Link>
+        : href
+          ? <a key={`${keyPrefix}-link-${index}`} href={href} target="_blank" rel="noopener noreferrer">{label}</a>
+          : label)
     } else if (match[3] !== undefined) {
       parts.push(<code key={`${keyPrefix}-code-${index}`}>{match[3]}</code>)
     } else {
@@ -31,7 +33,7 @@ function renderInline(text, keyPrefix) {
   return parts
 }
 
-function renderLicense(markdown) {
+export function renderLicense(markdown) {
   const blocks = []
   let paragraph = []
   let list = []
@@ -101,7 +103,7 @@ export default function License() {
       <p className="page-sub license-page-links">
         <a href="./LICENSE.txt" download>Download plain-text copy</a>
         <span aria-hidden="true"> · </span>
-        <a href="./legal-document.html?doc=notices">Third-party notices</a>
+        <Link to="/third-party-notices">Third-party notices</Link>
         <span aria-hidden="true"> · </span>
         <Link to="/terms">Terms of use</Link>
       </p>

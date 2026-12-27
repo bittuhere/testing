@@ -720,12 +720,8 @@ function SettingsSection() {
       </div>
 
       <div className="settings-block">
-        <strong>Operator accounts</strong>
-        <p className="field-hint">These usernames always receive operator rights:</p>
-        <div className="operator-list">
-          <code>anurag</code> <code>bittuhere</code>
-        </div>
-        <p className="field-hint" style={{ marginTop: 8 }}>Legacy operator usernames are mirrored in the server role service, Firestore rules, and client config; update all three together when changing this bootstrap list. New operators should be assigned from this panel.</p>
+        <strong>Operator access</strong>
+        <p className="field-hint">Usernames never grant privileges. The first new signup to submit the one-time server-issued bootstrap code claims permanent operator status; the code is printed only in server logs, never in this app.</p>
       </div>
     </div>
   )

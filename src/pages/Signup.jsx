@@ -80,8 +80,6 @@ export default function Signup() {
     const vPass = validatePassword(password)
     if (!vPass.ok) return setError(vPass.error)
     if (password !== confirmPassword) return setError('Passwords do not match.')
-    if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) return setError('First-account setup is not configured on the server. Contact the operator before registering.')
-    if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) return setError('The first Arcade Hub profile needs the operator setup code.')
     if (!agree) return setError('You must accept the Terms of Use and Privacy Policy.')
 
     setBusy(true)
@@ -115,16 +113,6 @@ export default function Signup() {
     setBusy(true)
     try {
       await verifyEmailCode(email, cleaned)
-      if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) {
-        setCodeError('First-account setup is not configured on the server. Contact the operator.')
-        setBusy(false)
-        return
-      }
-      if (isFirebaseConfigured && bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) {
-        setCodeError('Enter the first-account operator setup code to finish registration.')
-        setBusy(false)
-        return
-      }
       await signUpWithEmail({ username: normalizeUsername(username), email: email.trim().toLowerCase(), password, operatorCode })
       sfx.win()
       toast('Welcome to Arcade Hub — account verified and ready!', 'success')
@@ -196,9 +184,9 @@ export default function Signup() {
             {codeError && <p className="field-error-text" role="alert">{codeError}</p>}
             {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
               <>
-                <label className="field-label" htmlFor="bootstrap-code">First-account operator setup code</label>
-                <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
-                <p className="field-hint">This code is checked only by the authenticated server and is never saved in the profile.</p>
+                <label className="field-label" htmlFor="bootstrap-code">One-time operator setup code <span className="field-hint-inline">(optional)</span></label>
+                <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={40} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} />
+                <p className="field-hint">The first new signup to submit the valid code becomes the permanent bootstrap operator. Leave blank for a standard account. The server checks it; the app never displays or stores it in your profile.</p>
               </>
             )}
 
@@ -288,9 +276,9 @@ export default function Signup() {
           <p className="field-hint">Only used to send your one-time verification code. Never shown publicly.</p>
           {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
             <>
-              <label className="field-label" htmlFor="bootstrap-code">First-account operator setup code</label>
-              <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
-              <p className="field-hint">The first profile becomes the operator. The setup code is verified server-side and never stored in your profile.</p>
+              <label className="field-label" htmlFor="bootstrap-code">One-time operator setup code <span className="field-hint-inline">(optional)</span></label>
+              <input id="bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={40} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} />
+              <p className="field-hint">The first new signup to submit the valid code becomes the permanent bootstrap operator. Leave blank for a standard account. The server checks it; the app never displays or stores it in your profile.</p>
             </>
           )}
 

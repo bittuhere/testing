@@ -44,9 +44,10 @@ try {
       ['member', { username: 'player_one', role: 'member' }],
       ['private_target', { username: 'player_two', role: 'member' }],
       ['managed_member', { username: 'managed_player', role: 'member' }],
+      ['legacy_name_member', { username: 'anurag', role: 'member' }],
     ]
     for (const [uid, data] of profiles) await setDoc(doc(db, 'users', uid), { uid, email: `${uid}@example.com`, friendIds: [], ...data })
-    await setDoc(doc(db, 'usernames', 'anurag'), { uid: 'operator' })
+    await setDoc(doc(db, 'usernames', 'anurag'), { uid: 'legacy_name_member' })
     await setDoc(doc(db, 'friendRequests', 'member-to-private'), {
       from: 'member', fromName: 'player_one', fromRole: 'member', avatarColor: '#FFB400',
       to: 'private_target', toName: 'player_two', toRole: 'member', status: 'pending', ts: 100,
@@ -73,6 +74,7 @@ try {
   const operator = firestoreFor(env.authenticatedContext('operator'))
   const privateTarget = firestoreFor(env.authenticatedContext('private_target'))
   const managedMember = firestoreFor(env.authenticatedContext('managed_member'))
+  const legacyNameMember = firestoreFor(env.authenticatedContext('legacy_name_member'))
 
   // Profiles and username reservations can only be bootstrapped by Render.
   await assertFails(setDoc(doc(member, 'users', 'forged'), { username: 'forged', friendIds: [] }))
@@ -215,6 +217,11 @@ try {
   await assertFails(updateDoc(memberFlappy, { best: 90, plays: 3, ts: 102 }))
   await assertFails(updateDoc(memberFlappy, { best: 130, plays: 20, ts: 102 }))
   await assertFails(updateDoc(memberFlappy, { role: 'admin', best: 130, plays: 3, ts: 102 }))
+  const legacyNamedOwnScore = doc(legacyNameMember, 'leaderboards', 'flappy', 'entries', 'legacy_name_member')
+  await assertSucceeds(setDoc(legacyNamedOwnScore, {
+    username: 'anurag', avatarColor: '#FFB400', role: 'member', best: 100, plays: 1, ts: 100, bestTs: 100,
+  }))
+  await assertFails(deleteDoc(legacyNamedOwnScore), 'a legacy operator username must not bypass the profile role')
   await assertFails(setDoc(doc(member, 'leaderboards', 'snake', 'entries', 'member'), {
     username: 'player_one', avatarColor: '#FFB400', role: 'admin', best: 100, plays: 1, ts: 100,
   }))

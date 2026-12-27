@@ -29,10 +29,16 @@ const errMsg = async (p) => { try { await p } catch (e) { return e.userMessage |
 
 // ── signup two users ──
 const u1 = await db.signUpWithEmail({ username: 'anurag', email: 'anurag@example.com', password: 'hunter2' })
-assert(u1.username === 'anurag', 'signup user 1 (operator by username)')
+assert(u1.username === 'anurag', 'signup user 1')
+assert(u1.role === 'member', 'legacy username alone does not grant operator privileges')
 const u2 = await db.signUpWithEmail({ username: 'alice_01', email: 'alice@example.com', password: 'alicepw' })
 assert(u2.username === 'alice_01', 'signup user 2')
 assert((await errMsg(db.signUpWithEmail({ username: 'alice_01', email: 'other@example.com', password: 'xxxx' }))) !== null, 'duplicate username rejected')
+// The local demo has no server-issued bootstrap secret. Seed a trusted role
+// only inside this smoke harness so the unrelated admin regression cases run.
+const demoProfiles = JSON.parse(localStorage.getItem('ah.local.users') || '{}')
+demoProfiles[u1.uid].role = 'operator'
+localStorage.setItem('ah.local.users', JSON.stringify(demoProfiles))
 
 // ── sign-in / wrong password ──
 await db.signOutUser()

@@ -64,8 +64,6 @@ export default function CompleteProfile() {
     const vPass = validatePassword(password)
     if (!vPass.ok) return setError(vPass.error)
     if (password !== confirmPassword) return setError('Passwords do not match.')
-    if (bootstrapStatus?.needsOperatorCode && !bootstrapStatus.operatorCodeConfigured) return setError('First-account setup is not configured on the server. Contact the operator before continuing.')
-    if (bootstrapStatus?.needsOperatorCode && !operatorCode.trim()) return setError('The first Arcade Hub profile needs the operator setup code.')
     setBusy(true)
     setCompleting(true)
     try {
@@ -127,9 +125,9 @@ export default function CompleteProfile() {
           {usernameState === 'invalid' && username && <p className="field-error-text">{usernameCheck.error}</p>}
           {bootstrapStatus?.needsOperatorCode && bootstrapStatus.operatorCodeConfigured && (
             <>
-              <label className="field-label" htmlFor="complete-bootstrap-code">First-account operator setup code</label>
-              <input id="complete-bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={128} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} required />
-              <p className="field-hint">The first profile becomes the operator. This code is checked server-side and is never stored with your profile.</p>
+              <label className="field-label" htmlFor="complete-bootstrap-code">One-time operator setup code <span className="field-hint-inline">(optional)</span></label>
+              <input id="complete-bootstrap-code" className="field-input" type="password" autoComplete="off" maxLength={40} value={operatorCode} onChange={(e) => setOperatorCode(e.target.value)} />
+              <p className="field-hint">The first new signup to submit the valid code becomes the permanent bootstrap operator. Leave blank for a standard account. The server checks it; the app never displays or stores it in your profile.</p>
             </>
           )}
 

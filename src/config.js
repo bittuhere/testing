@@ -60,8 +60,6 @@ export const CONFIG = {
   // ArcCoins economy: 1 watched ad = 5 coins; revive = 10 + 5 × revives per 30-min window.
   arc: { adReward: 5, reviveBase: 10, reviveStep: 5, maxAdGrantsPerDay: 40 },
 
-  // ── Operator accounts (full admin access) ────────────────────────────────
-  operators: ['anurag', 'bittuhere'],
 }
 
 // Is the app wired to a real Firebase project? When false, Arcade Hub runs in

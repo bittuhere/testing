@@ -40,6 +40,10 @@ free quota. No public community-chat data is stored.
 5. Deploy. Note the public URL, e.g. `https://arcade-hub-server.onrender.com`.
 6. Put that URL into the frontend as `VITE_SOCKET_URL` (`.env` or `src/config.js → socketUrl`) and rebuild.
 
+### One-time operator bootstrap
+
+With Firebase Admin configured, each server process creates a cryptographically random 40-character hex code. While the Firestore bootstrap claim is still open, the server prints that code to the Render service logs. Enter it in the optional signup setup-code field; the first successful claimant receives the permanent `operator` role. The server stores the claim, never returns the secret through an API or profile, and blocks role demotion or account deletion of the bootstrap claimant. A restart before a claim invalidates the old code and prints a fresh one. No `OPERATOR_CODE` environment variable is used.
+
 > **Free tier operations:** Render free instances can spin down, restart or be unavailable during deploys. UptimeRobot already monitors `/ping`; a monitor does not make an in-memory queue durable or eliminate deploy/downtime windows. DM calls wait up to 60 seconds for the server to wake, then show a retryable error; the socket reconnects and refreshes inbox/history when service returns. Keep the bounded cache and queue limits in place, monitor `/health` (`memory` and `directMessages`), and use a paid/persistent design if zero-loss delivery is required. A graceful SIGTERM flush is best-effort; forced kills can drop queued RAM-only messages.
 
 ## Local run
@@ -74,6 +78,7 @@ Friend DM Socket.IO contract (every read/write request is authenticated and ackn
 | c→s | `dm:open` | `{ friendUid } → ack { ok, chat }`; checks reciprocal friendship and ban state |
 | c→s | `dm:subscribe` / `dm:unsubscribe` | `{ chatId } → ack { ok, messages }`; newest 50 messages, 15-day filter |
 | c→s | `dm:read` | `{ chatId, messageId } → ack { ok, chat }`; persists the member's read cursor |
+| c→s | `dm:delivered` | `{ chatId, messageIds } → ack { ok, deliveredCount }`; authenticated recipient-app receipt |
 | c→s | `dm:send` | `{ friendUid, text } → ack { ok, queued, message }`; sanitized, filtered and rate-limited |
 | c→s | `dm:typing` | `{ chatId, typing }`; best-effort and rate-limited |
 | c→s | `presence:set` / `presence:watch` / `presence:unwatch` | own online state and mutual-friend presence only |
@@ -87,10 +92,10 @@ Friend DM Socket.IO contract (every read/write request is authenticated and ackn
 | POST | `/push/register` | Firebase ID token; `{ token }` | Stores one private token at `pushTokens/{sha256(token)}`; re-registering moves that browser to the current account. |
 | GET | `/push/preferences` | Firebase ID token | Returns the caller's muted direct-message sender UIDs from the server-only preference store. |
 | PATCH | `/push/preferences/direct-message` | Firebase ID token; `{ friendUid, muted }` | Validates reciprocal friendship, then mutes/unmutes that friend's DM pushes for the caller. Operator private/global notices are not filtered by this setting. |
-| POST | `/push/direct-message` | Firebase ID token; `{ chatId, messageId }` | Verifies the stored message, sender, mutual friendship and recipient; sends a sanitized, normalized excerpt (up to 120 code points) unless that sender is muted. |
+| POST | `/push/direct-message/ack` | No Firebase token; `{ chatId, messageId, deliveryAckToken }` | Accepts the one-message capability only after the recipient service worker or foreground app receives that specific push. Stores a delivery receipt; never treats FCM acceptance as delivery. |
 | POST | `/push/global-notification` | Operator Firebase ID token; `{ notificationId }` | Loads a persisted operator broadcast and sends it to opted-in devices. |
 
-Push tokens, DM-push preferences and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled.
+Push tokens, DM-push preferences and rate-limit documents are server-only; Firestore rules deny client access. Sends use data-only FCM payloads so the service worker shows one notification, with Firestore-backed per-recipient rolling-hour/daily limits, exponentially increasing cooldowns during bursts, and a dynamic global daily ceiling. Duplicate event IDs are suppressed; invalid FCM tokens are pruned. FCM is best-effort: a stored message/broadcast remains successful if push is unavailable or throttled. Direct-message ticks begin at sent-only; they advance to delivered only after the recipient's authenticated app socket or the push service worker submits a valid per-message receipt. Firebase Cloud Messaging accepting a send request does not count as delivery.
 
 `PATCH /admin/notifications/:id/content` is admin/operator-only. It edits the title and body of global/private notices without touching creation time, display order, expiry, push age, or read receipts; invite notifications are rejected server-side and omitted from editable history.
 
