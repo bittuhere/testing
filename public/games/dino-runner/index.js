@@ -313,7 +313,8 @@
         },
 
         syncGroundLine: function (scale, translateY) {
-            var screenY = scale ? (scale * (translateY + GROUND_TOP_Y)) : (30 + GROUND_TOP_Y);
+            var topOffset = this.containerEl ? this.containerEl.offsetTop : 30;
+            var screenY = scale ? (scale * (translateY + GROUND_TOP_Y)) : (topOffset + GROUND_TOP_Y);
             document.documentElement.style.setProperty('--ground-y', Math.round(screenY) + 'px');
         },
 
