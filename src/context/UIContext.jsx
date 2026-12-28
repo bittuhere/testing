@@ -1,6 +1,7 @@
 // Arcade Hub — UI context: custom toasts + promise-based confirm/prompt/alert
 // Replaces every native alert()/confirm()/prompt() in the app.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CheckCircle2, AlertTriangle, Info, X, HelpCircle } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
 
@@ -22,8 +23,23 @@ export function UIProvider({ children }) {
   const [dialog, setDialog] = useState(null)
   const [promptValue, setPromptValue] = useState('')
   const [promptError, setPromptError] = useState('')
+  const [toastRoot, setToastRoot] = useState(() => (typeof document !== 'undefined' ? document.body : null))
   const resolverRef = useRef(null)
   const idRef = useRef(0)
+
+  useEffect(() => {
+    const syncRoot = () => {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement
+      setToastRoot(fsEl || document.body)
+    }
+    syncRoot()
+    document.addEventListener('fullscreenchange', syncRoot)
+    document.addEventListener('webkitfullscreenchange', syncRoot)
+    return () => {
+      document.removeEventListener('fullscreenchange', syncRoot)
+      document.removeEventListener('webkitfullscreenchange', syncRoot)
+    }
+  }, [])
 
   const dismissToast = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), [])
 
@@ -100,16 +116,19 @@ export function UIProvider({ children }) {
     <UIContext.Provider value={value}>
       {children}
 
-      {/* Toast stack */}
-      <div className="toast-stack" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.type}`} onClick={() => dismissToast(t.id)}>
-            <span className="toast-icon">{TOAST_ICON[t.type] || TOAST_ICON.info}</span>
-            <span className="toast-text">{t.message}</span>
-            <button className="toast-close" aria-label="Dismiss"><X size={15} /></button>
-          </div>
-        ))}
-      </div>
+      {/* Toast stack — portaled into the active fullscreen element when present */}
+      {toastRoot && createPortal(
+        <div className="toast-stack" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast toast-${t.type}`} onClick={() => dismissToast(t.id)}>
+              <span className="toast-icon">{TOAST_ICON[t.type] || TOAST_ICON.info}</span>
+              <span className="toast-text">{t.message}</span>
+              <button className="toast-close" aria-label="Dismiss"><X size={15} /></button>
+            </div>
+          ))}
+        </div>,
+        toastRoot,
+      )}
 
       {/* Dialog host */}
       {dialog && (

@@ -59,23 +59,14 @@ export function filterChatText(raw, maxLength = 500) {
   const clean = sanitizeChatText(raw, maxLength)
   if (!clean) return { text: '', flagged: false, hits: 0 }
 
-  const direct = filter.checkProfanity(clean)
-  if (direct.containsProfanity) {
-    return {
-      text: sanitizeChatText(direct.processedText ?? clean, maxLength),
-      flagged: true,
-      hits: Array.isArray(direct.profaneWords) ? direct.profaneWords.length : 1,
-    }
-  }
-
-  // glin-profanity catches a broad set of variants, but some number substitutions
-  // vary by word (for example f4cking). Check bounded per-word alternatives and
-  // mask the original token without rewriting any harmless parts of the message.
   let hits = 0
   const text = clean.replace(CHAT_WORDS, (word) => {
-    if (!leetCandidates(word).some((candidate) => filter.checkProfanity(candidate).containsProfanity)) return word
+    const isProfane =
+      filter.checkProfanity(word).containsProfanity ||
+      leetCandidates(word).some((candidate) => filter.checkProfanity(candidate).containsProfanity)
+    if (!isProfane) return word
     hits += 1
-    return '*'
+    return '*'.repeat(Array.from(word).length)
   })
   return { text: sanitizeChatText(text, maxLength), flagged: hits > 0, hits }
 }

@@ -14,6 +14,8 @@ import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
 import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
 import { enterLandscapeMode, exitLandscapeMode, isMobileDevice } from '../utils/immersive.js'
 import { sfx } from '../services/sfx.js'
+import ConfettiBurst from '../components/ConfettiBurst.jsx'
+import { recordDailyChallengeProgress } from '../components/DailyChallengeCard.jsx'
 
 import FlappyBird from '../games/FlappyBird.jsx'
 import SnakeGame from '../games/SnakeGame.jsx'
@@ -98,9 +100,13 @@ export default function GamePlayer() {
     try {
       const result = await submitScore(run.boardId, run.score, run.metadata)
       if (gameOverAttemptRef.current !== run.attempt) return
+      recordDailyChallengeProgress(run.boardId, run.score)
+      const previousBest = Number(best) || 0
+      const delta = result.isNewBest ? Math.max(0, run.score - previousBest) : 0
       setGameOverInfo({
         score: run.score,
         isNewBest: result.isNewBest,
+        delta,
         saved: result.saved,
         best: result.best,
         result: run.outcome,
@@ -108,6 +114,7 @@ export default function GamePlayer() {
         categoryMode: run.metadata.mode,
         categoryDifficulty: run.metadata.difficulty,
       })
+      if (result.isNewBest) sfx.personalBest()
       // submitScore returns the transactional cloud best in Firebase mode;
       // loadSideData independently refreshes the signed-in player's cloud row.
       setBest(result.best ?? null)
@@ -424,7 +431,14 @@ export default function GamePlayer() {
                 <div className="game-overlay">
                   <span className="overlay-kicker">{gameOverInfo.result === 'victory' ? 'MAZE CLEARED' : 'GAME OVER'}</span>
                   <div className="final-score">{gameOverInfo.score}<small>points</small></div>
-                  {gameOverInfo.isNewBest && <div className="new-best-banner"><Sparkles size={17} /> NEW PERSONAL BEST!</div>}
+                  {gameOverInfo.isNewBest && (
+                    <>
+                      <ConfettiBurst active delta={gameOverInfo.delta || 0} />
+                      <div className="new-best-banner">
+                        <Sparkles size={17} /> NEW PERSONAL BEST!{gameOverInfo.delta > 0 ? ` (+${Number(gameOverInfo.delta).toLocaleString()})` : ''}
+                      </div>
+                    </>
+                  )}
                   {gameOverInfo.categoryLabel && <div className="pacman-run-badge gameover-run-badge"><Trophy size={13} /> {gameOverInfo.categoryLabel}</div>}
                   {gameOverInfo.pendingSubmission && <p className="overlay-note">Your score is held until you decline the revive. Continuing makes this an Assisted practice run.</p>}
                   {gameOverInfo.needsAuth && <p className="overlay-note">Sign in to save this score to the global leaderboard.</p>}

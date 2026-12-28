@@ -4,6 +4,7 @@ import { GAMES } from '../data/games.js'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import GameArt from '../components/GameArt.jsx'
+import DailyChallengeCard from '../components/DailyChallengeCard.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import {
   Play, Trophy, ChevronRight, ShieldCheck, Users, Library,
@@ -48,6 +49,11 @@ export default function Home() {
       {/* ── TICKER ── */}
       <div className="ticker" aria-hidden="true">
         <div className="ticker-track">{[...TICKER, ...TICKER].map((t, i) => <span key={i}>{t} ✦</span>)}</div>
+      </div>
+
+      {/* ── DAILY CHALLENGE ── */}
+      <div className="container" style={{ marginTop: 28 }}>
+        <DailyChallengeCard />
       </div>
 
       {/* ── GAME FLOOR ── */}

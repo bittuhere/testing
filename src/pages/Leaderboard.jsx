@@ -53,6 +53,7 @@ export default function Leaderboard() {
 
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
   const [viewing, setViewing] = useState(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const profileModalOpen = !!viewing
@@ -68,10 +69,16 @@ export default function Leaderboard() {
 
   const load = useCallback(async (boardId) => {
     setLoading(true)
+    setLoadError(null)
     try {
       setEntries(await getLeaderboard(boardId, 100, { includeCurrentRoles: true }))
-    } catch {
+    } catch (err) {
       setEntries([])
+      setLoadError(
+        !navigator.onLine
+          ? 'You appear to be offline. Check your internet connection and try again.'
+          : (err?.userMessage || 'Could not load high scores right now. Please try again.'),
+      )
     } finally {
       setLoading(false)
     }
@@ -294,7 +301,21 @@ export default function Leaderboard() {
       </div>
 
       {loading ? (
-        <div className="page-loading"><Loader2 size={30} className="spin" /><p>Summoning the high scores…</p></div>
+        <div className="panel" style={{ padding: 14 }} aria-busy="true" aria-label="Loading high scores">
+          <div className="skeleton-shimmer skeleton-row" style={{ height: 68, marginBottom: 14 }} />
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div key={n} className="skeleton-shimmer skeleton-row" />
+          ))}
+        </div>
+      ) : loadError ? (
+        <div className="drive-empty" role="alert">
+          <Trophy size={46} strokeWidth={1.4} />
+          <h3>Unable to load leaderboard</h3>
+          <p>{loadError}</p>
+          <button type="button" className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => setRefreshKey((key) => key + 1)}>
+            <RefreshCw size={15} /> Try again
+          </button>
+        </div>
       ) : entries.length === 0 ? (
         <div className="drive-empty">
           <Trophy size={46} strokeWidth={1.4} />

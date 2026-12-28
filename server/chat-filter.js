@@ -56,20 +56,14 @@ function filterChatText(raw, maxLength = 500) {
   const clean = sanitizeChatText(raw, maxLength)
   if (!clean) return { text: '', flagged: false, hits: 0 }
 
-  const direct = profanityFilter.checkProfanity(clean)
-  if (direct.containsProfanity) {
-    return {
-      text: sanitizeChatText(direct.processedText ?? clean, maxLength),
-      flagged: true,
-      hits: Array.isArray(direct.profaneWords) ? direct.profaneWords.length : 1,
-    }
-  }
-
   let hits = 0
   const text = clean.replace(CHAT_WORDS, (word) => {
-    if (!leetCandidates(word).some((candidate) => profanityFilter.checkProfanity(candidate).containsProfanity)) return word
+    const isProfane =
+      profanityFilter.checkProfanity(word).containsProfanity ||
+      leetCandidates(word).some((candidate) => profanityFilter.checkProfanity(candidate).containsProfanity)
+    if (!isProfane) return word
     hits += 1
-    return '*'
+    return '*'.repeat(Array.from(word).length)
   })
   return { text: sanitizeChatText(text, maxLength), flagged: hits > 0, hits }
 }

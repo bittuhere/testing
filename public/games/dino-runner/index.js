@@ -1593,10 +1593,9 @@
             var frame = ((this.sunAnimTimer / 650) | 0) & 1;
             var sunY = 14 + nightAlpha * 26;
             var ctx = this.canvasCtx;
-            ctx.save();
             ctx.globalAlpha = sunAlpha;
             ctx.drawImage(getSunFrames()[frame], (this.sunX + 0.5) | 0, (sunY + 0.5) | 0);
-            ctx.restore();
+            ctx.globalAlpha = 1;
         },
 
         drawGreenLand: function (deltaTime, speed, nightAlpha) {
@@ -1606,16 +1605,22 @@
                 this.turfOffset = (this.turfOffset + Math.floor(speed * (FPS / 1000) * deltaTime)) % 48;
             }
 
+            // Avoid per-frame lerpColor string allocations when fully day or night.
+            var c0 = nightAlpha <= 0 ? LAND_DAY[0] : nightAlpha >= 1 ? LAND_NIGHT[0] : lerpColor(LAND_DAY[0], LAND_NIGHT[0], nightAlpha);
+            var c1 = nightAlpha <= 0 ? LAND_DAY[1] : nightAlpha >= 1 ? LAND_NIGHT[1] : lerpColor(LAND_DAY[1], LAND_NIGHT[1], nightAlpha);
+            var c2 = nightAlpha <= 0 ? LAND_DAY[2] : nightAlpha >= 1 ? LAND_NIGHT[2] : lerpColor(LAND_DAY[2], LAND_NIGHT[2], nightAlpha);
+            var c3 = nightAlpha <= 0 ? LAND_DAY[3] : nightAlpha >= 1 ? LAND_NIGHT[3] : lerpColor(LAND_DAY[3], LAND_NIGHT[3], nightAlpha);
+
             // Layered green turf matching CSS body ground seamlessly
-            ctx.fillStyle = lerpColor(LAND_DAY[0], LAND_NIGHT[0], nightAlpha);
+            ctx.fillStyle = c0;
             ctx.fillRect(0, GROUND_TOP_Y, w, 5);
-            ctx.fillStyle = lerpColor(LAND_DAY[1], LAND_NIGHT[1], nightAlpha);
+            ctx.fillStyle = c1;
             ctx.fillRect(0, GROUND_TOP_Y + 5, w, 7);
-            ctx.fillStyle = lerpColor(LAND_DAY[2], LAND_NIGHT[2], nightAlpha);
+            ctx.fillStyle = c2;
             ctx.fillRect(0, GROUND_TOP_Y + 12, w, this.dimensions.HEIGHT - (GROUND_TOP_Y + 12));
 
             // Scrolling pixel grass blades
-            ctx.fillStyle = lerpColor(LAND_DAY[3], LAND_NIGHT[3], nightAlpha);
+            ctx.fillStyle = c3;
             for (var x = -this.turfOffset; x < w; x += 24) {
                 ctx.fillRect(x + 4, GROUND_TOP_Y + 2, 3, 2);
                 ctx.fillRect(x + 15, GROUND_TOP_Y + 6, 4, 2);

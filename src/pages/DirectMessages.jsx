@@ -81,16 +81,29 @@ export default function DirectMessages() {
   const [peerTyping, setPeerTyping] = useState(false)
   const [presenceByUid, setPresenceByUid] = useState({})
   const [pushEnabled, setPushEnabled] = useState(false)
+
+  useEffect(() => {
+    if (!selectedFriend?.uid) return
+    const timer = window.setTimeout(() => {
+      const shell = threadRef.current || feedRef.current?.closest('.direct-thread')
+      shell?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [selectedFriend?.uid])
   const [mutedSenders, setMutedSenders] = useState([])
   const [muteSettingsLoading, setMuteSettingsLoading] = useState(false)
   const [muteSettingsError, setMuteSettingsError] = useState('')
   const [muteSaving, setMuteSaving] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
   const [messageMenuId, setMessageMenuId] = useState(null)
+  const [messageMenuFlipDown, setMessageMenuFlipDown] = useState(false)
+  const [reactionsByMsg, setReactionsByMsg] = useState({})
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [swipingMessageId, setSwipingMessageId] = useState(null)
   const [replyingTo, setReplyingTo] = useState(null)
   const [messageInfo, setMessageInfo] = useState(null)
   const [composerSelection, setComposerSelection] = useState(null)
+  const threadRef = useRef(null)
   const feedRef = useRef(null)
   const inputRef = useRef(null)
   const openingRequestRef = useRef(0)
@@ -746,7 +759,16 @@ export default function DirectMessages() {
 
               {selectedFriend && selectedChat && (
                 <>
-                  <div className="direct-thread-feed" ref={feedRef} aria-live="polite" aria-relevant="additions text">
+                  <div
+                    className="direct-thread-feed"
+                    ref={feedRef}
+                    aria-live="polite"
+                    aria-relevant="additions text"
+                    onScroll={(event) => {
+                      const el = event.currentTarget
+                      setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 120)
+                    }}
+                  >
                     {messagesLoading && messages.length === 0 && <div className="direct-thread-state"><span className="chat-spinner" /> Loading messages…</div>}
                     {!messagesLoading && !chatError && messages.length === 0 && (
                       <div className="direct-thread-state direct-first-message"><div className="direct-empty-icon"><MessageCircle size={25} /></div><strong>Say hi to @{selectedFriend.username}</strong><span>This is a private chat between friends. Keep it kind.</span></div>
@@ -774,11 +796,13 @@ export default function DirectMessages() {
                           <article
                             data-dm-message-id={message.id}
                             className={`direct-message${own ? ' own' : ''}${swipingMessageId === message.id ? ' swiping' : ''}`}
-                            title={own ? 'Right-click or press and hold for Message info and Reply' : 'Swipe right to reply'}
+                            title={own ? 'Right-click or press and hold for Message info and Reply' : 'Right-click or swipe right to reply'}
                             onContextMenu={(event) => {
-                              if (!own) return
                               event.preventDefault()
                               clearLongPress()
+                              const feedRect = feedRef.current?.getBoundingClientRect()
+                              const msgRect = event.currentTarget.getBoundingClientRect()
+                              setMessageMenuFlipDown(!!feedRect && (msgRect.top - feedRect.top) < 110)
                               setMessageMenuId(message.id)
                             }}
                             onPointerDown={(event) => beginMessagePointer(event, message, own)}
@@ -816,11 +840,62 @@ export default function DirectMessages() {
                                 </button>
                               )}
                               <div className="direct-message-bubble"><ChatMarkdown text={message.text} /></div>
+                              {reactionsByMsg[message.id]?.length > 0 && (
+                                <div className="direct-message-reactions" aria-label="Message reactions">
+                                  {reactionsByMsg[message.id].map((emoji) => (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      className="direct-reaction-pill"
+                                      onClick={() => setReactionsByMsg((prev) => {
+                                        const cur = prev[message.id] || []
+                                        const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji]
+                                        return { ...prev, [message.id]: next }
+                                      })}
+                                      aria-label={`Remove ${emoji} reaction`}
+                                    >
+                                      {emoji}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                               {seen && <small className="direct-message-seen" aria-label={`Seen by @${selectedFriend.username}`}>Seen</small>}
-                              {messageMenuId === message.id && own && (
-                                <div className="direct-message-action-menu" role="menu" aria-label={`Actions for your message at ${formatTime(message.createdAt)}`}>
-                                  <button type="button" role="menuitem" onClick={() => openMessageInfo(message)}>Message info</button>
+                              {messageMenuId === message.id && (
+                                <div className={`direct-message-action-menu${messageMenuFlipDown ? ' flip-down' : ''}`} role="menu" aria-label={`Actions for message at ${formatTime(message.createdAt)}`}>
+                                  <div className="direct-reaction-bar" role="group" aria-label="Quick reactions">
+                                    {['👍', '❤️', '😂', '🔥'].map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        className="direct-reaction-btn"
+                                        aria-label={`React with ${emoji}`}
+                                        onClick={() => {
+                                          setReactionsByMsg((prev) => {
+                                            const cur = prev[message.id] || []
+                                            const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji]
+                                            return { ...prev, [message.id]: next }
+                                          })
+                                          setMessageMenuId(null)
+                                        }}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {own && <button type="button" role="menuitem" onClick={() => openMessageInfo(message)}>Message info</button>}
                                   <button type="button" role="menuitem" onClick={() => setReply(message)}>Reply</button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(message.text || '')
+                                        .then(() => toast('Message copied!', 'success', 2000))
+                                        .catch(() => toast('Could not copy message.', 'error'))
+                                      setMessageMenuId(null)
+                                    }}
+                                  >
+                                    Copy
+                                  </button>
                                 </div>
                               )}
                             </div>
@@ -829,6 +904,16 @@ export default function DirectMessages() {
                       )
                     })}
                   </div>
+                  {showScrollBottom && (
+                    <button
+                      type="button"
+                      className="dm-scroll-bottom"
+                      aria-label="Scroll to latest message"
+                      onClick={() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: 'smooth' })}
+                    >
+                      ↓
+                    </button>
+                  )}
                   {chatError && <div className="direct-form-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button></div>}
                   {profile?.banned && <p className="direct-form-error" role="status">This account is restricted from sending messages.</p>}
                   <form className="direct-composer" onSubmit={send}>
@@ -892,6 +977,8 @@ export default function DirectMessages() {
                             }
                           }
                           if (event.key === 'Enter' && !event.shiftKey) {
+                            const isTouchDevice = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
+                            if (isTouchDevice) return
                             if (continueMarkdownLine(event, event.currentTarget)) return
                             event.preventDefault()
                             if (canSend) send(event)

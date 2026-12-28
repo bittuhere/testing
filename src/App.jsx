@@ -1,20 +1,13 @@
 // Arcade Hub — route table
+import { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout.jsx'
 import RequireAuth from './components/RequireAuth.jsx'
+import LoadingScreen from './components/LoadingScreen.jsx'
 import CONFIG from './config.js'
 
 import Home from './pages/Home.jsx'
 import Games from './pages/Games.jsx'
-import GamePlayer from './pages/GamePlayer.jsx'
-import Leaderboard from './pages/Leaderboard.jsx'
-import FairCopies from './pages/FairCopies.jsx'
-import Friends from './pages/Friends.jsx'
-import Notifications from './pages/Notifications.jsx'
-import DirectMessages from './pages/DirectMessages.jsx'
-import Profile from './pages/Profile.jsx'
-import PlayerProfile from './pages/PlayerProfile.jsx'
-import Admin from './pages/Admin.jsx'
 import Contact from './pages/Contact.jsx'
 import About from './pages/About.jsx'
 import Privacy from './pages/Privacy.jsx'
@@ -27,11 +20,23 @@ import CompleteProfile from './pages/CompleteProfile.jsx'
 import NotFound from './pages/NotFound.jsx'
 import AuthAction from './pages/AuthAction.jsx'
 import FixAccount from './pages/FixAccount.jsx'
-import Wallet from './pages/Wallet.jsx'
+
+// Route-level code splitting for heavier screens and games.
+const GamePlayer = lazy(() => import('./pages/GamePlayer.jsx'))
+const Leaderboard = lazy(() => import('./pages/Leaderboard.jsx'))
+const FairCopies = lazy(() => import('./pages/FairCopies.jsx'))
+const Friends = lazy(() => import('./pages/Friends.jsx'))
+const Notifications = lazy(() => import('./pages/Notifications.jsx'))
+const DirectMessages = lazy(() => import('./pages/DirectMessages.jsx'))
+const Profile = lazy(() => import('./pages/Profile.jsx'))
+const PlayerProfile = lazy(() => import('./pages/PlayerProfile.jsx'))
+const Admin = lazy(() => import('./pages/Admin.jsx'))
+const Wallet = lazy(() => import('./pages/Wallet.jsx'))
 
 export default function App() {
   return (
     <Layout>
+      <Suspense fallback={<LoadingScreen />}>
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/games" element={<Games />} />
@@ -60,6 +65,7 @@ export default function App() {
         <Route path="/arc" element={CONFIG.ads?.h5Ads ? <RequireAuth><Wallet /></RequireAuth> : <Wallet />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </Suspense>
     </Layout>
   )
 }

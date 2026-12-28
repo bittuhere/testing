@@ -39,7 +39,31 @@ export function ArcProvider({ children }) {
     return out
   }, [])
 
-  const value = useMemo(() => ({ coins, refresh, grantFromAd, spendForRevive }), [coins, refresh, grantFromAd, spendForRevive])
+  const todayKey = () => new Date().toISOString().slice(0, 10)
+  const [dailyClaimed, setDailyClaimed] = useState(() => {
+    try { return localStorage.getItem('ah.daily.claimed') === todayKey() } catch { return false }
+  })
+
+  const claimDailyBonus = useCallback((amount = 25) => {
+    const key = todayKey()
+    try {
+      if (localStorage.getItem('ah.daily.claimed') === key) {
+        setDailyClaimed(true)
+        return { ok: false, alreadyClaimed: true, coins }
+      }
+      localStorage.setItem('ah.daily.claimed', key)
+    } catch { /* ignore */ }
+    setDailyClaimed(true)
+    const nextCoins = coins + Math.max(0, Number(amount) || 0)
+    setCoins(nextCoins)
+    try { window.dispatchEvent(new CustomEvent('ah:arc', { detail: { coins: nextCoins } })) } catch { /* ignore */ }
+    return { ok: true, coins: nextCoins }
+  }, [coins])
+
+  const value = useMemo(
+    () => ({ coins, refresh, grantFromAd, spendForRevive, dailyClaimed, claimDailyBonus }),
+    [coins, refresh, grantFromAd, spendForRevive, dailyClaimed, claimDailyBonus],
+  )
   return <ArcContext.Provider value={value}>{children}</ArcContext.Provider>
 }
 

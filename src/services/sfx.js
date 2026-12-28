@@ -52,4 +52,16 @@ export const sfx = {
   notify() { tone(1047, { type: 'sine', dur: 0.25, vol: 0.12 }); tone(1568, { type: 'sine', dur: 0.3, when: 0.12, vol: 0.1 }) },
   ghost() { tone(220, { type: 'sine', dur: 0.18, slideTo: 440, vol: 0.1 }) },
   select() { tone(784, { type: 'square', dur: 0.07, vol: 0.08 }) },
+  personalBest() {
+    // Rich multi-note celebratory fanfare for beating a personal high score.
+    const seq = [
+      [523.25, 0.00, 0.14, 'triangle', 0.13],
+      [659.25, 0.09, 0.14, 'triangle', 0.13],
+      [783.99, 0.18, 0.16, 'triangle', 0.14],
+      [1046.5, 0.28, 0.32, 'triangle', 0.16],
+      [1318.5, 0.36, 0.28, 'sine', 0.11],
+      [1567.98, 0.44, 0.42, 'sine', 0.12],
+    ]
+    seq.forEach(([f, when, dur, type, vol]) => tone(f, { type, dur, when, vol }))
+  },
 }
