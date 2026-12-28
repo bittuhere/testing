@@ -12,7 +12,7 @@ Only the latest bundled copy on `main` receives fixes.
 ## Scope and design notes
 
 - The game is a static site: no backend, no accounts, no cookies, no analytics, and the game itself
-  sends no data anywhere. This copy ships as part of Arcade Hub on Cloudflare Pages; the static host
+  sends no data anywhere. This copy ships as part of Arcade Hub on GitHub Pages; the static host
   may keep standard request logs (including IP addresses) under its own privacy statement.
 - High scores, settings and progress live in the browser's `localStorage`, per device. They are not
   tamper-proof and do not need to be: there is no shared leaderboard to cheat. An online leaderboard

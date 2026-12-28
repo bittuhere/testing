@@ -57,7 +57,7 @@ sw.js                   Service worker (offline support)
 
 This bundled copy lives under `public/games/pacman/` in Arcade Hub and ships
 with the parent site's static build. Deploy the parent Arcade Hub project using
-its Cloudflare Pages configuration; this directory has no independent GitHub
+its GitHub Pages configuration; this directory has no independent GitHub
 Pages deployment workflow. See [SECURITY.md](SECURITY.md) for how to report a
 security problem.
 
