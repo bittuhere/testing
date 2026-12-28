@@ -227,6 +227,7 @@ export default function Layout({ children }) {
       {!location.pathname.startsWith('/game/') && !location.pathname.startsWith('/messages') && (
         <HomeMessageToast />
       )}
+      <CookieConsent />
 
       <footer className="footer">
         <div className="container footer-grid">
