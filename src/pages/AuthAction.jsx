@@ -15,14 +15,12 @@ import SEO from '../components/SEO.jsx'
 import { sfx } from '../services/sfx.js'
 import { validateEmail } from '../utils/validation.js'
 import { finishPasswordReset } from '../services/db.js'
+import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
 import {
   BadgeCheck, KeyRound, Loader2, AlertTriangle, MailCheck, ArrowRight, ShieldCheck, Eye, EyeOff, Sparkles,
 } from 'lucide-react'
 
-const clientBaseUrl = () => {
-  const base = import.meta.env.BASE_URL || '/'
-  return window.location.origin + (base.endsWith('/') ? base : `${base}/`)
-}
+const clientBaseUrl = () => resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
 
 const friendlyAuthError = (err) => {
   const code = String(err?.code || '')

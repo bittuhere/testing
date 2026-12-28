@@ -26,47 +26,49 @@ With no Firebase credentials the app runs in **Local Demo Mode** — demo data i
 create privileged roles; the admin console requires an explicitly trusted role and is not unlocked by
 a special demo username.
 
-## Static deployment (Cloudflare Pages)
+## Production deployment (GitHub Pages)
 
-The `build/` folder is a complete static site. Create a Cloudflare Pages project connected to this
-repository and use:
+The `build/` folder is the static site artifact. This repository uses the GitHub Pages project-site
+URL **https://bittuhere.github.io/testing/**. In repository Settings → Pages, select **GitHub Actions**
+as the publishing source. The existing `deploy.yml` workflow builds and publishes this artifact; the
+separate `verify.yml` workflow runs tests and builds only.
 
 | Setting | Value |
-|---|---|
-| Project name | `bittuhere` (to receive `https://bittuhere.pages.dev/`) |
-| Root directory | repository root |
+| --- | --- |
+| Pages URL | `https://bittuhere.github.io/testing/` |
 | Build command | `npm run build` |
-| Build output directory | `build` (Vite is configured to emit here, not its default `dist/`) |
+| Build output directory | `build` |
 | Node.js | `24` (pinned in `.node-version`) |
-| Production `VITE_SITE_URL` | `https://bittuhere.pages.dev` |
+| Production `VITE_SITE_URL` | `https://bittuhere.github.io/testing` (public) |
 
-The app uses **HashRouter** (`/#/...`), so app routes stay at the site root and do not need a catch-all
-`_redirects` rule. `public/404.html` is the custom missing-file page. Cloudflare Pages' Git integration
-handles its own builds/deployments; `.github/workflows/verify.yml` runs tests and builds only, and does
-not publish anything.
+Vite uses relative asset paths, so the project-site `/testing/` prefix is preserved. The app uses
+**HashRouter** (`/#/...`), so app routes stay under the site root and do not need a catch-all rewrite.
+`public/404.html` is the custom missing-file page.
 
 ```bash
 npm ci
 npm run test:db
 npm ci --prefix server
 npm test --prefix server
-npm run build     # emits ./build (relative assets + HashRouter)
-npm run test:site # checks built metadata, license copies, sitemap, icons and security.txt
+npm run build     # emits ./build
+npm run test:site # checks built metadata, legal copies, sitemap, icons and security.txt
 ```
 
-The intended production origin is **https://bittuhere.pages.dev/**. `VITE_SITE_URL` sets the SPA and
-root-document crawler metadata at build time; the default is the same Pages origin. If changing to a
-custom host later, also update the static origin references in `public/robots.txt`, `public/sitemap.xml`,
-`public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase, and Render.
-See [HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md) for Firebase, backend, and publishing checks.
+`VITE_SITE_URL` sets the canonical/social metadata at build time. If the Pages URL changes, update the
+workflow variable and static references in `public/robots.txt`, `public/sitemap.xml`,
+`public/.well-known/security.txt`, `public/404.html`, Apps Script email links, Firebase and Render.
+`VITE_SITE_URL` alone does not rewrite those files. See [HOSTING_CHECKLIST.md](HOSTING_CHECKLIST.md)
+for the publishing and service-configuration checklist.
 
 ### Browser configuration is public; keep secrets server-side
 
 Vite replaces every `VITE_*` value used by the app while building. Those values can be read from the
 published JavaScript and network requests, even if entered into a dashboard field called “Secret.”
-Use Cloudflare Pages **Settings → Variables and Secrets** for public build configuration in the
-Production/Preview environments, then rebuild after changes. Set `VITE_SITE_URL` as above; other
-public values are documented in `.env.example` and `src/config.js`.
+Set public build values in GitHub Actions repository variables when `deploy.yml` reads them from
+`vars`; values compiled into the static site are visible, so treat them as public. Re-run the build
+after changes. `VITE_SITE_URL` is pinned to the current project URL in both workflows; change it only
+as part of a reviewed URL migration. Other public values are documented in `.env.example` and
+`src/config.js`.
 
 Firebase web-app settings, a referrer-restricted Google Drive browser API key, the Apps Script URL,
 `VITE_SOCKET_URL`, AdSense IDs, and the VAPID public key are client configuration—not private
@@ -146,9 +148,10 @@ encrypted runtime binding there; the static browser app cannot read a secret saf
    TTL deletes require billing and are not included in the free quota. If billing is enabled later,
    TTL on `messages.expiresAt` is an optional asynchronous backup while Render is asleep. Socket
    history, pending writes and the bounded hot cache mask/prune expired contents either way.
-8. **Cloudflare Pages origin + rights review** — the intended origin is `https://bittuhere.pages.dev/`.
-   Name the Pages project `bittuhere`, add `bittuhere.pages.dev` to Firebase Authentication's
-   authorized domains, and set the Render origin allowlist/`CURRENT_URL` to the same site origin.
+8. **GitHub Pages project URL + rights review** — the intended URL is `https://bittuhere.github.io/testing/`.
+   Add `bittuhere.github.io` to Firebase Authentication's authorized domains, set Render
+   `ALLOWED_ORIGINS=https://bittuhere.github.io` (origin only), and set `CURRENT_URL` to
+   `https://bittuhere.github.io/testing` (project-site base URL).
    Then check `HOSTING_CHECKLIST.md` and `THIRD_PARTY_NOTICES.md`. In particular, the bundled
    Minecraft/Eaglercraft client has no local license notice in this checkout; verify
    hosting/distribution rights before making it public.
@@ -184,7 +187,7 @@ public/
 server/         Node.js + Socket.IO multiplayer backend for Render (see server/README.md)
 apps-script/    Code.gs — email verification codes (GmailApp)
 tools/          db-smoke.mjs — demo-mode data layer test (npm i --no-save jsdom first)
-build/          production output (npm run build) — publish with Cloudflare Pages
+build/          production output (npm run build) — publish with GitHub Pages Actions
 ```
 
 ## Verification notes

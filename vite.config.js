@@ -2,8 +2,8 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Arcade Hub — Vite configuration
-// Build output goes to ./build for Cloudflare Pages (set that directory in the Pages project).
-const DEFAULT_SITE_URL = 'https://bittuhere.pages.dev'
+// GitHub Pages publishes ./build via .github/workflows/deploy.yml.
+const DEFAULT_SITE_URL = 'https://bittuhere.github.io/testing'
 
 export default defineConfig(({ mode }) => {
   // Vite's HTML shell needs an absolute canonical/social origin for crawlers
@@ -21,8 +21,8 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
-    base: './', // relative assets support the root-hosted Cloudflare Pages site and HashRouter
-    preview: { allowedHosts: true }, // accept any host (Cloudflare Pages preview / e2b proxy)
+    base: './', // relative assets work under GitHub Pages' /testing/ project path and HashRouter
+    preview: { allowedHosts: true }, // accept GitHub Pages preview hosts and the e2b proxy
     server: { allowedHosts: true },
     resolve: {
       // Belt-and-braces against duplicate Firebase copies sneaking into the

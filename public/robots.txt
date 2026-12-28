@@ -1,3 +1,3 @@
 User-agent: *
 Allow: /
-Sitemap: https://bittuhere.pages.dev/sitemap.xml
+Sitemap: https://bittuhere.github.io/testing/sitemap.xml

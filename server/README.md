@@ -34,9 +34,9 @@ free quota. No public community-chat data is stored.
    | Instance Type | Free |
 4. Environment variables (Render → Environment):
    - `NODE_ENV` = `production` (the service refuses to start in production if Firebase Admin authentication is missing or invalid)
-   - `ALLOWED_ORIGINS` = `https://bittuhere.pages.dev` (the exact Cloudflare Pages production origin; comma-separate another trusted origin only if needed. Never use `*` in production.)
+   - `ALLOWED_ORIGINS` = `https://bittuhere.github.io` (the GitHub Pages origin; CORS origins do not include `/testing/`. Comma-separate another trusted origin only if needed. Never use `*` in production.)
    - `FIREBASE_SERVICE_ACCOUNT_JSON` = your Firebase service-account JSON **on one line** (Project Settings → Service accounts → Generate new private key). Required for verified Socket.IO identity, direct chat/presence, FCM pushes, password verification and Firestore retention cleanup. Without it, production startup fails closed; unauthenticated identity mode is for local development only.
-   - `CURRENT_URL` = `https://bittuhere.pages.dev` (used as the safe fallback for email action links).
+   - `CURRENT_URL` = `https://bittuhere.github.io/testing` (used as the safe fallback for email action links).
 5. Deploy. Note the public URL, e.g. `https://arcade-hub-server.onrender.com`.
 6. Put that URL into the frontend as `VITE_SOCKET_URL` (`.env` or `src/config.js → socketUrl`) and rebuild.
 

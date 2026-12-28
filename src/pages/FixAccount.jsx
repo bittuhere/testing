@@ -8,15 +8,13 @@ import { Link } from 'react-router-dom'
 import CONFIG from '../config.js'
 import SEO from '../components/SEO.jsx'
 import { validateEmail } from '../utils/validation.js'
+import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
 import { sfx } from '../services/sfx.js'
 import {
   Wrench, MailQuestion, CheckCircle2, Loader2, AlertTriangle, ArrowRight, ShieldCheck, LogIn, Sparkles,
 } from 'lucide-react'
 
-const clientBaseUrl = () => {
-  const base = import.meta.env.BASE_URL || '/'
-  return window.location.origin + (base.endsWith('/') ? base : `${base}/`)
-}
+const clientBaseUrl = () => resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
 
 const post = async (path, body) => {
   const res = await fetch(`${CONFIG.socketUrl}${path}`, {

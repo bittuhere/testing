@@ -5,6 +5,7 @@
 // generates a Web Push certificate key pair (Firebase console → Cloud
 // Messaging → Web Push certificates) and sets VITE_FIREBASE_VAPID_KEY.
 import CONFIG, { isFirebaseConfigured } from '../config.js'
+import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
 import { saveFcmToken } from './db.js'
 import { acknowledgeDirectMessagePush } from './push.js'
 
@@ -19,11 +20,7 @@ export function pushSupported() {
 }
 
 function getAppBaseUrl() {
-  const base = new URL(import.meta.env.BASE_URL || './', window.location.href)
-  base.search = ''
-  base.hash = ''
-  if (!base.pathname.endsWith('/')) base.pathname += '/'
-  return base
+  return resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href)
 }
 
 function notificationActionFor(type, data) {

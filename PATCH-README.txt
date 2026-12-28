@@ -2,46 +2,46 @@ Arcade Hub — GitHub Pages project-site continuity update
 ======================================================
 
 Base repository: bittuhere/testing
-Base commit: d8e41e6cc96bf4bdcfc7d57f3325bf723fe1a3d2
+Base commit: df68037930c575679392599ac81ae765d7477fd9
 Current site: https://bittuhere.github.io/testing/
 
-This source update preserves GitHub Pages as the active host, makes the build,
-metadata, static references, and hosting instructions use the confirmed project
-URL, and keeps `.github/workflows/deploy.yml` as the publisher. It does not
-remove or replace that workflow and does not deploy, push, or merge anything.
+This update aligns the application, CI verification, metadata, static links, and
+hosting instructions with the existing GitHub Pages project site. It keeps
+`.github/workflows/deploy.yml` active as the publisher. It does not remove that
+workflow, perform a Cloudflare cutover, or push, merge, or deploy anything.
 
-Included work
--------------
-- Pin `VITE_SITE_URL` to `https://bittuhere.github.io/testing` in the Vite
-  default and both GitHub workflows; retain the relative-asset build for the
-  `/testing/` project path.
-- Update static SEO/security/sitemap/robots/email references and the bundled
-  demo PDF to the current hostname and project path.
-- Resolve Vite's relative base correctly for password-reset, account-repair, and
-  push deep links so they retain the `/testing/` prefix.
-- Keep the GitHub Pages deploy workflow active and assert that in the site smoke
-  test; make the CI-only verify workflow test the same URL.
-- Make top-level 404 navigation explicitly target `/testing/`; keep the bundled
-  Pac-Man 404 links and assets relative to its project-site directory.
-- Refresh hosting, server, privacy, and AdSense instructions for the current
-  GitHub Pages/Render arrangement.
+What changed
+------------
+- Use `https://bittuhere.github.io/testing` consistently for the Vite default,
+  build metadata, CI verification, and Pages deployment.
+- Keep relative asset paths for the `/testing/` project-site path and resolve
+  password-reset, account-repair, and push deep links against that base.
+- Make the site smoke test assert that GitHub Pages deployment remains active
+  and that the CI-only verify workflow does not deploy.
+- Upgrade CI checkout/setup-node references to v7; keep the Pages deployment
+  actions on configure-pages v6, upload-pages-artifact v5, and deploy-pages v5.
+- Preserve `.well-known/security.txt` in the uploaded Pages artifact and make
+  top-level/Pac-Man 404 paths work under the project-site prefix.
+- Update static metadata, bundled host documentation, demo PDF references, and
+  hosting/privacy/AdSense guidance to match GitHub Pages and Render.
 
-Validation run locally
-----------------------
+Validation completed locally
+----------------------------
+- `npm ci`
 - `VITE_SITE_URL=https://bittuhere.github.io/testing npm run build`
 - `VITE_SITE_URL=https://bittuhere.github.io/testing npm run test:site`
 - `npm run test:db`, `npm run test:room-liveness`, `npm run test:chat-markdown`,
   and `npm run test:shared-data-cache`
 - `npm test --prefix server`
+- Workflow YAML parsing and `git diff --check`
 
-The build used the sandbox's Node 20.20.0 runtime and the installed Vite
-8.4.6 package. GitHub Actions remains pinned to Node 24. This local validation
-does not verify the live GitHub Pages deployment, GitHub repository settings,
-Firebase/Render runtime variables, or a Cloudflare migration.
+The latest public GitHub run reached the smoke-test step; checkout and the build
+passed. The smoke test then failed because it still asserted that
+`.github/workflows/deploy.yml` must not exist. That assertion contradicted the
+active Pages workflow. I reproduced that exact failure from the cloned repo and
+updated the smoke test and project-site settings. A new remote Actions run was
+not dispatched, so only the local build and tests have been verified here.
 
-Cloudflare migration is intentionally separate from this update. The requested
-plan is a sequential cutover: keep GitHub Pages active until a later Cloudflare
-migration PR is merged. A separate follow-up patch is prepared for that later
-cutover; apply it only after this continuity update is merged and the Cloudflare
-preview/configuration is verified. No Cloudflare account or live site has been
-verified from this workspace.
+Cloudflare migration remains a separate later change. GitHub Pages stays the
+active host until the Cloudflare preview/configuration has been checked and a
+separate cutover is approved.

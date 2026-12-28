@@ -6,6 +6,7 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import { sfx } from '../services/sfx.js'
 import { validateEmail, normalizeUsername } from '../utils/validation.js'
+import { resolveSiteBaseUrl } from '../utils/site-base-url.js'
 import { auth } from '../firebase.js'
 import { isFirebaseConfigured } from '../config.js'
 import { sendPasswordResetEmail } from 'firebase/auth'
@@ -89,7 +90,7 @@ export default function Login() {
     })
     if (!email) return
     const target = email.trim().toLowerCase()
-    const baseUrl = window.location.origin + ((import.meta.env.BASE_URL || '/').endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`)
+    const baseUrl = resolveSiteBaseUrl(import.meta.env.BASE_URL, window.location.href).href
     try {
       const res = await fetch(`${CONFIG.socketUrl}/auth/send-link`, {
         method: 'POST',

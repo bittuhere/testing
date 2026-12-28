@@ -16,7 +16,7 @@ This is the monetisation switchboard. Everything is OFF until you set variables 
 
 ## Step 1 — AdSense account + site approval
 1. https://www.google.com/adsense → sign in / sign up (use the same Google account you use for Firebase/Drive — fewer surprises).
-2. Add your site: **bittuhere.pages.dev**. If AdSense asks for its account-verification meta tag, add it to the `<head>` in `index.html` and rebuild the Cloudflare Pages site.
+2. Add your site: **bittuhere.github.io/testing**. If AdSense asks for its account-verification meta tag, add it to the `<head>` in `index.html` and rebuild the GitHub Pages site.
 3. Wait for approval (usually 1–14 days; subdomains/free hosts sometimes get "low value content" rejections — see Step 6).
 4. Once approved, ads themselves need **no further code** — this build already contains the AdSense units.
 
@@ -39,8 +39,8 @@ H5 Games Ads is an AdSense program for HTML5 games; it powers the **Watch ad · 
 3. **Important:** set `VITE_H5_ADS=ON` exactly — anything else (e.g. `true`, `1`, `on` vs `ON`) — the build accepts `on` case-insensitively (`/^on$/i`), but keep it `ON`.
 4. Reward flow verified in code against the official Ad Placement API (adBreak → beforeReward(showAdFn) → adViewed / adDismissed / adBreakDone).
 
-## Step 4 — Wire the public build variables (Cloudflare Pages)
-Cloudflare dashboard → **Workers & Pages → bittuhere → Settings → Variables and Secrets**. Add these as public build variables for the Production environment:
+## Step 4 — Wire the public build variables (GitHub Actions)
+GitHub repository → **Settings → Secrets and variables → Actions → Variables**. Add these as public build variables used by `deploy.yml`:
 
 ```
 VITE_ADSENSE_CLIENT          = ca-pub-1234567890123456
@@ -49,17 +49,17 @@ VITE_ADSENSE_SLOT_GAME       = 2222222222
 VITE_ADSENSE_SLOT_LEADERBOARD= 3333333333
 VITE_H5_ADS                  = ON          ← set OFF/unset and rebuild to hide the ArcCoins economy
 ```
-These are public client-side values, not secrets. Vite embeds them in the built JavaScript. Do not put private credentials in any `VITE_*` variable. A new Cloudflare Pages build is required after changing a build variable.
+These are public client-side values, not secrets. Vite embeds them in the built JavaScript. Do not put private credentials in any `VITE_*` variable. Run a new GitHub Pages Actions build after changing a build variable.
 
 ## Step 5 — Rebuild + verify
-1. Trigger a new Cloudflare Pages production build (push to its configured production branch or retry a deployment after saving variables).
+1. Run the GitHub Pages `deploy.yml` workflow (push to `main` or use **workflow_dispatch**) to build and publish the new client bundle.
 2. Home: an "ADVERTISEMENT" slot renders under the hero; game sidebar; leaderboard bottom.
 3. With `VITE_H5_ADS=ON`: navbar coin chip appears; sign in → `/arc` shows the vault; die in Flappy Bird → revive panel shows **Watch ad · +5** → fullscreen ad → on completion **+5 ArcCoins**.
 4. With `VITE_H5_ADS` unset/OFF: no chip, `/arc` shows "ArcCoins are coming soon", and game-over shows the classic Play again / Leaderboard buttons. Nothing about coins is reachable for players.
 5. Hard-refresh (Ctrl+Shift+R) if the previous client bundle is still cached.
 
 ## Step 6 — If AdSense rejects the site
-- "Low value content" on `*.pages.dev`: extremely common. Remedies: (a) custom domain (~₹800–1000/yr) — massively improves approval odds; (b) keep ads off until approved; (c) ship ad-free until approved — there is nothing else wired in anymore.
+- If AdSense rejects a free project-site URL for low-value content, keep ads disabled until the site is approved or move to a custom domain; do not add ads or tracking that has not been reviewed.
 
 ## Testing checklist before & after enabling
 - [ ] `VITE_H5_ADS` unset → zero mention of coins in UI (nav, game-over, wallet)
