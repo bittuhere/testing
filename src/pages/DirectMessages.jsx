@@ -81,15 +81,6 @@ export default function DirectMessages() {
   const [peerTyping, setPeerTyping] = useState(false)
   const [presenceByUid, setPresenceByUid] = useState({})
   const [pushEnabled, setPushEnabled] = useState(false)
-
-  useEffect(() => {
-    if (!selectedFriend?.uid) return
-    const timer = window.setTimeout(() => {
-      const shell = threadRef.current || feedRef.current?.closest('.direct-thread')
-      shell?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }, 80)
-    return () => window.clearTimeout(timer)
-  }, [selectedFriend?.uid])
   const [mutedSenders, setMutedSenders] = useState([])
   const [muteSettingsLoading, setMuteSettingsLoading] = useState(false)
   const [muteSettingsError, setMuteSettingsError] = useState('')
@@ -495,6 +486,15 @@ export default function DirectMessages() {
   }, [messageInfo, messageMenuId])
 
   const selectedFriend = friends.find((friend) => friend.uid === friendUid) || null
+
+  useEffect(() => {
+    if (!selectedFriend?.uid) return
+    const timer = window.setTimeout(() => {
+      const shell = threadRef.current || feedRef.current?.closest('.direct-thread')
+      shell?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [selectedFriend?.uid])
   const selectedFriendOnline = selectedFriend
     ? (presenceByUid[selectedFriend.uid]?.online ?? !!selectedFriend.online)
     : false

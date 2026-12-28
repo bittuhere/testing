@@ -5,6 +5,7 @@ import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import GameArt from '../components/GameArt.jsx'
 import DailyChallengeCard from '../components/DailyChallengeCard.jsx'
+import HomeMessageToast from '../components/HomeMessageToast.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import {
   Play, Trophy, ChevronRight, ShieldCheck, Users, Library,
@@ -18,6 +19,7 @@ export default function Home() {
   return (
     <>
       <SEO path="" />
+      <HomeMessageToast />
       {/* ── HERO ── */}
       <section className="hero">
         <div className="container hero-inner">

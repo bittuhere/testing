@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { LEADERBOARD_GAMES } from '../data/games.js'
-import { getLeaderboard, getPlayerGameStat, getProfile, listFriendRequests, respondFriendRequest, sendFriendRequest } from '../services/db.js'
+import { getLeaderboard, getPlayerGameStat, getProfile, listFriendRequests, respondFriendRequest, sendFriendRequest, subscribePresence } from '../services/db.js'
 import { PACMAN_DIFFICULTIES, PACMAN_LEADERBOARDS, PACMAN_MODES, pacmanLeaderboardId } from '../data/pacmanLeaderboard.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useUI } from '../context/UIContext.jsx'
@@ -85,6 +85,21 @@ export default function Leaderboard() {
   }, [])
 
   useEffect(() => { load(activeBoardId) }, [activeBoardId, load, refreshKey])
+
+  // Subscribe to live presence + lastSeen while a player card modal is open.
+  useEffect(() => {
+    const uid = viewing?.uid
+    if (!uid || !profile?.uid) return undefined
+    const unsubscribe = subscribePresence([uid], (states) => {
+      const state = states?.[uid]
+      if (!state) return
+      setViewing((current) => {
+        if (!current || current.uid !== uid) return current
+        return { ...current, online: !!state.online, lastSeen: state.lastSeen ?? current.lastSeen ?? null }
+      })
+    }, () => {})
+    return () => { unsubscribe?.() }
+  }, [viewing?.uid, profile?.uid])
 
   const changeGame = useCallback((gameId) => {
     const next = new URLSearchParams(searchParams)

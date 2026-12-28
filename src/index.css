@@ -1686,6 +1686,17 @@ html { -webkit-text-size-adjust: 100%; }
 /* Scroll-to-bottom floating button */
 .dm-scroll-bottom { position: absolute; right: 16px; bottom: 86px; z-index: 20; width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--border-strong); background: #171c27; color: var(--cyan); font-size: 1.15rem; font-weight: 800; box-shadow: 0 6px 20px rgba(0,0,0,.45); cursor: pointer; display: grid; place-items: center; transition: transform .15s ease, background .15s ease; }
 .dm-scroll-bottom:hover { background: rgba(59,214,255,.16); transform: translateY(-2px); }
+
+/* Android-style heads-up DM notification toast (Home screen only) */
+.home-android-toast { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%); z-index: 1650; display: flex; align-items: center; gap: 12px; width: min(420px, calc(100vw - 24px)); padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(59,214,255,.35); background: rgba(20,24,36,.96); backdrop-filter: blur(12px); box-shadow: 0 14px 36px rgba(0,0,0,.55); animation: androidToastIn .28s cubic-bezier(0.2, 1.15, 0.35, 1); }
+@keyframes androidToastIn { from { opacity: 0; transform: translate(-50%, -28px) scale(.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+.home-android-toast-icon { flex: 0 0 36px; width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: rgba(59,214,255,.16); color: var(--cyan); }
+.home-android-toast-body { flex: 1 1 auto; min-width: 0; text-decoration: none; color: var(--text); }
+.home-android-toast-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .82rem; }
+.home-android-toast-top span { color: var(--muted); font-size: .72rem; }
+.home-android-toast-body p { margin: 2px 0 0; font-size: .84rem; color: #c7d2e4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-android-toast-close { flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); padding: 4px; cursor: pointer; border-radius: 8px; display: grid; place-items: center; }
+.home-android-toast-close:hover { background: rgba(255,255,255,.08); color: var(--text); }
 .direct-message-action-menu button { padding: 9px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; font-size: .76rem; font-weight: 750; cursor: pointer; }
 .direct-message-action-menu button:hover, .direct-message-action-menu button:focus-visible { background: rgba(59,214,255,.1); color: var(--cyan); }
 .direct-form-error { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 7px 14px 0; color: #ffabab; font-size: .73rem; }

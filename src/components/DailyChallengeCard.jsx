@@ -1,17 +1,14 @@
-// Arcade Hub — Daily Challenge card (rotates every day by UTC date)
+// Arcade Hub — Daily Challenge card (rotates every day by UTC date; no coin rewards yet)
 import { Link } from 'react-router-dom'
-import { Flame, Play, Gift, CheckCircle2, Trophy } from 'lucide-react'
-import { useArc } from '../context/ArcContext.jsx'
-import { useUI } from '../context/UIContext.jsx'
-import { sfx } from '../services/sfx.js'
+import { Flame, Play, CheckCircle2, Trophy } from 'lucide-react'
 
 const CHALLENGES = [
-  { gameId: 'flappy', game: 'Flappy Bird', goal: 'Score 15 in a single run', target: 15, reward: 25, badge: 'Reflex' },
-  { gameId: 'dino', game: 'Dino Run', goal: 'Beat 2,000 points', target: 2000, reward: 30, badge: 'Endurance' },
-  { gameId: 'snake', game: 'Snake', goal: 'Reach a score of 20', target: 20, reward: 25, badge: 'Precision' },
-  { gameId: 'pacman', game: 'Pac-Man', goal: 'Clear Stage 1 in Campaign', target: 1, reward: 35, badge: 'Arcade' },
-  { gameId: 'ttt', game: 'Tic-Tac-Toe', goal: 'Win a 1v1 match', target: 1, reward: 30, badge: 'Strategy' },
-  { gameId: 'rps', game: 'Rock Paper Scissors', goal: 'Win a 1v1 round', target: 1, reward: 20, badge: 'Mind Games' },
+  { gameId: 'flappy', game: 'Flappy Bird', goal: 'Score 15 in a single run', target: 15, badge: 'Reflex' },
+  { gameId: 'dino', game: 'Dino Run', goal: 'Beat 2,000 points', target: 2000, badge: 'Endurance' },
+  { gameId: 'snake', game: 'Snake', goal: 'Reach a score of 20', target: 20, badge: 'Precision' },
+  { gameId: 'pacman', game: 'Pac-Man', goal: 'Clear Stage 1 in Campaign', target: 1, badge: 'Arcade' },
+  { gameId: 'ttt', game: 'Tic-Tac-Toe', goal: 'Win a 1v1 match', target: 1, badge: 'Strategy' },
+  { gameId: 'rps', game: 'Rock Paper Scissors', goal: 'Win a 1v1 round', target: 1, badge: 'Mind Games' },
 ]
 
 export function getTodaysChallenge() {
@@ -40,25 +37,9 @@ export function recordDailyChallengeProgress(gameId, score) {
 }
 
 export default function DailyChallengeCard() {
-  const { dailyClaimed, claimDailyBonus } = useArc()
-  const { toast } = useUI()
   const challenge = getTodaysChallenge()
   const progress = getDailyChallengeProgress(challenge.gameId)
   const completed = progress >= challenge.target
-
-  const handleClaim = () => {
-    if (!completed) {
-      toast(`Beat the target first (${progress}/${challenge.target}) to unlock today's bonus!`, 'info')
-      return
-    }
-    const res = claimDailyBonus(challenge.reward)
-    if (res.ok) {
-      sfx.personalBest()
-      toast(`+${challenge.reward} Arc Coins claimed for today's challenge!`, 'success')
-    } else {
-      toast('Already claimed today — come back tomorrow for a new challenge!', 'info')
-    }
-  }
 
   return (
     <section className="panel daily-challenge-card" aria-label="Daily Challenge">
@@ -68,15 +49,13 @@ export default function DailyChallengeCard() {
         </span>
         <h2 className="daily-challenge-title">{challenge.game}: {challenge.goal}</h2>
         <p className="daily-challenge-sub">
-          <Trophy size={14} /> Bonus reward: <strong>+{challenge.reward} Arc Coins</strong> · Resets daily
+          <Trophy size={14} /> Daily bragging rights · Resets every day
         </p>
         <div className="daily-challenge-status">
-          <span className={`daily-status-pill${dailyClaimed || completed ? ' claimed' : ''}`}>
-            {dailyClaimed
-              ? <><CheckCircle2 size={14} /> Claimed today</>
-              : completed
-                ? <><Gift size={14} /> Completed! Ready to claim</>
-                : <><Flame size={14} /> Progress: {progress.toLocaleString()} / {challenge.target.toLocaleString()}</>}
+          <span className={`daily-status-pill${completed ? ' claimed' : ''}`}>
+            {completed
+              ? <><CheckCircle2 size={14} /> Completed today!</>
+              : <><Flame size={14} /> Progress: {progress.toLocaleString()} / {challenge.target.toLocaleString()}</>}
           </span>
         </div>
       </div>
@@ -84,14 +63,6 @@ export default function DailyChallengeCard() {
         <Link to={`/game/${challenge.gameId}`} className="btn btn-primary">
           <Play size={16} strokeWidth={2.5} /> Play Now
         </Link>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={dailyClaimed || !completed}
-          onClick={handleClaim}
-        >
-          <Gift size={16} /> {dailyClaimed ? 'Claimed' : completed ? `Claim +${challenge.reward}` : 'Beat target to claim'}
-        </button>
       </div>
     </section>
   )
