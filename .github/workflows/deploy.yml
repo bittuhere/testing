@@ -63,6 +63,7 @@ jobs:
           VITE_ADSENSE_SLOT_GAME: ${{ vars.VITE_ADSENSE_SLOT_GAME }}
           VITE_ADSENSE_SLOT_LEADERBOARD: ${{ vars.VITE_ADSENSE_SLOT_LEADERBOARD }}
           VITE_H5_ADS: ${{ vars.VITE_H5_ADS }}
+          VITE_GA_MEASUREMENT_ID: ${{ vars.VITE_GA_MEASUREMENT_ID || secrets.VITE_GA_MEASUREMENT_ID }}
 
       - name: Validate production metadata and static assets
         run: npm run test:site
