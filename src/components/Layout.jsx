@@ -13,6 +13,7 @@ import { sfx } from '../services/sfx.js'
 import { listenForForegroundPush } from '../services/fcm.js'
 import Avatar from './Avatar.jsx'
 import LoadingScreen from './LoadingScreen.jsx'
+import HomeMessageToast from './HomeMessageToast.jsx'
 import AdUnit from './AdUnit.jsx'
 import CONFIG from '../config.js'
 
@@ -222,6 +223,9 @@ export default function Layout({ children }) {
       </header>
 
       <main className="app-main">{children}</main>
+      {!location.pathname.startsWith('/game/') && !location.pathname.startsWith('/messages') && (
+        <HomeMessageToast />
+      )}
 
       <footer className="footer">
         <div className="container footer-grid">

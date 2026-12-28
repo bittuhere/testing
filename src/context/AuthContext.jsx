@@ -87,9 +87,23 @@ export function AuthProvider({ children }) {
   }, [profile?.uid, refreshBadges])
 
   const logout = useCallback(async () => {
+    const oldUid = profile?.uid
+    if (oldUid) {
+      try { localStorage.removeItem(`ah.push.${oldUid}`) } catch { /* ignore */ }
+      try { window.dispatchEvent(new Event('ah:push-enabled')) } catch { /* ignore */ }
+    }
+    try {
+      const { getApps } = await import('firebase/app')
+      if (getApps().length > 0 && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        const { getMessaging, deleteToken, isSupported } = await import('firebase/messaging')
+        if (await isSupported()) {
+          await deleteToken(getMessaging()).catch(() => {})
+        }
+      }
+    } catch { /* ignore */ }
     await api.signOutUser()
     closeSocket()
-  }, [])
+  }, [profile?.uid])
 
   const role = profile?.role || 'member'
   const isOperator = role === 'operator'

@@ -1686,6 +1686,7 @@ html { -webkit-text-size-adjust: 100%; }
 /* Scroll-to-bottom floating button */
 .dm-scroll-bottom { position: absolute; right: 16px; bottom: 86px; z-index: 20; width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--border-strong); background: #171c27; color: var(--cyan); font-size: 1.15rem; font-weight: 800; box-shadow: 0 6px 20px rgba(0,0,0,.45); cursor: pointer; display: grid; place-items: center; transition: transform .15s ease, background .15s ease; }
 .dm-scroll-bottom:hover { background: rgba(59,214,255,.16); transform: translateY(-2px); }
+.direct-thread { scroll-margin-top: calc(var(--nav-h, 68px) + 16px); }
 
 /* Android-style heads-up DM notification toast (Home screen only) */
 .home-android-toast { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%); z-index: 1650; display: flex; align-items: center; gap: 12px; width: min(420px, calc(100vw - 24px)); padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(59,214,255,.35); background: rgba(20,24,36,.96); backdrop-filter: blur(12px); box-shadow: 0 14px 36px rgba(0,0,0,.55); animation: androidToastIn .28s cubic-bezier(0.2, 1.15, 0.35, 1); }
