@@ -14,6 +14,7 @@ import { listenForForegroundPush } from '../services/fcm.js'
 import Avatar from './Avatar.jsx'
 import LoadingScreen from './LoadingScreen.jsx'
 import HomeMessageToast from './HomeMessageToast.jsx'
+import CookieConsent from './CookieConsent.jsx'
 import AdUnit from './AdUnit.jsx'
 import CONFIG from '../config.js'
 
