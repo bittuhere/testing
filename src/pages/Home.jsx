@@ -18,7 +18,6 @@ export default function Home() {
   return (
     <>
       <SEO path="" />
-      <HomeMessageToast />
       {/* ── HERO ── */}
       <section className="hero">
         <div className="container hero-inner">
