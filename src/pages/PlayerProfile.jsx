@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { CalendarDays, Clock3, Copy, Check, Gamepad2, Loader2, MessageCircle, Trophy, UserCheck, Users } from 'lucide-react'
 import { LEADERBOARD_GAMES } from '../data/games.js'
 import { PACMAN_LEADERBOARDS } from '../data/pacmanLeaderboard.js'
-import { getPlayerGameStat, getProfile } from '../services/db.js'
+import { getPlayerGameStat, getProfile, subscribePresence } from '../services/db.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import Avatar from '../components/Avatar.jsx'
 import SEO from '../components/SEO.jsx'
@@ -64,7 +64,14 @@ export default function PlayerProfile() {
       })),
     ]).then(([person, boardScores]) => {
       if (cancelled) return
-      setPlayer(person)
+      setPlayer((current) => {
+        if (!person) return person
+        return {
+          ...person,
+          online: typeof current?.online === 'boolean' ? current.online : person.online,
+          lastSeen: current?.lastSeen ?? person.lastSeen ?? null,
+        }
+      })
       setScores(boardScores)
       setFailed(boardScores.some((item) => item.failed))
     }).catch(() => {
@@ -74,6 +81,19 @@ export default function PlayerProfile() {
     })
     return () => { cancelled = true }
   }, [uid])
+
+  useEffect(() => {
+    if (!uid || !profile?.uid) return undefined
+    const unsubscribe = subscribePresence([uid], (states) => {
+      const state = states?.[uid]
+      if (!state) return
+      setPlayer((current) => {
+        if (!current || current.uid !== uid) return current
+        return { ...current, online: !!state.online, lastSeen: state.lastSeen ?? current.lastSeen ?? null }
+      })
+    }, () => {})
+    return () => { unsubscribe?.() }
+  }, [uid, profile?.uid])
 
   const totals = useMemo(() => {
     const populated = scores.filter((item) => item.score !== null)
@@ -106,7 +126,7 @@ export default function PlayerProfile() {
   const mutualFriend = !self
     && (profile?.friendIds || []).includes(player.uid)
     && (player.friendIds || []).includes(profile?.uid)
-  const presence = player.online === true ? 'Online now' : player.online === false ? 'Offline' : 'Presence unavailable'
+  const presence = player.online === true ? 'Online now' : player.online === false ? 'Offline' : 'Checking status…'
 
   return (
     <div className="page container public-profile-page-wrap">

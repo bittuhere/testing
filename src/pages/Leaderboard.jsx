@@ -397,7 +397,7 @@ export default function Leaderboard() {
                 <span className="eyebrow">Arcade Hub player card</span>
                 <h2 id="leaderboard-profile-title">@{viewing.username}</h2>
                 <div className="player-profile-badges">
-                  <span className={`player-status-pill${viewing.online === true ? ' online' : ''}`}>{viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'}</span>
+                  <span className={`player-status-pill${viewing.online === true ? ' online' : ''}`}>{viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Checking status…'}</span>
                   {selectedRank && <span className="player-rank-pill"><Trophy size={13} /> #{selectedRank} · {gameName}</span>}
                 </div>
               </div>
