@@ -28,29 +28,14 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 #ef-notice-reload{flex:none;min-height:36px;padding:0 16px;border:0;font:700 12px/1 var(--font-display);color:#fff;background:#1d63b8;cursor:pointer;pointer-events:auto}
 </style>
 <script>
-/* Local-hosted 26.4 asset paths & website features unlock with Multi-Worker Failover */
+/* Local-hosted 26.4 asset paths & website features unlock with parent iframe arcadeWorker gateway */
 (function () {
-	// Multi-Worker Account Failover List for Arcade Hub by Bittuhere
-	var WORKER_GATEWAYS = [
-		"https://arcade-hub-worker-1.workers.dev",
-		"https://arcade-hub-worker-2.workers.dev",
-		"https://zeus.eaglercraft.com"
-	];
-	var activeGateway = WORKER_GATEWAYS[0];
-
-	// Check if URL query passed arcadeWorker
+	// Read active gateway URL supplied by host iframe query ?arcadeWorker=...
+	var activeGateway = "https://zeus.eaglercraft.com";
 	try {
 		var qWorker = new URLSearchParams(location.search).get("arcadeWorker");
 		if (qWorker && /^https:\/\//i.test(qWorker)) activeGateway = qWorker;
 	} catch (e) {}
-
-	// Read user session token from Arcade Hub website storage
-	var userToken = null;
-	try {
-		userToken = localStorage.getItem("arcade_hub_token") || localStorage.getItem("firebase_auth_token") || "guest";
-	} catch (e) {
-		userToken = "guest";
-	}
 
 	var opts = window.eaglercraftXOpts || {};
 	opts.container = "game_frame";
@@ -65,7 +50,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 	// Zeus Cloud & Accounts (Friends, Direct Messages, Account Sync)
 	opts.zeusCloud = opts.zeusCloud || {
 		endpoint: activeGateway,
-		token: userToken,
 		hasLinkedJavaAccount: false,
 		linking: true
 	};
@@ -392,9 +376,14 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 	}
 	enforceMaxSensitivity();
 
-	// 2-SECOND PERIODIC OVERLAY ENFORCEMENT & EDIT PROFILE MONITOR (Runs on ALL Devices)
+	// PERIODIC OVERLAY ENFORCEMENT & EDIT PROFILE MONITOR (Runs on ALL Devices)
 	function periodicMaintenance() {
-		// Zero canvas shift
+		// Zero canvas shift and set efReady marker on ef-stage for host inspectEaglerReadiness
+		var stage = document.getElementById("ef-stage");
+		if (stage) {
+			if (stage.dataset) stage.dataset.efReady = "true";
+			else stage.setAttribute("data-ef-ready", "true");
+		}
 		var canvas = document.getElementById("ef-canvas");
 		if (canvas) {
 			canvas.style.transform = "none";
@@ -414,7 +403,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 			}
 		} catch (e) {}
 	}
-	setInterval(periodicMaintenance, 1500);
+	setInterval(periodicMaintenance, 1200);
 
 	// 2. MOBILE FLOATING KEYBOARD (Runs on Touch/Mobile Devices Only)
 	var mobile = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window) || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
@@ -657,7 +646,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 		});
 	}
 
-	// Show alt-character popup for keys with accents/symbols
 	function showAlt(el, chars, baseKey) {
 		var pop = document.createElement("div");
 		pop.className = "ef-alt";
@@ -687,7 +675,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 			document.removeEventListener("pointermove", move);
 			document.removeEventListener("pointerup", up);
 			pop.remove();
-			// CRITICAL FIX: If no alt-character was selected, type the base key!
 			if (chosen) {
 				inputText(chosen);
 			} else {
@@ -752,7 +739,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 				correctGlide(s); inputText(" ");
 				if (s.consumeShift) render();
 			} else {
-				// ALWAYS activate key if not gliding
 				if (!longFired) activate(k);
 			}
 		});
@@ -984,6 +970,11 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 		findTouch();
 		if (!dock) ensureUi();
 
+		if (stage) {
+			if (stage.dataset) stage.dataset.efReady = "true";
+			else stage.setAttribute("data-ef-ready", "true");
+		}
+
 		// FORCE PREVENT BLACK BAR CANVAS SHIFT
 		var canvas = document.getElementById("ef-canvas");
 		if (canvas && canvas.style.transform) {
@@ -1026,11 +1017,13 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 			setTimeout(boot, 100);
 			return;
 		}
+		if (stage.dataset) stage.dataset.efReady = "true";
+		else stage.setAttribute("data-ef-ready", "true");
 		ensureUi();
 		findTouch();
 		applyPosition();
 		setInterval(sync, 120);
-		setInterval(periodicMaintenance, 1500);
+		setInterval(periodicMaintenance, 1200);
 	}
 
 	if (document.readyState === "loading") {
