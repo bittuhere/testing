@@ -38,6 +38,12 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 	];
 	var activeGateway = WORKER_GATEWAYS[0];
 
+	// Check if URL query passed arcadeWorker
+	try {
+		var qWorker = new URLSearchParams(location.search).get("arcadeWorker");
+		if (qWorker && /^https:\/\//i.test(qWorker)) activeGateway = qWorker;
+	} catch (e) {}
+
 	// Read user session token from Arcade Hub website storage
 	var userToken = null;
 	try {
@@ -287,9 +293,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 (function () {
 	"use strict";
 
-	var mobile = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window) || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-	if (!mobile) return;
-
 	// Helper for storage compression
 	var canStream = typeof CompressionStream === "function" && typeof DecompressionStream === "function";
 	function b64ToBytes(s) {
@@ -314,6 +317,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 		return new Response(stream).arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
 	}
 
+	// 1. GLOBAL PRE-BOOT SETUP (Runs on ALL Devices: Desktop & Mobile)
+
 	// Pre-seed an auto-generated username before boot if the profile is default or unconfigured
 	function autoSeedProfile() {
 		try {
@@ -336,7 +341,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 	}
 	autoSeedProfile();
 
-	// 1) Enforce 200% Max Mouse Sensitivity on Phones (26.4 native options key)
+	// Enforce 200% Max Mouse Sensitivity (26.4 native options key)
 	function enforceMaxSensitivity() {
 		try {
 			var keys = ["eaglerfast.native.26.options.txt", "eaglerfast.native.options.txt"];
@@ -386,6 +391,34 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 		} catch (e) {}
 	}
 	enforceMaxSensitivity();
+
+	// 2-SECOND PERIODIC OVERLAY ENFORCEMENT & EDIT PROFILE MONITOR (Runs on ALL Devices)
+	function periodicMaintenance() {
+		// Zero canvas shift
+		var canvas = document.getElementById("ef-canvas");
+		if (canvas) {
+			canvas.style.transform = "none";
+		}
+
+		// Auto-open Edit Profile screen when main title screen is active on startup
+		try {
+			var client = window.__EF_CLIENT;
+			if (client && typeof client.open_screen === "function" && typeof client.screen_name === "function") {
+				var sName = client.screen_name();
+				if ((sName === "Title" || sName === "MainMenu" || sName === "TitleScreen" || sName === "GuiMainMenu") && !window.__efProfileAutoOpenedDone) {
+					client.open_screen("profile");
+					if (client.screen_name() === "EditProfile") {
+						window.__efProfileAutoOpenedDone = true;
+					}
+				}
+			}
+		} catch (e) {}
+	}
+	setInterval(periodicMaintenance, 1500);
+
+	// 2. MOBILE FLOATING KEYBOARD (Runs on Touch/Mobile Devices Only)
+	var mobile = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window) || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+	if (!mobile) return;
 
 	// Intercept focus on the game's hidden input to suppress the native OS soft keyboard
 	var oldFocus = HTMLInputElement.prototype.focus;
@@ -986,47 +1019,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 		} catch (e) {}
 	}
 
-	// 2-SECOND PERIODIC OVERLAY ENFORCEMENT & EDIT PROFILE MONITOR
-	function periodicMaintenance() {
-		// 1) Overlap / re-home keyboard & canvas check
-		var targetContainer = stage || document.getElementById("game_frame") || document.body;
-		if (dock && dock.parentNode !== targetContainer) {
-			targetContainer.append(dock);
-		}
-		if (preview && preview.parentNode !== targetContainer) {
-			targetContainer.append(preview);
-		}
-		var canvas = document.getElementById("ef-canvas");
-		if (canvas) {
-			canvas.style.transform = "none";
-		}
-
-		// Clamp floating keyboard inside container if open
-		if (dock && dock.classList.contains("ef-open")) {
-			var r = dock.getBoundingClientRect();
-			if (r.right > innerWidth || r.bottom > innerHeight) {
-				dock.style.left = "50%";
-				dock.style.top = "auto";
-				dock.style.bottom = "calc(8px + env(safe-area-inset-bottom, 0px))";
-				dock.style.transform = "translateX(-50%)";
-			}
-		}
-
-		// 2) Auto-open Edit Profile screen when main title screen is active on startup
-		try {
-			var client = window.__EF_CLIENT;
-			if (client && typeof client.open_screen === "function" && typeof client.screen_name === "function") {
-				var sName = client.screen_name();
-				if ((sName === "Title" || sName === "MainMenu" || sName === "TitleScreen" || sName === "GuiMainMenu") && !window.__efProfileAutoOpenedDone) {
-					client.open_screen("profile");
-					if (client.screen_name() === "EditProfile") {
-						window.__efProfileAutoOpenedDone = true;
-					}
-				}
-			}
-		} catch (e) {}
-	}
-
 	function boot() {
 		stage = document.getElementById("ef-stage");
 		gameFrame = document.getElementById("game_frame");
@@ -1048,7 +1040,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:no
 	}
 })();
 </script>
-EOF
 
 </head>
 <body>
