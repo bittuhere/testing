@@ -10,7 +10,6 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
-import MinecraftFriendsPanel from '../components/MinecraftFriendsPanel.jsx'
 import { auth, isFirebaseConfigured } from '../firebase.js'
 import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
 import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
@@ -552,7 +551,7 @@ export default function GamePlayer() {
                 <li><strong>E</strong> inventory · <strong>1–9</strong> hotbar · <strong>F5</strong> camera</li>
                 <li>Left-click break · right-click place/use</li>
                 <li>Best experienced on desktop — 26.4 is the full Eaglercraft client.</li>
-                <li>Signed-in Arcade Hub players can open Friends and chat without leaving the game.</li>
+                <li>Use Eaglercraft&apos;s built-in Friends &amp; Messages panel when the Arcade Hub native gateway is enabled.</li>
               </ul>
               <a className="btn btn-ghost btn-block btn-sm" style={{ marginTop: 10 }} href="https://github.com/bittuhere/eaglercraft" target="_blank" rel="noreferrer">Eaglercraft 26.4 source <ExternalLink size={14} /></a>
             </div>
@@ -797,7 +796,6 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange, profi
             </div>
           </div>
         )}
-        <MinecraftFriendsPanel profile={profile} />
       </div>
     </div>
   )

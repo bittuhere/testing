@@ -190,7 +190,7 @@ tools/          db-smoke.mjs — demo-mode data layer test (npm i --no-save jsdo
 build/          production output (npm run build) — publish with GitHub Pages Actions
 ```
 
-See [`guides/EAGLERCRAFT_26_4.md`](guides/EAGLERCRAFT_26_4.md) for the upstream audit, in-game Arcade Hub friends/chat integration, and optional secure Cloudflare Worker setup.
+See [`guides/EAGLERCRAFT_26_4.md`](guides/EAGLERCRAFT_26_4.md) for the upstream audit, Eaglercraft's built-in Friends & Messages UI, and the optional secure native gateway's current compatibility boundary.
 
 ## Verification notes
 

@@ -12,16 +12,13 @@ The visible game shell and Arcade Hub UI say 26.4. The upstream HTML also carrie
 
 The 26.4 HTML fetches the two EPK files by relative URL. It is therefore embedded directly from the static site; do not turn the HTML into a blob URL or rename the resource packs. Static hosts should serve `index.html` as HTML and the EPK files as binary downloads. The normal browser cache can reuse the files on later visits. The inspected upstream repository had no accompanying license/notice for this exact bundle; review `THIRD_PARTY_NOTICES.md` and confirm hosting/distribution rights before publishing.
 
-## Arcade Hub friends and private chat
+## Eaglercraft's built-in Friends & Messages UI
 
-The **Friends** control appears over Minecraft only when Arcade Hub has a signed-in profile. It uses the existing Arcade Hub data/service layer:
+Eaglercraft 26.4 already ships its own in-game Friends & Messages interface. That native client UI is the only in-game social UI: Arcade Hub does not render a React friends/chat overlay over Minecraft. `GamePlayer` embeds the game shell and supplies a Firebase ID token only when the native cloud gateway requests one.
 
-- accepted friends: `listFriends()`
-- live, mutual-friend presence: `subscribePresence()`
-- private conversation history and delivery: `getOrCreateDirectChat()`, `subscribeDirectMessages()`, `sendDirectMessage()` and the existing authenticated Render Socket.IO service
-- unread badge and read receipts: `subscribeDirectChats()` and `markDirectChatRead()`
+Set `VITE_EAGLER_ZEUS_WORKER_URL` to the deployed gateway root to enable Eagler's native account/social surface. With the setting blank, the game itself, local worlds, and public multiplayer relays remain available, but Eagler's cloud Friends & Messages controls stay signed out/hidden. The top-level Arcade Hub Friends and DM pages remain separate and continue to use Arcade Hub's existing Firebase and authenticated Render services.
 
-No separate account database, chat store, or Eagler-specific Socket.IO server is introduced. The in-game panel continues to work when the optional Zeus Worker below is not configured. It also gives unread counts, live online state, typing feedback, and the same moderated private messages used by Arcade Hub's DM page.
+**Compatibility boundary:** the current `workers/eagler-zeus/` adapter is still partial. It supports account/profile reads, the reciprocal Arcade Hub friend snapshot, and safe display-name mapping. It does not yet implement the native request/search/block/conversation/message/event APIs or live in-game presence. Therefore the built-in panel's full social workflow is not complete or verified; do not claim native in-game DMs, friend requests, or live presence are working until those routes are implemented and tested against the actual 26.4 client. Do not replace this with a second Arcade Hub-made interface or deploy the upstream placeholder gateway.
 
 ## Why the upstream deployment instructions were not copied verbatim
 
@@ -33,13 +30,7 @@ The upstream README is useful for the 26.4 file layout, but its sample backend i
 
 Arcade Hub's own authenticated Render server already verifies Firebase ID tokens and enforces mutual-friend checks for DMs and presence. Do not deploy the upstream `cloudflare-worker.js` or `render-server/server.js` as-is, and do not point Arcade Hub chat at the sample Socket.IO service.
 
-## Optional Eagler-native profile/friends gateway
-
-A Cloudflare Worker is **not required** for Minecraft or for the Arcade Hub Friends/chat panel. The old fake Worker URLs were removed. By default, Eaglercraft's separate Zeus Cloud account integration is disabled.
-
-If you want Eaglercraft's native account/profile/friend-list lookup too, this repository includes a narrow Worker in `workers/eagler-zeus/`. It serves Eaglercraft 26.4's `/v1/account`, `/v1/social/profile`, and `/v1/social/friends` reads; maps native `PATCH /v1/social/profile` (`firstName`/`lastName`) and `PUT /v1/social/me/name` to the owner's Arcade Hub `displayName`; and explicitly rejects Eagler username changes, profile deletion, avatar writes, Eagler presence writes, and unsupported settings. It verifies each Firebase ID token through Firebase Identity Toolkit, then uses that same token for Firestore REST reads/writes so Firestore Security Rules remain in force. It never accepts a UID as proof of identity, does not expose email addresses, and only returns reciprocal Arcade Hub friends. It is not a chat backend or a complete replacement for Eaglercraft's own account/social service: Eagler-native friend requests, account deletion, username changes, presence writes, and native DM APIs are intentionally not implemented. In-game chat and live mutual-friend presence stay on Arcade Hub's existing authenticated Render service and the Arcade Hub Friends panel is the supported chat UI.
-
-### Deploy the Worker
+## Deploy the optional native gateway
 
 From the repository root:
 
@@ -77,6 +68,6 @@ The static game and Arcade Hub currently share the GitHub Pages origin. The ifra
 
 - `ALLOWED_ORIGINS` is an exact-origin CORS list, not an authentication substitute. Firebase token verification and Firestore rules are still required.
 - Firestore must be the configured Arcade Hub Firebase project. Current rules allow signed-in profile reads and owner updates to `displayName`; usernames remain server-managed.
-- The native endpoint checks at most the first 40 stored friend IDs per request and returns only reciprocal friends, keeping Worker subrequests bounded. Its native `person.presence` payload uses 26.4's ISO `lastSeenAt` field; it is a Firestore-backed snapshot, while the in-game Arcade Hub panel uses the existing live Render presence service.
+- The native friend-list endpoint checks at most the first 40 stored friend IDs per request and returns only reciprocal friends, keeping Worker subrequests bounded. Its `person.presence` payload uses 26.4's ISO `lastSeenAt` field and is only a Firestore-backed snapshot; live presence is not yet wired into Eagler's native UI. Arcade Hub's website Friends page continues using its existing live Render presence service.
 - The Worker returns a generic upstream error rather than forwarding Google error bodies or profile PII. `npm run test:eagler-worker` checks the mocked Firebase/Firestore contracts; `npm run test:eagler-token-bridge` checks origin/source, UID freshness, token failure, and iframe replacement handling; `npm run test:eagler-readiness` checks the explicit 26.4 stage marker and startup failures.
 - To test the Worker from local Vite, temporarily add `http://localhost:5173` to `ALLOWED_ORIGINS`; remove it from the production allowlist if not needed. These mocked tests are not a live Firebase, Firestore-rules, or deployed Worker test.
