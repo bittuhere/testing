@@ -83,7 +83,10 @@ export default function PlayerProfile() {
   }, [uid])
 
   useEffect(() => {
-    if (!uid || !profile?.uid) return undefined
+    const mutual = uid && profile?.uid && uid !== profile.uid
+      && (profile.friendIds || []).includes(uid)
+      && (player?.friendIds || []).includes(profile.uid)
+    if (!mutual) return undefined
     const unsubscribe = subscribePresence([uid], (states) => {
       const state = states?.[uid]
       if (!state) return
@@ -93,7 +96,7 @@ export default function PlayerProfile() {
       })
     }, () => {})
     return () => { unsubscribe?.() }
-  }, [uid, profile?.uid])
+  }, [uid, profile?.uid, profile?.friendIds, player?.friendIds])
 
   const totals = useMemo(() => {
     const populated = scores.filter((item) => item.score !== null)
@@ -126,7 +129,10 @@ export default function PlayerProfile() {
   const mutualFriend = !self
     && (profile?.friendIds || []).includes(player.uid)
     && (player.friendIds || []).includes(profile?.uid)
-  const presence = player.online === true ? 'Online now' : player.online === false ? 'Offline' : 'Checking status…'
+  const presenceVisible = self || mutualFriend
+  const presence = !presenceVisible
+    ? 'Presence visible to friends only'
+    : player.online === true ? 'Online now' : player.online === false ? 'Offline' : 'Checking status…'
 
   return (
     <div className="page container public-profile-page-wrap">
@@ -144,14 +150,14 @@ export default function PlayerProfile() {
         <div className="player-profile-hero">
           <div className="player-profile-avatar-wrap">
             <Avatar name={player.username} color={player.avatarColor} size={82} role={player.role} />
-            <span className={`player-profile-presence${player.online === true ? ' online' : ''}`} title={presence} />
+            <span className={`player-profile-presence${presenceVisible && player.online === true ? ' online' : ''}`} title={presence} />
           </div>
           <div className="player-profile-identity">
             <span className="eyebrow">Arcade Hub player card</span>
             <h2>{player.displayName?.trim() || `@${player.username}`}</h2>
             {player.displayName?.trim() && <span className="player-profile-handle">@{player.username}</span>}
             <div className="player-profile-badges">
-              <span className={`player-status-pill${player.online === true ? ' online' : ''}`}>{presence}</span>
+              <span className={`player-status-pill${presenceVisible && player.online === true ? ' online' : ''}`}>{presence}</span>
             </div>
           </div>
         </div>
@@ -181,7 +187,7 @@ export default function PlayerProfile() {
         <div className="player-profile-details">
           {player.favoriteGame && <div><Gamepad2 size={15} /><span><small>Favorite cabinet</small><b>{player.favoriteGame}</b></span></div>}
           <div><CalendarDays size={15} /><span><small>Member since</small><b>{memberDate(player.createdAt)}</b></span></div>
-          {!player.online && player.lastSeen && <div><Clock3 size={15} /><span><small>Last seen</small><b>{lastSeenLabel(player.lastSeen)}</b></span></div>}
+          {presenceVisible && !player.online && player.lastSeen && <div><Clock3 size={15} /><span><small>Last seen</small><b>{lastSeenLabel(player.lastSeen)}</b></span></div>}
         </div>
 
         <section className="player-scorecard">

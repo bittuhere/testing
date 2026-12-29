@@ -15,7 +15,7 @@ import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeade
 import { enterLandscapeMode, exitLandscapeMode, isMobileDevice } from '../utils/immersive.js'
 import { sfx } from '../services/sfx.js'
 import ConfettiBurst from '../components/ConfettiBurst.jsx'
-import { recordDailyChallengeProgress } from '../components/DailyChallengeCard.jsx'
+import { recordDailyChallengeProgress } from '../services/daily-challenge.js'
 
 import FlappyBird from '../games/FlappyBird.jsx'
 import SnakeGame from '../games/SnakeGame.jsx'
@@ -100,7 +100,6 @@ export default function GamePlayer() {
     try {
       const result = await submitScore(run.boardId, run.score, run.metadata)
       if (gameOverAttemptRef.current !== run.attempt) return
-      recordDailyChallengeProgress(run.boardId, run.score)
       const previousBest = Number(best) || 0
       const delta = result.isNewBest ? Math.max(0, run.score - previousBest) : 0
       setGameOverInfo({
@@ -142,6 +141,7 @@ export default function GamePlayer() {
   const handleGameOver = useCallback((finalScore, meta = {}) => {
     const value = Math.floor(finalScore || 0)
     const outcome = meta.result === 'victory' ? 'victory' : 'gameover'
+    if (!isPacMan) recordDailyChallengeProgress(gameId, value)
     const attempt = ++gameOverAttemptRef.current
     setSubmitting(false)
     setReviveDismissed(false)
@@ -191,6 +191,12 @@ export default function GamePlayer() {
     if (!run.revived) { setReviveIndex(0); setReviveNonce(0) }
     const boardId = pacmanLeaderboardId(run.mode, run.difficulty)
     if (boardId) setPacmanBoard(boardId)
+  }, [])
+
+  const handlePacManStageClear = useCallback((run) => {
+    if (run?.mode === 'campaign' && Number(run.level) === 1) {
+      recordDailyChallengeProgress('pacman', 1)
+    }
   }, [])
 
   const handleReviveDecline = useCallback(() => {
@@ -410,6 +416,7 @@ export default function GamePlayer() {
                 sfxMuted={sfxMuted}
                 onSoundChange={setEmbeddedSoundMuted}
                 onRunStart={isPacMan ? handlePacManRunStart : undefined}
+                onStageClear={isPacMan ? handlePacManStageClear : undefined}
               />
 
               {/* Overlays */}

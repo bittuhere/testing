@@ -995,6 +995,8 @@ export async function removeFriend(friendUid) {
 const DIRECT_MESSAGE_MAX = 500
 const DIRECT_MESSAGE_WINDOW = 200
 const DIRECT_MESSAGE_RETENTION_MS = 15 * 24 * 60 * 60 * 1000
+const DIRECT_MESSAGE_REACTIONS = Object.freeze(['👍', '❤️', '😂', '🔥'])
+const DIRECT_MESSAGE_REACTION_SET = new Set(DIRECT_MESSAGE_REACTIONS)
 const directChatId = (a, b) => [String(a), String(b)].sort().map((part) => `${part.length}_${part}`).join('__')
 const toMillis = (value) => typeof value === 'number' ? value : value?.toMillis?.()
 
@@ -1033,6 +1035,17 @@ function normalizeDirectChat(id, data) {
   }
 }
 
+function normalizeDirectMessageReactions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const entries = []
+  for (const [uid, rawEmojis] of Object.entries(value).slice(0, 2)) {
+    if (!uid || uid.length > 128 || !Array.isArray(rawEmojis)) continue
+    const emojis = [...new Set(rawEmojis.map(String).filter((emoji) => DIRECT_MESSAGE_REACTION_SET.has(emoji)))]
+    if (emojis.length) entries.push([uid, emojis])
+  }
+  return Object.fromEntries(entries)
+}
+
 function normalizeDirectMessage(id, data) {
   const color = String(data.avatarColor || '')
   const createdAt = toMillis(data.createdAt) || now()
@@ -1046,6 +1059,7 @@ function normalizeDirectMessage(id, data) {
     expiresAt: toMillis(data.expiresAt) || createdAt + DIRECT_MESSAGE_RETENTION_MS,
     pending: data.pending === true,
     flagged: data.flagged === true,
+    reactions: normalizeDirectMessageReactions(data.reactions),
     deliveryRequiresAck: data.deliveryRequiresAck === true,
     deliveredAt: toMillis(data.deliveredAt),
     replyTo: data.replyTo && typeof data.replyTo === 'object' ? {
@@ -1294,6 +1308,13 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
     messageMap.set(message.id, { ...message, pending: false })
     publish()
   }
+  const onReaction = (payload) => {
+    if (String(payload?.chatId || '') !== String(chatId)) return
+    const message = messageMap.get(String(payload?.messageId || ''))
+    if (!message) return
+    messageMap.set(message.id, { ...message, reactions: normalizeDirectMessageReactions(payload.reactions) })
+    publish()
+  }
   const onExpired = (payload) => {
     if (String(payload?.chatId || '') !== String(chatId)) return
     if (messageMap.delete(String(payload?.id || ''))) publish()
@@ -1332,6 +1353,7 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
     socket.on('dm:message', acceptMessage)
     socket.on('dm:delivery', onDelivery)
     socket.on('dm:message:saved', onSaved)
+    socket.on('dm:reaction', onReaction)
     socket.on('dm:message:expired', onExpired)
     socket.on('dm:typing', onTypingEvent)
     socket.on('connect', onConnect)
@@ -1345,6 +1367,7 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
       socket.off('dm:message', acceptMessage)
       socket.off('dm:delivery', onDelivery)
       socket.off('dm:message:saved', onSaved)
+      socket.off('dm:reaction', onReaction)
       socket.off('dm:message:expired', onExpired)
       socket.off('dm:typing', onTypingEvent)
       socket.off('connect', onConnect)
@@ -1352,6 +1375,47 @@ export function subscribeDirectMessages(chatId, onMessages, onError = () => {}, 
       if (socket.connected) socket.emit('dm:unsubscribe', { chatId: String(chatId) })
     }
   }
+}
+
+/** Toggle one whitelisted reaction on a fresh, member-only direct message. */
+export async function setDirectMessageReaction(chatId, messageId, rawEmoji) {
+  const cur = await thisGetCurrent()
+  const id = String(chatId || '')
+  const message = String(messageId || '')
+  const emoji = String(rawEmoji || '')
+  if (!cur || !id || !message) throw err('Sign in and open a valid private conversation first.')
+  if (cur.banned) throw err('This account cannot react to private messages.')
+  if (!DIRECT_MESSAGE_REACTION_SET.has(emoji)) throw err('Choose one of the available quick reactions.')
+  if (id.length > 300 || id.includes('/') || message.length > 160 || message.includes('/')) throw err('Choose a valid message.')
+
+  if (!isFirebaseConfigured) {
+    const chat = localDirectChats().find((item) => item.id === id && Array.isArray(item.members) && item.members.includes(cur.uid))
+    if (!chat) throw err('That conversation is no longer available.')
+    const friendUid = chat.members.find((member) => member !== cur.uid)
+    await assertMutualFriends(cur.uid, friendUid)
+    const all = lsRead(LS.directMessages, {})
+    const thread = Array.isArray(all[id]) ? all[id] : []
+    const found = thread.find((item) => String(item?.id || '') === message)
+    if (!found || !isDirectMessageFresh(found)) throw err('That message is no longer available.')
+    if (found.pending) throw err('Wait until this message finishes saving before reacting.')
+    const reactions = normalizeDirectMessageReactions(found.reactions)
+    const own = reactions[cur.uid] || []
+    const nextOwn = own.includes(emoji) ? own.filter((item) => item !== emoji) : [...own, emoji]
+    if (nextOwn.length) reactions[cur.uid] = nextOwn
+    else delete reactions[cur.uid]
+    found.reactions = reactions
+    lsWrite(LS.directMessages, all)
+    window.dispatchEvent(new Event('ah:direct-chat'))
+    return reactions
+  }
+
+  const response = await emitAck(currentSocket(cur), 'dm:reaction:set', {
+    chatId: id,
+    messageId: message,
+    emoji,
+  }, RENDER_SOCKET_ACK_TIMEOUT_MS)
+  if (!response?.ok) throw socketResponseError(response, 'The message reaction could not be saved. Please retry.')
+  return normalizeDirectMessageReactions(response.reactions)
 }
 
 /** Mark the newest visible direct message as read for this signed-in friend. */

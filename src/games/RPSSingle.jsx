@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { RockIcon, PaperIcon, ScissorsIcon, RpsChoice, rpsWinner } from '../components/RpsIcons.jsx'
 import { RotateCcw, Bot, User, Flame } from 'lucide-react'
 import { sfx } from '../services/sfx.js'
+import { recordDailyChallengeProgress } from '../services/daily-challenge.js'
 
 const CHOICES = ['rock', 'paper', 'scissors']
 const PICKER = () => CHOICES[Math.floor(Math.random() * 3)]
@@ -54,8 +55,11 @@ export default function RPSSingle() {
         try { localStorage.setItem('ah.rps.history', JSON.stringify(next)) } catch { /* ignore */ }
         return next
       })
-      if (mine === 'win') { setP1((v) => v + 1); sfx.win() }
-      else if (mine === 'lose') { setP2((v) => v + 1); sfx.lose() }
+      if (mine === 'win') {
+        setP1((v) => v + 1)
+        recordDailyChallengeProgress('rps', 1)
+        sfx.win()
+      } else if (mine === 'lose') { setP2((v) => v + 1); sfx.lose() }
       else { sfx.point() }
       timers.current.push(setTimeout(() => setPhase('choose'), 1400))
     }, 950))

@@ -12,11 +12,11 @@ export default function Privacy() {
         <h2>1. What we collect</h2>
         <ul>
           <li><strong>Account data</strong> — username (lowercase, zero-or-one underscore), email address, and a one-way app password digest. New or reset passwords use SHA-256; restored legacy accounts retain their SHA-1 digest until a successful password login upgrades it to SHA-256. Passwords travel over HTTPS to Firebase Auth and the trusted server for verification and digest synchronization; the server never stores plaintext passwords and we do not attempt to recover a password from a legacy hash.</li>
-          <li><strong>Profile data</strong> — avatar color, bio, favorite game, friends list, online status and last-seen time. Signed-in players can view your public player card, including your username, avatar, bio, favorite game, presence, friend count and public scorecard. Your email address is not shown on that card.</li>
+          <li><strong>Profile data</strong> — avatar color, bio, favorite game, friends list, online status and last-seen time. Signed-in players can view your public player card, including your username, avatar, bio, favorite game, friend count and public scorecard. Live presence and last-seen time are limited to mutual friends. Your email address is not shown on that card.</li>
           <li><strong>Gameplay data</strong> — best scores, play counts per ranked category, and leaderboard entries (your username and score are publicly visible). Pac-Man leaderboard entries display the mode and preset difficulty; custom, later-stage-start and revived runs are treated as practice rather than ranked entries.</li>
           <li><strong>Community data</strong> — friend requests, notifications, game invitations and private one-to-one messages with accepted friends. A direct message includes its text, sender, avatar color and timestamp and is readable only by the two members of that conversation. Removing a friend prevents new messages in the app but does not erase the existing conversation history; contact us to request data deletion.</li>
           <li><strong>Contact form data</strong> — name, email and message when you write to us (delivered by FormSubmit and copied to the admin inbox).</li>
-          <li><strong>Technical and analytics data</strong> — standard hosting logs (such as IP address, browser and device details). Firebase Analytics is enabled when a measurement ID is configured; one is currently present in the source defaults, so supported browsers may send usage events and technical/app-instance information to Google. Ad blockers and unsupported browsers may prevent those requests. Review analytics and consent settings for the countries you serve before launch.</li>
+          <li><strong>Technical and analytics data</strong> — standard hosting logs (such as IP address, browser and device details). Optional Google Analytics tags in the Google Tag Manager container load only after you accept analytics consent. If you decline or have not chosen, the container is not loaded. Google may then receive usage events and technical/app-instance information. You can change your choice below.</li>
         </ul>
 
         <h2>2. How we use it</h2>
@@ -32,7 +32,10 @@ export default function Privacy() {
         <p>Fair Copies is a member-only viewer over a Google Drive archive. The Google Drive API key embedded in the site is restricted by HTTP referrer. Your use of Fair Copies is subject to the same terms as the underlying documents. The feature is temporary and will be removed after April 2027.</p>
 
         <h2>4. Cookies &amp; local storage</h2>
-        <p>Arcade Hub stores small items in your browser (localStorage) for theme, sound preferences, demo-mode data and session persistence. Firebase (Google) may set cookies for authentication. We do not use advertising cookies of our own.</p>
+        <p>Arcade Hub stores small items in your browser (localStorage) for theme, sound preferences, demo-mode data and session persistence. Firebase (Google) may set cookies for authentication. The analytics choice is saved locally; Google Tag Manager is not requested until you accept. We do not use advertising cookies of our own.</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.dispatchEvent(new Event('ah:cookie-settings'))}>
+          Review cookie preferences
+        </button>
 
         <h2>5. Your rights</h2>
         <p>You may request a copy, correction, or deletion of your account data at any time via the <a href="#/contact">contact page</a>. Operators can delete accounts and leaderboard entries; Firebase Authentication records may additionally be removed on request.</p>

@@ -9,6 +9,8 @@ const HISTORY_LIMIT = 50
 const CHAT_LIST_LIMIT = 100
 const MAX_TEXT_LENGTH = 500
 const MAX_REPLY_PREVIEW_LENGTH = 220
+const REACTION_EMOJIS = Object.freeze(['👍', '❤️', '😂', '🔥'])
+const REACTION_EMOJI_SET = new Set(REACTION_EMOJIS)
 const MAX_BATCH_MESSAGES = 50
 const MAX_BATCH_BYTES = 900 * 1024 // Leave margin beneath Firestore's 1 MiB request limit.
 const PENDING_MAX_MESSAGES = envInt('DM_PENDING_MAX_MESSAGES', 400, 50, 2000)
@@ -67,6 +69,26 @@ function normalizeChat(id, data, now = Date.now()) {
   }
 }
 
+function normalizeReactions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const entries = []
+  for (const [uid, rawEmojis] of Object.entries(value).slice(0, 2)) {
+    if (!uid || uid.length > 128 || !Array.isArray(rawEmojis)) continue
+    const emojis = [...new Set(rawEmojis.map(String).filter((emoji) => REACTION_EMOJI_SET.has(emoji)))].slice(0, REACTION_EMOJIS.length)
+    if (emojis.length) entries.push([uid, emojis])
+  }
+  return Object.fromEntries(entries)
+}
+
+function toggleReaction(reactions, uid, emoji) {
+  const current = normalizeReactions(reactions)
+  const own = current[String(uid)] || []
+  const nextOwn = own.includes(emoji) ? own.filter((item) => item !== emoji) : [...own, emoji]
+  if (nextOwn.length) current[String(uid)] = nextOwn
+  else delete current[String(uid)]
+  return current
+}
+
 function normalizeMessage(id, chatId, data, now = Date.now()) {
   const createdAt = toMillis(data.createdAt)
   const expiresAt = toMillis(data.expiresAt) || (createdAt ? createdAt + RETENTION_MS : 0)
@@ -81,6 +103,7 @@ function normalizeMessage(id, chatId, data, now = Date.now()) {
     expiresAt,
     pending: !!data.pending,
     flagged: !!data.flagged,
+    reactions: normalizeReactions(data.reactions),
     deliveryRequiresAck: data.deliveryRequiresAck === true,
     deliveredAt: toMillis(data.deliveredAt),
     replyTo: data.replyTo && typeof data.replyTo === 'object' ? {
@@ -142,6 +165,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
   const sendLimiter = new RateLimiterMemory({ points: 8, duration: 10, blockDuration: 10, keyPrefix: 'dm-send' })
   const readLimiter = new RateLimiterMemory({ points: 30, duration: 60, blockDuration: 10, keyPrefix: 'dm-read' })
   const infoLimiter = new RateLimiterMemory({ points: 20, duration: 60, blockDuration: 10, keyPrefix: 'dm-info' })
+  const reactionLimiter = new RateLimiterMemory({ points: 40, duration: 60, blockDuration: 10, keyPrefix: 'dm-reaction' })
   const typingLimiter = new RateLimiterMemory({ points: 1, duration: 1, blockDuration: 0, keyPrefix: 'dm-typing' })
   const presenceLimiter = new RateLimiterMemory({ points: 12, duration: 60, blockDuration: 10, keyPrefix: 'presence' })
 
@@ -253,6 +277,32 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
     const snap = await store.doc(`directChats/${chatId}/messages/${messageId}`).get()
     if (!snap.exists) return null
     return normalizeMessage(messageId, chatId, snap.data() || {})
+  }
+
+  async function setMessageReaction(uid, chatId, rawMessageId, rawEmoji) {
+    await assertChatAccess(uid, chatId)
+    const id = String(rawMessageId || '')
+    const emoji = String(rawEmoji || '')
+    if (!id || id.length > 160 || id.includes('/')) throw dmError('invalid-message', 'Choose a valid message.')
+    if (!REACTION_EMOJI_SET.has(emoji)) throw dmError('invalid-reaction', 'Choose one of the available quick reactions.')
+    if (pending.some((item) => item.message.chatId === chatId && item.message.id === id)) {
+      throw dmError('message-pending', 'Wait until this message finishes saving before reacting.')
+    }
+
+    const messageRef = store.doc(`directChats/${chatId}/messages/${id}`)
+    const updated = await store.runTransaction(async (tx) => {
+      const snap = await tx.get(messageRef)
+      if (!snap.exists) throw dmError('message-missing', 'That message is no longer available.')
+      const message = normalizeMessage(id, chatId, snap.data() || {})
+      if (!message.fresh) throw dmError('message-expired', 'That message has expired.')
+      const reactions = toggleReaction(message.reactions, uid, emoji)
+      tx.set(messageRef, { reactions }, { merge: true })
+      return { ...message, reactions, fresh: true }
+    })
+
+    rememberMessage(updated)
+    io.to(dmRoom(chatId)).emit('dm:reaction', { chatId, messageId: id, reactions: updated.reactions })
+    return { chatId, messageId: id, reactions: updated.reactions }
   }
 
   async function resolveReplyTo(chatId, rawMessageId) {
@@ -566,6 +616,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
       expiresAt: now + RETENTION_MS,
       pending: true,
       flagged: textResult.flagged,
+      reactions: {},
       deliveryRequiresAck: true,
       deliveredAt: 0,
       ...(replyTo ? { replyTo } : {}),
@@ -580,6 +631,7 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
       createdAt: timestamp(message.createdAt),
       expiresAt: timestamp(message.expiresAt),
       flagged: message.flagged,
+      reactions: {},
       deliveryRequiresAck: message.deliveryRequiresAck,
       ...(replyTo ? { replyTo } : {}),
       ...(deliveryAckTokenHash ? {
@@ -612,6 +664,8 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
     const safeMessage = clientMessage(message)
     emitChatUpdate(updated)
     io.to(dmRoom(chat.id)).emit('dm:message', safeMessage)
+    const recipientUid = chat.members.find((member) => String(member) !== uid)
+    if (recipientUid) io.to(userRoom(String(recipientUid))).emit('dm:new', safeMessage)
     ack(socket, callback, { ok: true, queued: true, message: safeMessage })
 
     if (pending.length >= FLUSH_COUNT) void flushPending('count')
@@ -985,6 +1039,15 @@ function createDirectMessageService({ admin, io, onMessageSaved = () => {}, isPu
         const info = await messageInfo(uid, String(payload?.chatId || ''), payload?.messageId)
         ack(socket, callback, { ok: true, info })
       } catch (error) { await handleSocketError(socket, callback, error, 'Message information could not be loaded. Please retry.') }
+    })
+
+    socket.on('dm:reaction:set', async (payload, callback) => {
+      if (!await takeRate(reactionLimiter, uid, callback, socket)) return
+      try {
+        if (!enabled) throw dmError('server-auth-unavailable', 'Private chat requires Firebase Admin authentication and a configured Render service account.')
+        const result = await setMessageReaction(uid, String(payload?.chatId || ''), payload?.messageId, payload?.emoji)
+        ack(socket, callback, { ok: true, ...result })
+      } catch (error) { await handleSocketError(socket, callback, error, 'The message reaction could not be saved. Please retry.') }
     })
 
     socket.on('dm:unsubscribe', (payload) => {

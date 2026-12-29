@@ -727,6 +727,7 @@ export class Game {
     this.app.sound.setMusicTempo(1);
     this.app.sound.playJingle('stageClear');
     this.commitScore();
+    this.hubEvent('stage-clear', { mode: this.mode, level: this.level, ...this.hubRunMeta() });
   }
 
   afterStageClear() {

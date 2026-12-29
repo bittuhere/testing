@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, BellOff, BellRing, Check, CheckCheck, MessageCircle, Search, Send, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, getDirectMessageInfo, listMutedDirectMessageSenders, setDirectMessagePushMuted } from '../services/db.js'
+import { listFriends, getOrCreateDirectChat, sendDirectMessage, subscribeDirectChats, subscribeDirectMessages, subscribePresence, setDirectTyping, markDirectChatRead, getDirectMessageInfo, listMutedDirectMessageSenders, setDirectMessagePushMuted, setDirectMessageReaction } from '../services/db.js'
 import { pushSupported } from '../services/fcm.js'
 import { useUI } from '../context/UIContext.jsx'
 import Avatar from '../components/Avatar.jsx'
@@ -12,6 +12,17 @@ import { parseChatMarkdown } from '../utils/chat-markdown.js'
 import SEO from '../components/SEO.jsx'
 
 const MAX_MESSAGE_LENGTH = 500
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥']
+
+function reactionSummary(reactions, uid) {
+  const byUser = reactions && typeof reactions === 'object' ? reactions : {}
+  const mine = Array.isArray(byUser[uid]) ? byUser[uid] : []
+  return QUICK_REACTIONS.map((emoji) => ({
+    emoji,
+    count: Object.values(byUser).reduce((total, values) => total + (Array.isArray(values) && values.includes(emoji) ? 1 : 0), 0),
+    mine: mine.includes(emoji),
+  })).filter((item) => item.count > 0)
+}
 
 function formatTime(value) {
   const date = new Date(value)
@@ -88,7 +99,6 @@ export default function DirectMessages() {
   const [retryKey, setRetryKey] = useState(0)
   const [messageMenuId, setMessageMenuId] = useState(null)
   const [messageMenuFlipDown, setMessageMenuFlipDown] = useState(false)
-  const [reactionsByMsg, setReactionsByMsg] = useState({})
   const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [swipingMessageId, setSwipingMessageId] = useState(null)
   const [replyingTo, setReplyingTo] = useState(null)
@@ -628,6 +638,16 @@ export default function DirectMessages() {
     }
   }, [draft, friendUid, profile?.banned, replyingTo?.id, sendBusy, toast, selectedChat?.id, stopTyping])
 
+  const toggleReaction = useCallback(async (message, emoji) => {
+    if (!selectedChat?.id || message.pending) return
+    try {
+      const reactions = await setDirectMessageReaction(selectedChat.id, message.id, emoji)
+      setMessages((current) => current.map((item) => item.id === message.id ? { ...item, reactions } : item))
+    } catch (error) {
+      toast(error?.userMessage || 'The reaction could not be saved. Please retry.', 'error')
+    }
+  }, [selectedChat?.id, toast])
+
   const selectedFriendMuted = !!selectedFriend && mutedSenders.includes(String(selectedFriend.uid))
   const toggleDirectPushMute = async () => {
     if (!selectedFriend || !pushEnabled || muteSaving || muteSettingsLoading || muteSettingsError) return
@@ -779,6 +799,7 @@ export default function DirectMessages() {
                     </div>
                     {messages.map((message, index) => {
                       const own = message.senderUid === profile?.uid
+                      const reactionItems = reactionSummary(message.reactions, profile?.uid)
                       const previous = messages[index - 1]
                       const showDate = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt)
                       const read = own && index <= readThroughIndex
@@ -840,21 +861,19 @@ export default function DirectMessages() {
                                 </button>
                               )}
                               <div className="direct-message-bubble"><ChatMarkdown text={message.text} /></div>
-                              {reactionsByMsg[message.id]?.length > 0 && (
+                              {reactionItems.length > 0 && (
                                 <div className="direct-message-reactions" aria-label="Message reactions">
-                                  {reactionsByMsg[message.id].map((emoji) => (
+                                  {reactionItems.map(({ emoji, count, mine }) => (
                                     <button
                                       key={emoji}
                                       type="button"
-                                      className="direct-reaction-pill"
-                                      onClick={() => setReactionsByMsg((prev) => {
-                                        const cur = prev[message.id] || []
-                                        const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji]
-                                        return { ...prev, [message.id]: next }
-                                      })}
-                                      aria-label={`Remove ${emoji} reaction`}
+                                      className={`direct-reaction-pill${mine ? ' active' : ''}`}
+                                      onClick={() => void toggleReaction(message, emoji)}
+                                      disabled={message.pending}
+                                      aria-pressed={mine}
+                                      aria-label={`${mine ? 'Remove' : 'Add'} ${emoji} reaction${count > 1 ? `, ${count} total` : ''}`}
                                     >
-                                      {emoji}
+                                      {emoji}{count > 1 && <small>{count}</small>}
                                     </button>
                                   ))}
                                 </div>
@@ -863,24 +882,26 @@ export default function DirectMessages() {
                               {messageMenuId === message.id && (
                                 <div className={`direct-message-action-menu${messageMenuFlipDown ? ' flip-down' : ''}`} role="menu" aria-label={`Actions for message at ${formatTime(message.createdAt)}`}>
                                   <div className="direct-reaction-bar" role="group" aria-label="Quick reactions">
-                                    {['👍', '❤️', '😂', '🔥'].map((emoji) => (
-                                      <button
-                                        key={emoji}
-                                        type="button"
-                                        className="direct-reaction-btn"
-                                        aria-label={`React with ${emoji}`}
-                                        onClick={() => {
-                                          setReactionsByMsg((prev) => {
-                                            const cur = prev[message.id] || []
-                                            const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji]
-                                            return { ...prev, [message.id]: next }
-                                          })
-                                          setMessageMenuId(null)
-                                        }}
-                                      >
-                                        {emoji}
-                                      </button>
-                                    ))}
+                                    {QUICK_REACTIONS.map((emoji) => {
+                                      const selected = (message.reactions?.[profile?.uid] || []).includes(emoji)
+                                      return (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          className="direct-reaction-btn"
+                                          aria-label={`${selected ? 'Remove' : 'Add'} ${emoji} reaction`}
+                                          aria-pressed={selected}
+                                          disabled={message.pending}
+                                          title={message.pending ? 'Available after the message is saved' : undefined}
+                                          onClick={() => {
+                                            void toggleReaction(message, emoji)
+                                            setMessageMenuId(null)
+                                          }}
+                                        >
+                                          {emoji}
+                                        </button>
+                                      )
+                                    })}
                                   </div>
                                   {own && <button type="button" role="menuitem" onClick={() => openMessageInfo(message)}>Message info</button>}
                                   <button type="button" role="menuitem" onClick={() => setReply(message)}>Reply</button>

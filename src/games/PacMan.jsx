@@ -20,6 +20,7 @@ export default function PacMan({
   sfxMuted = false,
   onSoundChange,
   onRunStart,
+  onStageClear,
 }) {
   const frameRef = useRef(null)
   const [frameReady, setFrameReady] = useState(false)
@@ -129,6 +130,9 @@ export default function PacMan({
         })
         setPhase?.('playing')
       }
+      if (data?.type === 'ah-pacman-stage-clear') {
+        onStageClear?.({ mode: data.mode, level: Number(data.level) || 0 })
+      }
       if (data?.type === 'ah-pacman-menu') setPhase?.('idle')
       if (data?.type === 'ah-pacman-sound') {
         const muted = !!data.muted
@@ -152,7 +156,7 @@ export default function PacMan({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [onGameOver, onRunStart, onScore, onSoundChange, setPhase])
+  }, [onGameOver, onRunStart, onScore, onSoundChange, onStageClear, setPhase])
 
   // Arcade Hub is the source of truth for the shared sound toggle.
   useEffect(() => {

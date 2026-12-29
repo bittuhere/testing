@@ -8,6 +8,7 @@ import { filterChatText } from '../services/profanity.js'
 import { listFriends, sendGameInvite } from '../services/db.js'
 import CustomSelect from '../components/CustomSelect.jsx'
 import { sfx } from '../services/sfx.js'
+import { recordDailyChallengeProgress } from '../services/daily-challenge.js'
 import { Users, Bot, Copy, Check, UserRound, Wifi, WifiOff, Send, RefreshCcw, DoorOpen, Crown, Loader2 } from 'lucide-react'
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
@@ -90,6 +91,9 @@ export default function TicTacToeOnline() {
     const result = winnerOf(next)
     if (result) {
       setLocalWinner(result)
+      if (result.winner !== 'draw' && (screen === 'local' || result.winner === 'X')) {
+        recordDailyChallengeProgress('tictactoe', 1)
+      }
       setLocalScores((s) => result.winner === 'draw' ? { ...s, draws: s.draws + 1 } : { ...s, [result.winner]: s[result.winner] + 1 })
       result.winner === 'draw' ? sfx.point() : (screen === 'bot' ? (result.winner === 'X' ? sfx.win() : sfx.lose()) : sfx.win())
       return
@@ -219,6 +223,11 @@ export default function TicTacToeOnline() {
   // but if that ever changes again the UI degrades to an empty list instead of crashing the whole app).
   const players = Array.isArray(room?.players) ? room.players : []
   const mySlot = players.find((p) => p.uid === profile?.uid)?.slot
+  useEffect(() => {
+    if (screen === 'online' && room?.winner && room.winner !== 'draw' && room.winner === mySlot) {
+      recordDailyChallengeProgress('tictactoe', 1)
+    }
+  }, [screen, room?.winner, mySlot])
   const isMyTurn = room && room.started && !room.winner && room.turn === mySlot
 
   const onlineMove = useCallback((index) => {

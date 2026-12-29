@@ -13,6 +13,7 @@
     "test:chat-markdown": "node tools/chat-markdown-smoke.mjs",
     "test:shared-data-cache": "node tools/shared-data-cache-smoke.mjs",
     "test:room-liveness": "node tools/room-liveness-smoke.mjs",
+    "test:daily-challenge": "node tools/daily-challenge-smoke.mjs",
     "test:db": "node tools/db-smoke.mjs",
     "test:firestore-rules": "node tools/firestore-rules-smoke.mjs"
   },

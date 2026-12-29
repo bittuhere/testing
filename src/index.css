@@ -1660,6 +1660,8 @@ html { -webkit-text-size-adjust: 100%; }
 .direct-message-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .direct-reaction-pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--text); font-size: .78rem; cursor: pointer; transition: transform .15s ease, background .15s ease; }
 .direct-reaction-pill:hover { background: rgba(255,255,255,.14); transform: scale(1.08); }
+.direct-reaction-pill.active { border-color: rgba(59,214,255,.65); background: rgba(59,214,255,.16); }
+.direct-reaction-pill small { margin-left: 3px; opacity: .78; font-size: .65rem; font-weight: 800; }
 .skeleton-shimmer { position: relative; overflow: hidden; border-radius: 12px; background: rgba(255,255,255,.06); }
 .skeleton-shimmer::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,.09) 50%, transparent 100%); animation: ahShimmer 1.35s ease-in-out infinite; }
 @keyframes ahShimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }

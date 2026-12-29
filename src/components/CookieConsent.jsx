@@ -1,36 +1,45 @@
-// Arcade Hub — Cookie Consent Banner + Google Analytics 4 (Consent Mode v2)
+// Arcade Hub — opt-in analytics consent for the Google Tag Manager container.
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Cookie, Check, X } from 'lucide-react'
 
 const STORAGE_KEY = 'ah.cookie.consent'
-const GA_ID = (import.meta.env.VITE_GA_MEASUREMENT_ID || '').trim()
+const GTM_ID = 'GTM-T8P8XBBW'
 
-function initGtag(granted) {
+function ensureGtag() {
   if (typeof window === 'undefined') return
   window.dataLayer = window.dataLayer || []
-  window.gtag = window.gtag || function gtag() { window.dataLayer.push(arguments) }
-
+  if (window.gtag) return
+  window.gtag = function gtag() { window.dataLayer.push(arguments) }
   window.gtag('consent', 'default', {
-    analytics_storage: granted ? 'granted' : 'denied',
+    analytics_storage: 'denied',
     ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
     wait_for_update: 500,
   })
+}
 
-  if (!granted || !GA_ID) return
-  if (document.getElementById('ah-ga4-script')) {
-    window.gtag('consent', 'update', { analytics_storage: 'granted' })
-    return
-  }
-
+function loadGtm() {
+  if (typeof document === 'undefined' || document.getElementById('ah-gtm-script')) return
+  window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' })
   const script = document.createElement('script')
-  script.id = 'ah-ga4-script'
+  script.id = 'ah-gtm-script'
   script.async = true
-  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_ID)}`
+  script.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(GTM_ID)}`
   document.head.appendChild(script)
+}
 
-  window.gtag('js', new Date())
-  window.gtag('config', GA_ID, { anonymize_ip: true })
+function applyConsent(granted) {
+  ensureGtag()
+  if (typeof window === 'undefined' || !window.gtag) return
+  window.gtag('consent', 'update', {
+    analytics_storage: granted ? 'granted' : 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  })
+  if (granted) loadGtm()
 }
 
 export default function CookieConsent() {
@@ -39,17 +48,23 @@ export default function CookieConsent() {
   })
 
   useEffect(() => {
-    initGtag(choice === 'accepted')
+    applyConsent(choice === 'accepted')
   }, [choice])
+
+  useEffect(() => {
+    const openSettings = () => {
+      try { localStorage.removeItem(STORAGE_KEY) } catch { /* ignore */ }
+      applyConsent(false)
+      setChoice(null)
+    }
+    window.addEventListener('ah:cookie-settings', openSettings)
+    return () => window.removeEventListener('ah:cookie-settings', openSettings)
+  }, [])
 
   const decide = (value) => {
     try { localStorage.setItem(STORAGE_KEY, value) } catch { /* ignore */ }
     setChoice(value)
-    if (window.gtag) {
-      window.gtag('consent', 'update', {
-        analytics_storage: value === 'accepted' ? 'granted' : 'denied',
-      })
-    }
+    applyConsent(value === 'accepted')
   }
 
   if (choice === 'accepted' || choice === 'declined') return null
@@ -62,7 +77,7 @@ export default function CookieConsent() {
       <div className="cookie-banner-text">
         <strong>Cookies &amp; Analytics</strong>
         <p>
-          We use essential storage to keep you signed in and optional Google Analytics to improve Arcade Hub.
+          We use essential storage to keep you signed in. Optional Google Analytics loads only if you accept.
           See our <Link to="/privacy">Privacy Policy</Link>.
         </p>
       </div>

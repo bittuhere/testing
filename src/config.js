@@ -24,7 +24,6 @@ export const CONFIG = {
     storageBucket: env('VITE_FIREBASE_STORAGE_BUCKET') || 'formywebfirebase.firebasestorage.app',
     messagingSenderId: env('VITE_FIREBASE_MESSAGING_SENDER_ID') || '451953941862',
     appId: env('VITE_FIREBASE_APP_ID') || '1:451953941862:web:b5f8394f99e17b232f3ca7',
-    measurementId: env('VITE_FIREBASE_MEASUREMENT_ID') || 'G-JD1YFCG7G3',
     vapidKey: env('VITE_FIREBASE_VAPID_KEY') || '',
   },
 

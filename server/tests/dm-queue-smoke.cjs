@@ -186,6 +186,10 @@ async function finish(loaded) {
   assert.equal(shutdownMessage.message.deliveryRequiresAck, true, 'every message requires recipient acknowledgement')
   assert.equal(shutdownMessage.message.deliveredAt, 0, 'sending to the server alone remains one gray tick')
   assert.equal(Object.hasOwn(shutdownMessage.message, 'deliveryAckToken'), false, 'socket message does not expose a push capability')
+  assert.ok(shutdownTest.events.some((event) => event.room === 'uid:bobby'
+    && event.event === 'dm:new'
+    && event.payload.id === shutdownMessage.message.id), 'the recipient user room receives a Home-screen DM notification event')
+  assert.equal(shutdownTest.events.some((event) => event.room === 'uid:alice' && event.event === 'dm:new'), false, 'the sender does not receive the incoming-message notification')
   assert.equal(shutdownTest.service.stats().pendingMessages, 1)
   assert.equal(shutdownTest.commits.length, 0)
   const socketDeliveryHandler = shutdownPeer.handlers.get('dm:delivered')
@@ -287,6 +291,37 @@ async function finish(loaded) {
   await deliveryTest.service.flushPending('reply-to-saved-test')
   await deliveryTest.service.flushOnShutdown(2000)
 
+  // Reactions are validated, persisted, and broadcast to both members of the
+  // private thread rather than remaining in the initiating React component.
+  const reactionTest = loadService({ ...common, DM_PENDING_MAX_MESSAGES: 400, DM_PENDING_MAX_BYTES: 4194304 }, false)
+  const reactionPeer = makeSocket('bobby', 'bobby')
+  reactionTest.service.attachSocket(reactionPeer)
+  const reactionMessage = await send(reactionTest.socket, 'reaction-test-message')
+  assert.equal(reactionMessage.ok, true)
+  await reactionTest.service.flushPending('reaction-test')
+  const react = reactionPeer.handlers.get('dm:reaction:set')
+  assert.equal(typeof react, 'function')
+  let reactionResult
+  await react({ chatId: reactionMessage.message.chatId, messageId: reactionMessage.message.id, emoji: '👍' }, (value) => { reactionResult = value })
+  assert.equal(reactionResult?.ok, true)
+  assert.deepEqual(reactionResult.reactions.bobby, ['👍'])
+  assert.ok(reactionTest.events.some((event) => event.room === `dm:${reactionMessage.message.chatId}`
+    && event.event === 'dm:reaction'
+    && event.payload.reactions.bobby?.includes('👍')), 'both thread members receive the persisted reaction event')
+  await reactionTest.socket.handlers.get('dm:reaction:set')({
+    chatId: reactionMessage.message.chatId,
+    messageId: reactionMessage.message.id,
+    emoji: '❤️',
+  }, (value) => { reactionResult = value })
+  assert.deepEqual(reactionResult.reactions.alice, ['❤️'])
+  await react({ chatId: reactionMessage.message.chatId, messageId: reactionMessage.message.id, emoji: '👍' }, (value) => { reactionResult = value })
+  assert.equal(reactionResult.reactions.bobby, undefined, 'a member can remove only their own reaction')
+  const storedReactionMessage = reactionTest.docs.get(`directChats/${reactionMessage.message.chatId}/messages/${reactionMessage.message.id}`)
+  assert.deepEqual(storedReactionMessage.reactions, { alice: ['❤️'] }, 'reaction state is saved on the Firestore message document')
+  await react({ chatId: reactionMessage.message.chatId, messageId: reactionMessage.message.id, emoji: '💀' }, (value) => { reactionResult = value })
+  assert.equal(reactionResult?.ok, false, 'unlisted reaction emoji is rejected')
+  await reactionTest.service.flushOnShutdown(2000)
+
   // A recipient can have push enabled while muting this sender. Message info
   // must report the actual device opt-in, not mislabel the sender-specific mute
   // as push being switched off.
@@ -301,5 +336,5 @@ async function finish(loaded) {
   assert.equal(mutedInfo.info.deliveredAt, 0)
   await mutedPushTest.service.flushOnShutdown(2000)
 
-  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, recipient-only delivery acknowledgements, authoritative message info, muted-push distinction, durable read receipts, and monotonic cursor ordering.`)
+  console.log(`DM queue smoke passed: default count cap (400), byte cap (${byteAccepted} x 500-char messages), 50-item chunking (50/50/20), shutdown flush, recipient-only delivery acknowledgements and new-message toasts, server-persisted thread reactions, authoritative message info, muted-push distinction, durable read receipts, and monotonic cursor ordering.`)
 })().catch((error) => { console.error(error); process.exitCode = 1 })

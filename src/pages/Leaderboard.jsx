@@ -86,10 +86,13 @@ export default function Leaderboard() {
 
   useEffect(() => { load(activeBoardId) }, [activeBoardId, load, refreshKey])
 
-  // Subscribe to live presence + lastSeen while a player card modal is open.
+  // Presence is a mutual-friends feature; do not leave non-friends in a permanent checking state.
   useEffect(() => {
     const uid = viewing?.uid
-    if (!uid || !profile?.uid) return undefined
+    const mutual = uid && profile?.uid && uid !== profile.uid
+      && (profile.friendIds || []).includes(uid)
+      && (viewing?.friendIds || []).includes(profile.uid)
+    if (!mutual) return undefined
     const unsubscribe = subscribePresence([uid], (states) => {
       const state = states?.[uid]
       if (!state) return
@@ -99,7 +102,15 @@ export default function Leaderboard() {
       })
     }, () => {})
     return () => { unsubscribe?.() }
-  }, [viewing?.uid, profile?.uid])
+  }, [viewing?.uid, viewing?.friendIds, profile?.uid, profile?.friendIds])
+
+  const viewingIsSelf = !!viewing?.uid && viewing.uid === profile?.uid
+  const viewingIsMutualFriend = viewingIsSelf || (!!viewing?.uid
+    && (profile?.friendIds || []).includes(viewing.uid)
+    && (viewing.friendIds || []).includes(profile?.uid))
+  const viewingPresence = !viewingIsMutualFriend
+    ? 'Presence visible to friends only'
+    : viewing?.online === true ? 'Online now' : viewing?.online === false ? 'Offline' : 'Checking status…'
 
   const changeGame = useCallback((gameId) => {
     const next = new URLSearchParams(searchParams)
@@ -391,13 +402,13 @@ export default function Leaderboard() {
             <div className="player-profile-hero">
               <div className="player-profile-avatar-wrap">
                 <Avatar name={viewing.username} color={viewing.avatarColor} size={82} role={viewing.role} />
-                <span className={`player-profile-presence${viewing.online === true ? ' online' : ''}`} title={viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Presence unavailable'} />
+                <span className={`player-profile-presence${viewingIsMutualFriend && viewing.online === true ? ' online' : ''}`} title={viewingPresence} />
               </div>
               <div className="player-profile-identity">
                 <span className="eyebrow">Arcade Hub player card</span>
                 <h2 id="leaderboard-profile-title">@{viewing.username}</h2>
                 <div className="player-profile-badges">
-                  <span className={`player-status-pill${viewing.online === true ? ' online' : ''}`}>{viewing.online === true ? 'Online now' : viewing.online === false ? 'Offline' : 'Checking status…'}</span>
+                  <span className={`player-status-pill${viewingIsMutualFriend && viewing.online === true ? ' online' : ''}`}>{viewingPresence}</span>
                   {selectedRank && <span className="player-rank-pill"><Trophy size={13} /> #{selectedRank} · {gameName}</span>}
                 </div>
               </div>
@@ -442,7 +453,7 @@ export default function Leaderboard() {
                 <div className="player-profile-details">
                   {viewing.favoriteGame && <div><Gamepad2 size={15} /><span><small>Favorite cabinet</small><b>{viewing.favoriteGame}</b></span></div>}
                   <div><CalendarDays size={15} /><span><small>Member since</small><b>{memberDate(viewing.createdAt)}</b></span></div>
-                  {!viewing.online && viewing.lastSeen && <div><Clock3 size={15} /><span><small>Last seen</small><b>{lastSeenLabel(viewing.lastSeen)}</b></span></div>}
+                  {viewingIsMutualFriend && !viewing.online && viewing.lastSeen && <div><Clock3 size={15} /><span><small>Last seen</small><b>{lastSeenLabel(viewing.lastSeen)}</b></span></div>}
                 </div>
 
                 <section className="player-scorecard">

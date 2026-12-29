@@ -89,6 +89,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     const oldUid = profile?.uid
     if (oldUid) {
+      try { localStorage.removeItem(`ah.push.enabled.v2.${oldUid}`) } catch { /* ignore */ }
       try { localStorage.removeItem(`ah.push.${oldUid}`) } catch { /* ignore */ }
       try { window.dispatchEvent(new Event('ah:push-enabled')) } catch { /* ignore */ }
     }

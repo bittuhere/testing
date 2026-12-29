@@ -80,9 +80,12 @@ Friend DM Socket.IO contract (every read/write request is authenticated and ackn
 | c→s | `dm:read` | `{ chatId, messageId } → ack { ok, chat }`; persists the member's read cursor |
 | c→s | `dm:delivered` | `{ chatId, messageIds } → ack { ok, deliveredCount }`; authenticated recipient-app receipt |
 | c→s | `dm:send` | `{ friendUid, text } → ack { ok, queued, message }`; sanitized, filtered and rate-limited |
+| c→s | `dm:reaction:set` | `{ chatId, messageId, emoji } → ack { ok, reactions }`; validates membership and persists a whitelisted reaction toggle |
 | c→s | `dm:typing` | `{ chatId, typing }`; best-effort and rate-limited |
 | c→s | `presence:set` / `presence:watch` / `presence:unwatch` | own online state and mutual-friend presence only |
 | s→c | `dm:chat-updated` / `dm:message` | chat summary (including unread/seen cursors) / optimistic message from bounded queue |
+| s→c | `dm:new` | recipient-only user-room notification for an incoming message, including when the recipient is not in the thread |
+| s→c | `dm:reaction` | persisted reaction map for an updated message, broadcast only to the private thread |
 | s→c | `dm:read` / `dm:message:saved` / `dm:message:expired` / `dm:typing` / `presence:state` | read receipt, save confirmation, expiry, typing and friend-presence updates |
 
 ## Push + retention endpoints

@@ -10,7 +10,7 @@ import { getSocket } from '../services/socket.js'
 function isBrowserPushEnabled(uid) {
   if (!uid) return false
   try {
-    return localStorage.getItem(`ah.push.${uid}`) === '1'
+    return localStorage.getItem(`ah.push.enabled.v2.${uid}`) === '1'
       && typeof Notification !== 'undefined'
       && Notification.permission === 'granted'
   } catch {
@@ -23,7 +23,21 @@ const AUTO_HIDE_MS = 5500
 export default function HomeMessageToast() {
   const { profile } = useAuth()
   const [incoming, setIncoming] = useState(null)
+  const [pushPrefsRevision, setPushPrefsRevision] = useState(0)
   const timerRef = useRef(null)
+
+  useEffect(() => {
+    const refreshPushPrefs = (event) => {
+      if (event?.type === 'storage' && event.key && !event.key.startsWith('ah.push.enabled.v2.')) return
+      setPushPrefsRevision((revision) => revision + 1)
+    }
+    window.addEventListener('ah:push-enabled', refreshPushPrefs)
+    window.addEventListener('storage', refreshPushPrefs)
+    return () => {
+      window.removeEventListener('ah:push-enabled', refreshPushPrefs)
+      window.removeEventListener('storage', refreshPushPrefs)
+    }
+  }, [])
 
   const dismiss = useCallback(() => {
     if (timerRef.current) {
@@ -34,12 +48,11 @@ export default function HomeMessageToast() {
   }, [])
 
   useEffect(() => {
-    if (!profile?.uid) return undefined
-    if (isBrowserPushEnabled(profile.uid)) return undefined
+    if (!profile?.uid || isBrowserPushEnabled(profile.uid)) return undefined
 
     let socket = null
     try {
-      socket = getSocket()
+      socket = getSocket(profile)
     } catch {
       return undefined
     }
@@ -67,8 +80,10 @@ export default function HomeMessageToast() {
       socket.off('dm:new', onMessage)
       socket.off('dm:message', onMessage)
       if (timerRef.current) window.clearTimeout(timerRef.current)
+      timerRef.current = null
+      setIncoming(null)
     }
-  }, [profile?.uid])
+  }, [profile?.uid, profile?.username, pushPrefsRevision])
 
   if (!incoming) return null
 

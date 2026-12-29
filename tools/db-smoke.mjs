@@ -86,6 +86,11 @@ const sentDirectMessage = await db.sendDirectMessage(friends[0].uid, 'Hello from
 let localThreadMessages = []
 const stopThread = db.subscribeDirectMessages(localChat.id, (items) => { localThreadMessages = items })
 assert(localThreadMessages.length === 1 && localThreadMessages[0].id === sentDirectMessage.id, 'local direct-message thread receives the sent message')
+const localReaction = await db.setDirectMessageReaction(localChat.id, sentDirectMessage.id, '👍')
+assert(JSON.stringify(localReaction[u1.uid]) === JSON.stringify(['👍']), 'local direct-message reaction is persisted for the signed-in player')
+assert(JSON.stringify(localThreadMessages[0].reactions[u1.uid]) === JSON.stringify(['👍']), 'local thread subscribers receive reaction updates')
+await db.setDirectMessageReaction(localChat.id, sentDirectMessage.id, '👍')
+assert(!Object.hasOwn(localThreadMessages[0].reactions, u1.uid), 'clicking the same local reaction again removes it')
 stopThread()
 await db.signOutUser()
 await db.signInWithIdentifier('alice_01', 'alicepw')

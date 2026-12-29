@@ -2,12 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-T8P8XBBW"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-</script>
+    <script>
+      (function () {
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = window.gtag || function gtag() { window.dataLayer.push(arguments); };
+        var analyticsGranted = false;
+        try { analyticsGranted = window.localStorage.getItem('ah.cookie.consent') === 'accepted'; } catch (_) {}
+        window.gtag('consent', 'default', {
+          analytics_storage: analyticsGranted ? 'granted' : 'denied',
+          ad_storage: 'denied',
+          ad_user_data: 'denied',
+          ad_personalization: 'denied',
+          wait_for_update: 500
+        });
+        window.gtag('js', new Date());
+        if (!analyticsGranted) return;
+        window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+        var script = document.createElement('script');
+        script.id = 'ah-gtm-script';
+        script.async = true;
+        script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-T8P8XBBW';
+        document.head.appendChild(script);
+      }());
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#101018" />

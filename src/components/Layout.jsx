@@ -224,9 +224,7 @@ export default function Layout({ children }) {
       </header>
 
       <main className="app-main">{children}</main>
-      {!location.pathname.startsWith('/game/') && !location.pathname.startsWith('/messages') && (
-        <HomeMessageToast />
-      )}
+      {location.pathname === '/' && <HomeMessageToast />}
       <CookieConsent />
 
       <footer className="footer">
