@@ -10,8 +10,12 @@ import { useUI } from '../context/UIContext.jsx'
 import SEO from '../components/SEO.jsx'
 import AdUnit from '../components/AdUnit.jsx'
 import Avatar from '../components/Avatar.jsx'
+import MinecraftFriendsPanel from '../components/MinecraftFriendsPanel.jsx'
+import { auth, isFirebaseConfigured } from '../firebase.js'
 import { submitScore, getLeaderboard, getMyGameStat } from '../services/db.js'
 import { pacmanLeaderboardId, pacmanLeaderboardLabel } from '../data/pacmanLeaderboard.js'
+import { respondToEaglerTokenRequest } from '../utils/eagler-token-bridge.js'
+import { inspectEaglerReadiness } from '../utils/eagler-readiness.js'
 import { enterLandscapeMode, exitLandscapeMode, isMobileDevice } from '../utils/immersive.js'
 import { sfx } from '../services/sfx.js'
 import ConfettiBurst from '../components/ConfettiBurst.jsx'
@@ -398,7 +402,7 @@ export default function GamePlayer() {
 
           {/* Minecraft embed */}
           {gameId === 'minecraft' ? (
-            <MinecraftEmbed fullscreenElementRef={stagePanelRef} onExit={exitMinecraft} onImmersiveChange={setFocus} />
+            <MinecraftEmbed fullscreenElementRef={stagePanelRef} onExit={exitMinecraft} onImmersiveChange={setFocus} profile={profile} />
           ) : InlineGame ? (
             <div className="inline-game-wrap"><InlineGame /></div>
           ) : (
@@ -547,9 +551,10 @@ export default function GamePlayer() {
                 <li><strong>WASD</strong> move · <strong>Space</strong> jump · <strong>Shift</strong> sneak</li>
                 <li><strong>E</strong> inventory · <strong>1–9</strong> hotbar · <strong>F5</strong> camera</li>
                 <li>Left-click break · right-click place/use</li>
-                <li>Best experienced on desktop — 26.3 is the full Eaglercraft client.</li>
+                <li>Best experienced on desktop — 26.4 is the full Eaglercraft client.</li>
+                <li>Signed-in Arcade Hub players can open Friends and chat without leaving the game.</li>
               </ul>
-              <a className="btn btn-ghost btn-block btn-sm" style={{ marginTop: 10 }} href="https://cdn.eaglercraft.net/objects/dl/26.3/eaglercraft-26.3-fe8f1237-815f7813.zip" target="_blank" rel="noreferrer">Download client <ExternalLink size={14} /></a>
+              <a className="btn btn-ghost btn-block btn-sm" style={{ marginTop: 10 }} href="https://github.com/bittuhere/eaglercraft" target="_blank" rel="noreferrer">Eaglercraft 26.4 source <ExternalLink size={14} /></a>
             </div>
           )}
 
@@ -560,53 +565,68 @@ export default function GamePlayer() {
   )
 }
 
-// ── Minecraft embed (Eaglercraft 26.3, bundled in public/games/minecraft) ──
-// The client is a single ~75 MB self-contained HTML file. We fetch it with a
-// streaming reader so users get a real, byte-accurate loading bar instead of a
-// blind white iframe on slow connections.
-const MC_SIZE_BYTES = 78_124_802
-
-function formatMB(bytes) {
-  if (!bytes) return '0 MB'
-  const mb = bytes / (1024 * 1024)
-  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`
-}
-
-function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
+// ── Minecraft embed (Eaglercraft 26.4: HTML + adjacent EPK resources) ──
+function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange, profile }) {
   const wrapRef = useRef(null)
   const iframeRef = useRef(null)
+  const profileUidRef = useRef(profile?.uid)
+  profileUidRef.current = profile?.uid
   const orientationSessionRef = useRef(null)
+  const readyPollRef = useRef(null)
   const [phase, setPhase] = useState('loading') // loading | launching | ready | error
-  const [progress, setProgress] = useState(0)
-  const [bytes, setBytes] = useState(0)
-  const [totalBytes, setTotalBytes] = useState(MC_SIZE_BYTES)
-  const [indeterminate, setIndeterminate] = useState(true)
-  const [blobUrl, setBlobUrl] = useState(null)
-  const [directSrc, setDirectSrc] = useState(false)
-  const [fromCache, setFromCache] = useState(false)
   const [bootStatus, setBootStatus] = useState('')
-  const [errorReason, setErrorReason] = useState('download')
+  const [errorReason, setErrorReason] = useState('frame')
   const [entered, setEntered] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenError, setFullscreenError] = useState('')
-  const src = `${import.meta.env.BASE_URL}games/minecraft/index.html`
-  const attemptRef = useRef(0)
-  const blobRef = useRef(null)
-  const connectionTimerRef = useRef(null)
-  const readyPollRef = useRef(null)
-
-  const setBlob = useCallback((url) => {
-    if (blobRef.current) URL.revokeObjectURL(blobRef.current)
-    blobRef.current = url
-    setBlobUrl(url)
+  const [frameNonce, setFrameNonce] = useState(0)
+  const src = useMemo(() => {
+    const url = new URL(`${import.meta.env.BASE_URL}games/minecraft/index.html`, window.location.href)
+    if (CONFIG.eaglerZeusWorkerUrl) url.searchParams.set('arcadeWorker', CONFIG.eaglerZeusWorkerUrl)
+    return url.href
   }, [])
+
   useEffect(() => () => {
-    if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
     if (readyPollRef.current) clearTimeout(readyPollRef.current)
-    if (blobRef.current) URL.revokeObjectURL(blobRef.current)
     const session = orientationSessionRef.current
     orientationSessionRef.current = null
     void exitLandscapeMode(session)
+  }, [])
+
+  useEffect(() => {
+    const onReady = (event) => {
+      if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin
+        || event.data?.type !== 'eagler-client:ready') return
+      try {
+        const state = inspectEaglerReadiness(iframeRef.current?.contentDocument)
+        if (state.state !== 'ready') return
+      } catch { return }
+      setPhase('ready')
+      if (readyPollRef.current) clearTimeout(readyPollRef.current)
+      readyPollRef.current = null
+    }
+    window.addEventListener('message', onReady)
+    return () => window.removeEventListener('message', onReady)
+  }, [])
+
+  // Never read/store an ID token in the game page's localStorage. The optional
+  // native Eagler gateway asks the host for a fresh token over same-origin
+  // postMessage, and the host answers only for this exact iframe and user.
+  useEffect(() => {
+    const onTokenRequest = (event) => {
+      const frame = iframeRef.current
+      if (!frame) return
+      void respondToEaglerTokenRequest(event, {
+        frame,
+        isCurrentFrame: () => iframeRef.current === frame,
+        origin: window.location.origin,
+        getProfileUid: () => profileUidRef.current,
+        getCurrentUser: () => auth?.currentUser,
+        firebaseConfigured: isFirebaseConfigured,
+      })
+    }
+    window.addEventListener('message', onTokenRequest)
+    return () => window.removeEventListener('message', onTokenRequest)
   }, [])
 
   useEffect(() => {
@@ -631,7 +651,6 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
   const enterMinecraft = useCallback(async () => {
     setFullscreenError('')
     if (!isMobileDevice()) {
-      // Desktop launches in the embedded game stage; no fullscreen or orientation APIs.
       orientationSessionRef.current = null
       setIsFullscreen(false)
       onImmersiveChange?.(true)
@@ -663,123 +682,48 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
       const frame = iframeRef.current
       if (!frame) return
       try {
-        const frameWindow = frame.contentWindow
-        const frameDocument = frame.contentDocument || frameWindow?.document
-        const shellLoader = frameDocument?.getElementById('loading_screen')
-        const canvas = frameDocument?.querySelector('#game_frame canvas')
-        const ready = frameWindow?.__eaglerGameReady === true
-          || shellLoader?.classList.contains('is-ready')
-          || (canvas?.isConnected && canvas.width > 0 && canvas.height > 0)
-        const crashed = !!frameDocument?.querySelector('._eaglercraftX_crash_element')
-        const status = frameDocument?.getElementById('boot_status')?.textContent?.trim()
-        if (status) setBootStatus(status)
-        if (crashed) {
+        const frameDocument = frame.contentDocument || frame.contentWindow?.document
+        const state = inspectEaglerReadiness(frameDocument)
+        if (state.status) setBootStatus(state.status)
+        if (state.state === 'frame-error') {
+          setErrorReason('frame')
+          setPhase('error')
+          readyPollRef.current = null
+          return
+        }
+        if (state.state === 'error') {
           setErrorReason('boot')
           setPhase('error')
           readyPollRef.current = null
           return
         }
-        if (ready) {
+        if (state.state === 'ready') {
           setPhase('ready')
           readyPollRef.current = null
           return
         }
-      } catch { /* same-origin direct and blob frames are inspected when available */ }
+      } catch { /* direct, same-origin iframe is inspected when available */ }
       if (Date.now() - startedAt >= 300_000) {
         setErrorReason('boot-timeout')
         setPhase('error')
         readyPollRef.current = null
         return
       }
-      readyPollRef.current = setTimeout(pollReady, 250)
+      readyPollRef.current = setTimeout(pollReady, 300)
     }
     setPhase((current) => current === 'error' ? current : 'launching')
     pollReady()
   }, [])
 
-  const loadGame = useCallback(async () => {
-    const attempt = (attemptRef.current += 1)
-    const alive = () => attemptRef.current === attempt
-    setPhase('loading'); setProgress(0); setBytes(0); setTotalBytes(MC_SIZE_BYTES)
-    setIndeterminate(false); setDirectSrc(false); setFromCache(false); setBootStatus(''); setErrorReason('download'); setBlob(null)
+  const loadGame = useCallback(() => {
     if (readyPollRef.current) clearTimeout(readyPollRef.current)
     readyPollRef.current = null
-    if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
-    connectionTimerRef.current = setInterval(() => setProgress((current) => Math.min(8, current + 0.7)), 300)
-    const stopConnectionTimer = () => {
-      if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
-      connectionTimerRef.current = null
-    }
-    try {
-      let res
-      const cache = 'caches' in window ? await caches.open('arcade-hub-minecraft-v1') : null
-      if (navigator.storage?.persist) navigator.storage.persist().catch(() => {})
-      const cached = cache ? await cache.match(src) : null
-      if (cached) { res = cached; setFromCache(true) }
-      else {
-        res = await fetch(src, { cache: 'no-cache' })
-        // Cache in parallel with the visible stream. Waiting for cache.put() first
-        // used to buffer the full 78 MB before the progress bar could move.
-        if (res.ok && cache) {
-          void cache.put(src, res.clone()).catch(() => { /* storage quota/private mode */ })
-        }
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      stopConnectionTimer()
-      const len = Number(res.headers.get('Content-Length')) || 0
-      if (len) setTotalBytes(len)
+    setBootStatus('')
+    setErrorReason('frame')
+    setPhase('loading')
+    setFrameNonce((value) => value + 1)
+  }, [])
 
-      // No streaming support — fall back to a single blob() read
-      if (!res.body || typeof res.body.getReader !== 'function') {
-        const blob = await res.blob()
-        if (!alive()) return
-        if (blob.size === 0) { setDirectSrc(true); setIndeterminate(true); setPhase('launching'); return }
-        setBytes(blob.size); setProgress(100)
-        setBlob(URL.createObjectURL(blob))
-        setPhase('launching')
-        return
-      }
-
-      const reader = res.body.getReader()
-      const chunks = []
-      let received = 0
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        chunks.push(value)
-        received += value.byteLength
-        if (!alive()) { reader.cancel().catch(() => {}); return }
-        setBytes(received)
-        if (len) setProgress(Math.min(99, (received / len) * 100))
-        else { setIndeterminate(true); setProgress((prev) => Math.min(95, prev + 1.5)) }
-      }
-      if (!alive()) return
-      // 304/empty-body fallback (served from cache with no payload) — let the iframe load it directly
-      if (received === 0) { setDirectSrc(true); setIndeterminate(true); setPhase('launching'); return }
-      setTotalBytes(received)
-      setBytes(received)
-      setProgress(100)
-      setBlob(URL.createObjectURL(new Blob(chunks, { type: 'text/html' })))
-      setPhase('launching')
-    } catch (err) {
-      if (err?.name === 'AbortError' || !alive()) return
-      setErrorReason('download')
-      setPhase('error')
-    } finally {
-      stopConnectionTimer()
-    }
-  }, [src, setBlob])
-
-  useEffect(() => {
-    loadGame()
-    return () => {
-      attemptRef.current += 1
-      if (connectionTimerRef.current) clearInterval(connectionTimerRef.current)
-      connectionTimerRef.current = null
-    }
-  }, [loadGame])
-
-  const iframeSrc = directSrc ? src : blobUrl
   const loading = phase === 'loading' || phase === 'launching'
 
   return (
@@ -790,19 +734,18 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
       {entered && fullscreenError && <p className="mc-fullscreen-error" role="status">{fullscreenError}</p>}
 
       <div className="minecraft-stage">
-        {iframeSrc && (
-          <iframe
-            ref={iframeRef}
-            className="minecraft-frame"
-            title="Minecraft 26.3 — Eaglercraft"
-            src={iframeSrc}
-            style={{ opacity: phase === 'ready' ? 1 : 0 }}
-            sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-downloads"
-            allow="fullscreen"
-            onLoad={handleFrameLoad}
-            onError={() => { setErrorReason('frame'); setPhase('error') }}
-          />
-        )}
+        <iframe
+          key={frameNonce}
+          ref={iframeRef}
+          className="minecraft-frame"
+          title="Minecraft 26.4 — Eaglercraft"
+          src={src}
+          style={{ opacity: phase === 'ready' || phase === 'error' ? 1 : 0 }}
+          sandbox="allow-scripts allow-pointer-lock allow-same-origin allow-downloads"
+          allow="fullscreen"
+          onLoad={handleFrameLoad}
+          onError={() => { setErrorReason('frame'); setPhase('error') }}
+        />
 
         {loading && (
           <div className="mc-loader" role="status" aria-live="polite">
@@ -812,41 +755,29 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
                 <path d="M20 26 L8 50 L17 55 L31 32 Z" fill="#8A5A2B" />
               </g>
             </svg>
-            <h3 className="mc-title">MINECRAFT 26.3</h3>
-            <p className="mc-status">{phase === 'launching' ? (bootStatus || 'Starting Minecraft…') : (fromCache ? 'Loading the saved client from this device…' : 'Downloading the Minecraft client…')}</p>
-            {phase === 'loading' ? (
-              <>
-                <div className={`mc-bar${indeterminate ? ' mc-bar-indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} aria-label="Minecraft client download progress">
-                  <div className="mc-bar-fill" style={{ width: `${Math.max(2, progress)}%` }} />
-                </div>
-                <div className="mc-meta">
-                  <span>{Math.floor(progress)}%</span>
-                  <span>{formatMB(bytes)} / {formatMB(totalBytes)}</span>
-                </div>
-              </>
-            ) : (
-              <div className="mc-launch-state" aria-label="Starting Minecraft">
-                <span className="mc-launch-spinner" aria-hidden="true" />
-                <span>{fromCache ? 'Loaded from this device' : 'Download complete'} · starting the game</span>
-              </div>
-            )}
-            <p className="mc-tip">The ~75 MB client is cached on this device after its first download. Clear browser storage to remove the cached copy.</p>
+            <h3 className="mc-title">MINECRAFT 26.4</h3>
+            <p className="mc-status">{phase === 'launching' ? (bootStatus || 'Starting Eaglercraft…') : 'Loading the client and its texture and sound packs…'}</p>
+            <div className="mc-launch-state" aria-label="Loading Eaglercraft 26.4">
+              <span className="mc-launch-spinner" aria-hidden="true" />
+              <span>{phase === 'launching' ? 'The game is initializing' : 'Fetching the 26.4 game files'}</span>
+            </div>
+            <p className="mc-tip">The 26.4 client loads index.html, assets.epk and sounds.epk together. The browser caches these files for later visits.</p>
           </div>
         )}
 
         {phase === 'error' && (
           <div className="mc-loader mc-loader-error" role="alert">
             <AlertTriangle size={52} strokeWidth={1.6} className="mc-error-icon" />
-            <h3 className="mc-title">{errorReason === 'download' ? 'Download failed' : errorReason === 'frame' ? 'Could not open Minecraft' : 'Minecraft did not start'}</h3>
+            <h3 className="mc-title">{errorReason === 'frame' ? 'Could not open Minecraft' : 'Minecraft did not start'}</h3>
             <p className="mc-status">
-              {errorReason === 'download'
-                ? 'The Minecraft client could not be downloaded. Check your connection and try again.'
-                : errorReason === 'frame'
-                  ? 'The Minecraft page could not be opened in this browser. Try opening it directly.'
-                  : 'The client did not reach its first game frame within five minutes. On phones, keep this tab open while it starts.'}
+              {errorReason === 'frame'
+                ? 'The 26.4 client could not be loaded. Check the connection and confirm the HTML, assets.epk and sounds.epk files are deployed together.'
+                : errorReason === 'boot-timeout'
+                  ? 'The client did not reach its ready state within five minutes. Check that this tab stays open, then retry.'
+                  : 'Eaglercraft reported a startup error. Retry the client or open it directly for more details.'}
             </p>
             <div className="mc-error-actions">
-              <button className="btn btn-primary btn-lg" onClick={loadGame}><RefreshCw size={18} /> {errorReason === 'download' ? 'Retry download' : 'Retry client'}</button>
+              <button className="btn btn-primary btn-lg" onClick={loadGame}><RefreshCw size={18} /> Retry client</button>
               <a className="btn btn-ghost" href={src} target="_blank" rel="noreferrer">Open directly <ExternalLink size={15} /></a>
             </div>
           </div>
@@ -854,7 +785,7 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
         {!entered && phase !== 'error' && (
           <div className="mc-entry-prompt" role="region" aria-label={isMobileDevice() ? 'Start Minecraft in landscape fullscreen' : 'Start Minecraft in the full-screen game view'}>
             <div className="mc-entry-card">
-              <span className="mc-entry-kicker">MINECRAFT · EAGLERCRAFT</span>
+              <span className="mc-entry-kicker">MINECRAFT · EAGLERCRAFT 26.4</span>
               <h2>Ready to explore?</h2>
               <p>{isMobileDevice()
                 ? 'Enter fullscreen to play. On phones, Arcade Hub will request landscape when your browser allows it.'
@@ -866,6 +797,7 @@ function MinecraftEmbed({ fullscreenElementRef, onExit, onImmersiveChange }) {
             </div>
           </div>
         )}
+        <MinecraftFriendsPanel profile={profile} />
       </div>
     </div>
   )

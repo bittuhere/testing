@@ -25,7 +25,7 @@ export default function Games() {
 
   return (
     <div className="page container">
-      <SEO title="All Games" description="Browse every Arcade Hub game — Flappy Bird, Pac-Man, Snake, Dino Run, Minecraft 26.3, online Tic-Tac-Toe and Rock Paper Scissors." path="games" />
+      <SEO title="All Games" description="Browse every Arcade Hub game — Flappy Bird, Pac-Man, Snake, Dino Run, Minecraft 26.4, online Tic-Tac-Toe and Rock Paper Scissors." path="games" />
       <div className="page-head">
         <div>
           <span className="eyebrow">The lineup</span>

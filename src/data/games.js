@@ -50,10 +50,10 @@ export const GAMES = [
     instructions: ['Pick rock, paper or scissors', 'Beat the computer across rounds', 'Choose Best of 3 or Best of 5', 'Win streaks build your score'],
   },
   {
-    id: 'minecraft', name: 'Minecraft 26.3', art: 'minecraft', category: 'single',
+    id: 'minecraft', name: 'Minecraft 26.4', art: 'minecraft', category: 'single',
     tagline: 'The full voxel sandbox, right in your browser.',
     accent: '#7CF35A', skill: 'Build anything',
-    instructions: ['Loads the complete Eaglercraft 26.3 client', 'Create a world and build freely', 'Works offline once loaded', 'Best on desktop with keyboard & mouse'],
+    instructions: ['Loads the Eaglercraft 26.4 client and asset packs', 'Create a world and build freely', 'Worlds save locally in this browser', 'Best on desktop with keyboard & mouse'],
   },
 ]
 

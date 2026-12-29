@@ -18,7 +18,7 @@ export default function About() {
           <li><strong>Ranked cabinets</strong> — Flappy Bird, Pac-Man, Snake and Dino Run, with Pac-Man split into fair mode-and-difficulty boards.</li>
           <li><strong>Real competition</strong> — see friends rise past you in real time, and get notified when someone steals the crown.</li>
           <li><strong>Multiplayer rooms</strong> — Tic-Tac-Toe and Rock-Paper-Scissors with private room codes and rematches.</li>
-          <li><strong>Minecraft 26.3</strong> — the full Eaglercraft voxel sandbox, loaded straight from this site.</li>
+          <li><strong>Minecraft 26.4</strong> — the full Eaglercraft voxel sandbox, loaded straight from this site.</li>
           <li><strong>Fair Copies</strong> — a temporary, members-only PDF library for the documents students actually need (live until April 2027).</li>
         </ul>
 

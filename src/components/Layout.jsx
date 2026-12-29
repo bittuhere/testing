@@ -231,7 +231,7 @@ export default function Layout({ children }) {
         <div className="container footer-grid">
           <div className="footer-brand">
             <Link to="/" className="brand"><Logo size={36} /><span className="brand-text">Arcade<em>Hub</em></span></Link>
-            <p>Free arcade games, real competitions, genuine community. Play Flappy Bird, Pac-Man, Snake, Dino Run and Minecraft 26.3 — climb the global leaderboard.</p>
+            <p>Free arcade games, real competitions, genuine community. Play Flappy Bird, Pac-Man, Snake, Dino Run and Minecraft 26.4 — climb the global leaderboard.</p>
             <div className="footer-badges">
               <span className="mini-badge"><Gamepad2 size={12} /> 8 games</span>
               <span className="mini-badge"><Trophy size={12} /> 4 leaderboards</span>
@@ -244,7 +244,7 @@ export default function Layout({ children }) {
             <Link to="/game/pacman">Pac-Man</Link>
             <Link to="/game/snake">Snake</Link>
             <Link to="/game/dino">Dino Run</Link>
-            <Link to="/game/minecraft">Minecraft 26.3</Link>
+            <Link to="/game/minecraft">Minecraft 26.4</Link>
           </nav>
           <nav aria-label="Community">
             <h4>Community</h4>

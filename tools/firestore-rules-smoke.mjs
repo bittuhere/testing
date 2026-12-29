@@ -236,6 +236,8 @@ try {
 
   // Owners may edit profile fields, but cannot elevate themselves or change bans.
   await assertSucceeds(updateDoc(doc(member, 'users', 'member'), { bio: 'Hello arcade' }))
+  await assertSucceeds(updateDoc(doc(member, 'users', 'member'), { displayName: 'Native profile name' }))
+  await assertFails(updateDoc(doc(member, 'users', 'member'), { username: 'unmanaged_name' }))
   await assertFails(updateDoc(doc(member, 'users', 'member'), { role: 'operator' }))
   await assertFails(updateDoc(doc(member, 'users', 'member'), { banned: true }))
 

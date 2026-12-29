@@ -11,7 +11,7 @@ import {
   Gamepad2, Star, ArrowRight, Rocket,
 } from 'lucide-react'
 
-const TICKER = ['FLAPPY BIRD', 'PAC-MAN', 'SNAKE', 'DINO RUN', 'MINECRAFT 26.3', 'TIC-TAC-TOE ONLINE', 'ROCK PAPER SCISSORS', 'GLOBAL LEADERBOARD', 'FRIENDS & RIVALS']
+const TICKER = ['FLAPPY BIRD', 'PAC-MAN', 'SNAKE', 'DINO RUN', 'MINECRAFT 26.4', 'TIC-TAC-TOE ONLINE', 'ROCK PAPER SCISSORS', 'GLOBAL LEADERBOARD', 'FRIENDS & RIVALS']
 
 export default function Home() {
   const { profile } = useAuth()

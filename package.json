@@ -14,6 +14,9 @@
     "test:shared-data-cache": "node tools/shared-data-cache-smoke.mjs",
     "test:room-liveness": "node tools/room-liveness-smoke.mjs",
     "test:daily-challenge": "node tools/daily-challenge-smoke.mjs",
+    "test:eagler-worker": "node tools/eagler-zeus-worker-smoke.mjs",
+    "test:eagler-token-bridge": "node tools/eagler-token-bridge-smoke.mjs",
+    "test:eagler-readiness": "node tools/eagler-readiness-smoke.mjs",
     "test:db": "node tools/db-smoke.mjs",
     "test:firestore-rules": "node tools/firestore-rules-smoke.mjs"
   },

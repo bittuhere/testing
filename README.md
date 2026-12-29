@@ -1,7 +1,7 @@
 # Arcade Hub
 
 A complete free online arcade — Flappy Bird, Pac-Man, Snake, Chrome Dino, Rock-Paper-Scissors,
-Minecraft 26.3 (Eaglercraft, embedded), online multiplayer Tic-Tac-Toe and RPS with private room
+Minecraft 26.4 (Eaglercraft, embedded), online multiplayer Tic-Tac-Toe and RPS with private room
 codes, one-to-one private messaging between accepted friends, global leaderboards, profiles, friends
 and private game-invite notifications, a members-only **Fair Copies** PDF library
 (until April 2027), and a role-aware admin panel for viewers, admins and operators.
@@ -181,7 +181,7 @@ src/
                 Notifications, Profile, PlayerProfile, Admin, Login, Signup, CompleteProfile, Contact, About, Privacy, Terms, NotFound
   services/     db.js (dual-mode data layer), drive.js, emailCodes.js, socket.js, sfx.js, fcm.js, push.js
 public/
-  games/minecraft/index.html   Embedded Minecraft 26.3 (Eaglercraft FE8F1237)
+  games/minecraft/index.html   Embedded Eaglercraft 26.4 shell (assets.epk + sounds.epk alongside)
   pdfjs6/                      Customized PDF.js v6 viewer (Apache-2.0) for Fair Copies
   firebase-messaging-sw.js     FCM background handler (paste your Firebase config!)
 server/         Node.js + Socket.IO multiplayer backend for Render (see server/README.md)
@@ -189,6 +189,8 @@ apps-script/    Code.gs — email verification codes (GmailApp)
 tools/          db-smoke.mjs — demo-mode data layer test (npm i --no-save jsdom first)
 build/          production output (npm run build) — publish with GitHub Pages Actions
 ```
+
+See [`guides/EAGLERCRAFT_26_4.md`](guides/EAGLERCRAFT_26_4.md) for the upstream audit, in-game Arcade Hub friends/chat integration, and optional secure Cloudflare Worker setup.
 
 ## Verification notes
 

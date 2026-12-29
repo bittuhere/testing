@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "arcade-hub-eagler-zeus",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-13",
+  "workers_dev": true,
+  "vars": {
+    "FIREBASE_PROJECT_ID": "formywebfirebase",
+    "ALLOWED_ORIGINS": "https://bittuhere.github.io"
+  }
+}

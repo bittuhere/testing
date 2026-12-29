@@ -13,7 +13,7 @@ The project-level [`LICENSE`](LICENSE) applies only to original Arcade Hub softw
 
 ## Materials needing separate rights review
 
-- **Minecraft / Eaglercraft bundle** (`public/games/minecraft/index.html`): this source audit did not find an accompanying license or third-party notice for the exact bundled client and assets. No permission is granted here to host, copy, modify, or distribute them. Confirm that you have the required rights before any further distribution. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
+- **Minecraft / Eaglercraft 26.4 bundle** (`public/games/minecraft/index.html`, `assets.epk`, `sounds.epk`; upstream `bittuhere/eaglercraft` commit `0afef0afa22bfee0776d26fbfc9a357f1812ddd5`): the inspected upstream repository did not provide an accompanying license or third-party notice for this exact client and its EPK assets. No permission is granted here to host, copy, modify, or distribute them. Confirm that you have the required rights before any further distribution. Minecraft and related marks belong to their respective owners; do not imply endorsement or affiliation.
 - **Other game names, artwork, sound effects, fonts, and promotional images**: verify each item's source and reuse rights. A license for one game or asset does not cover another.
 - **Remote services and fonts**: Google Fonts, Firebase/Google APIs, FormSubmit, the multiplayer host, and any advertising provider have their own terms and privacy practices. They are not covered by either the Arcade Hub project license or this notice inventory.
 

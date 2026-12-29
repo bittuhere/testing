@@ -38,6 +38,12 @@ jobs:
         run: npm run test:db
       - name: Test notification room-liveness probes
         run: npm run test:room-liveness
+      - name: Test Eaglercraft Cloudflare Worker adapter
+        run: npm run test:eagler-worker
+      - name: Test Eaglercraft Firebase token bridge
+        run: npm run test:eagler-token-bridge
+      - name: Test Eaglercraft client readiness
+        run: npm run test:eagler-readiness
       - name: Install server dependencies
         run: npm ci --prefix server
       - name: Test server modules

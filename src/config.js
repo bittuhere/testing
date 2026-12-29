@@ -39,6 +39,11 @@ export const CONFIG = {
   // ── Multiplayer backend (Node.js on Render) — see server/ ───────────────
   socketUrl: env('VITE_SOCKET_URL') || 'https://arcade-hub-bittuhere.onrender.com',
 
+  // Optional Eaglercraft 26.4 native social/profile gateway. Leave blank to
+  // keep Eagler's separate Zeus Cloud disabled; Arcade Hub friends/chat still
+  // work through the authenticated Render + Firebase services.
+  eaglerZeusWorkerUrl: env('VITE_EAGLER_ZEUS_WORKER_URL'),
+
   // ── Monetisation ───────────────────────────────────────────────────────
   // Google AdSense (banners + optional H5 Games rewarded ads). Set
   // VITE_ADSENSE_CLIENT=ca-pub-… plus one VITE_ADSENSE_SLOT_* id per slot and
